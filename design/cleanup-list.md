@@ -9,8 +9,8 @@
 | # | 项 | 证据 | 处置 |
 |---|---|---|---|
 | C0-1 | 诊断导出把 `session.mode` 直接插值——Mode 关联值携 `ServerConfig`（含 token/passHash），default description 会原样打印令牌进「生成并分享」的文件；页面文案却承诺「凭据与令牌不会包含」 | 修复前 `P2ExtrasViews.swift:924`（本轮已改为脱敏摘要 `modeSummary`，只落模式名+电脑显示名）；页面承诺文案 :880 | **已修**（防御性）；真机生成一份导出文件复核无令牌字样后关闭 |
-| C0-2 | **服务器配置明文镜像 UserDefaults**：`ServerRegistry.syncMirror` 把整份 `[ServerConfig]`（含 token/passHash）JSON 编码进 `server.configs.mirror.v1`，而连接页文案对用户承诺「仅存 Keychain」 | `KeychainStore.swift:268/329-333`（mirrorKey/syncMirror）；承诺文案 `ConnectFlowView.swift`、`ServerViews.swift:307` | **改**：镜像只存**脱敏投影**（id/name/host/port/useTLS/lastConnectedAt/preferredWorkspacePath，去掉 token 与 relay.passHash——镜像用途只是模拟器重装自愈，无需凭据）；或镜像整体移除改「重装后需重新扫码」。牵连 `mirroredServers()` 读面（:300-306）与 `clearMirror()` |
-| C0-3 | OAuth `state` 明文上屏（调试面板展示完整 state 值，防 CSRF 值可被截屏） | `LoginFlowView.swift:748`、`OAuthResultView.swift:500`（审计实证） | **改**：掩码显示（前 6 后 4）；仅开发者模式面板 |
+| C0-2 | **服务器配置明文镜像 UserDefaults**：`ServerRegistry.syncMirror` 把整份 `[ServerConfig]`（含 token/passHash）JSON 编码进 `server.configs.mirror.v1`，而连接页文案对用户承诺「仅存 Keychain」 | `KeychainStore.swift`（`RedactedServerMirror` / `RedactedRelayMirror` / `redactedMirrorData` / `mirroredServers` / `syncMirror`）+ 单测 `CredentialReadPolicyTests` | **已修**（Batch 1）：镜像仅写入脱敏投影（去 `token` 与 `relay.passHash`），读到旧版明文镜像时原地覆写清洗 |
+| C0-3 | OAuth `state` 明文上屏（调试面板展示完整 state 值，防 CSRF 值可被截屏） | `KeychainStore.swift`（`OAuthCredentialStore.maskPrefixSuffix`）、`LoginFlowView.swift:768`、`OAuthResultView.swift:500` | **已修**（Batch 1）：回调参数与失败页 `state=` 统一前 6 后 4 掩码展示 |
 | C0-4 | Token 用量按字节格式化（ByteCountFormatter.memory 把 tokens 渲染成 KB） | 修复前 `TaskOutputView.swift:143` | **已修**（本轮改为千分位分组） |
 
 ## 一、本轮重设计直接取代（已被新实现覆盖，代码留存=死码）
@@ -40,10 +40,10 @@
 
 | # | 项 | 证据 | 处置 |
 |---|---|---|---|
-| C3-1 | Mock 三件 847 行（MockConversationStore/MockTaskStore/MockFileStore）+ demo-only 分支 | `Stores/Mock*.swift`；**9 个 E2E 文件全部跑在 `-ZCodeDemoData`**（本轮实证 test01-24 launch args） | **前置工程**：先把 E2E 迁到替身服务器（E2ELoginStubServer 已有 LAN 全链路）才能删 Mock；单独立轮 |
+| C3-1 | Mock 三件（MockConversationStore/MockTaskStore/MockFileStore）+ app-target demo-only 分支 | 已从 `ZCodeMobileApp` 主包源码及 Android 残留位移除，仅余 `ios/Tests/` 旧 XCUITest `-ZCodeDemoData` 启动参待迁替身 | **App 本体已删**；余下为 XCUITest 迁移至 `E2ELoginStubServer` |
 | C3-2 | `diag.*` 写入点 ~55 处 + `runQueueCASProbeDiag/runStopProbeDiag/runCleanupProbeDiag`/`workflowApiDiagDump` | `RemoteConversationStore.swift` 多处、`ChatViewModel.swift:723-730` | **批量清理**：按协议文档 §11 逐键核销（多数已超「验收后」时点）；`diag.wf.mode` 门控的保留；无门控无条件写的（`diag.feedback.*`/`diag.attach.last`/`diag.convbuild.*`/`diag.pend.*`）改门控或删 |
 | C3-3 | `-ZCodeDiag*` 探针启动参数族（QueueCASProbe/StopProbe/CleanupProbe/Workflow/LoadOlder/PanelControl/SwitchModelTo/SwitchThoughtTo） | `AppSession.swift:570-599`、`ChatViewModel.swift:769-774` | 随 C3-2；探针函数保留可复跑（AGENTS §6 记录在案），验收全过后删 |
-| C3-4 | 新建会话 sheet 的 demo-only 分支（执行器/云端沙盒区、仓库/语音 chips） | `NewConversationSheet.swift:530-541/790-796`、`ChatView.swift` targetRow（isDemoDataEnabled 分支） | **下轮删**（连同 ExecutionTargetStore per-conversation 持久化）；test07 目标选择器用例同轮改写 |
+| C3-4 | 新建会话 sheet 的 demo-only 分支（执行器/云端沙盒区、仓库/语音 chips） | `NewConversationSheet.swift`、`ChatComposerBar.swift`、`FileTreeView.swift` 已移除 demo-only 分支 | **已删**（仅遗留 `ios/Tests/` 历史 E2E 断言同步改写） |
 
 ## 四、死分支 / 令牌与文案 / 孤儿
 

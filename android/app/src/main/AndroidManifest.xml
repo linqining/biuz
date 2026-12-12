@@ -23,10 +23,14 @@
         android:theme="@style/Theme.BiuZ"
         android:usesCleartextTraffic="true">
 
+            <!-- 锁竖屏（2026-11-29 用户「翻转个横屏都能触发重新加载…可以固定竖屏的」；
+                 iOS Info.plist UISupportedInterfaceOrientations 只留 Portrait 同构）——
+                 旋转会销毁重建 Activity（remember/saveable 全丢，视图树重挂即闪加载态） -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -57,5 +61,16 @@
                     android:pathPrefix="/cn/share" />
             </intent-filter>
         </activity>
-    </application>
+            <!-- ＋ 附件来源「拍照」通道（iOS AttachmentSourceSheet 三通道对齐 2026-11-26）：
+             TakePicture 产物经 FileProvider cache uri 读回字节入待发 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+</application>
 </manifest>

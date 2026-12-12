@@ -64,10 +64,11 @@ final class AttachmentUploadService {
     /// PROTOCOL_V4_LIMITS】——旧 4MB 系 bundle 外保守口径（C-16），相机原图普遍
     /// 4-6MB 全被误拦（用户报障「附件不能上传」表象之一）；64 块上限（24MB）不先绑定
     nonisolated static let maxBytes = 20 * 1024 * 1024
-    /// 待发条数上限（上游 MAX_CHAT_ATTACHMENTS=8，chatAttachments.ts:35——
+    /// 待发条数上限（上游 MAX_CHAT_ATTACHMENTS=10，chatAttachments.ts:37——
     /// 2026-10-08 回归审核轮 §11.2：无上限时一次多选大文件可击穿服务端 staged
-    /// 64MB 预算〔fault.attachment.stagingCapacityExceeded〕且全量 Data 常驻内存）
-    nonisolated static let maxItems = 8
+    /// 64MB 预算〔fault.attachment.stagingCapacityExceeded〕且全量 Data 常驻内存；
+    /// ZCode v4.2.0 自 8 调至 10）
+    nonisolated static let maxItems = 10
 
     private let store: ConversationStore
     private let sessionID: String

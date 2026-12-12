@@ -63,6 +63,29 @@ object ToolDisplay {
     private const val MAX_PRIMARY = 220
 
     /**
+     * 图片扩展名表。**与上游 `IMAGE_EXTENSION_TO_MEDIA_TYPE` 同表**
+     * （`codeViewer.ts:181-192` 共 10 项；svg 在 PreviewPane 侧被排除走文本预览，
+     * 这里同样排除）。iOS `ToolCallCardView.imageExtensions` 逐项对齐。
+     */
+    private val IMAGE_EXTENSIONS = setOf(
+        "apng", "avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "webp",
+    )
+
+    /**
+     * 路径是否为可取图的图片（2026-11-27；iOS `ToolCallCardView.isImagePreviewPath` 同构）。
+     *
+     * 用途：Read 类工具卡展开时按路径走 `file.readMediaPreview` 拉图——行里只有
+     * `[Attached image/…: Read image]` 占位文本，图片本体不在 row 里。
+     */
+    fun isImagePreviewPath(path: String?): Boolean {
+        val name = path?.trim().orEmpty()
+        if (name.isEmpty()) return false
+        val leaf = name.substringAfterLast('/')
+        val ext = leaf.substringAfterLast('.', "").lowercase()
+        return ext.isNotEmpty() && IMAGE_EXTENSIONS.contains(ext)
+    }
+
+    /**
      * 命令主文案：剥掉前导 `cd <目录> && ` 样板再截断。
      *
      * 为什么：桌面执行每条命令都带 `cd <工作区> && …` 前缀，不剥的话同一回合十来张卡

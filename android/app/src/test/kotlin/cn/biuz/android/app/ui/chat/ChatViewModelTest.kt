@@ -196,6 +196,19 @@ private class FakeConversationStore(
         conversationId: String,
     ): List<RemotePendingInteraction> = interactions
 
+    // MARK: D13a「稍后处理」（snoozeInteractionAutoResolution；默认 null = 未送达）
+
+    var snoozeAck: JSONValue? = null
+    val snoozeCalls = CopyOnWriteArrayList<String>()
+
+    override suspend fun snoozeInteractionAutoResolution(
+        conversationId: String,
+        interactionId: String,
+    ): JSONValue? {
+        snoozeCalls.add(interactionId)
+        return snoozeAck
+    }
+
     // MARK: 模型面板面
 
     override suspend fun modelSelectionView(): ModelSelectionInfo? = modelSelectionInfo
@@ -621,9 +634,12 @@ class ChatViewModelTest {
         assertEquals(ChatViewModel.SlashIntent.Plan(task = "做 A"), vm.parseSlashIntent("/plan 做 A"))
         assertEquals(ChatViewModel.SlashIntent.Plan(task = ""), vm.parseSlashIntent("/plan"))
         assertNull(vm.parseSlashIntent("普通消息 /plan 不在首位"))
-        // /goal 子命令守卫：pause/clear/show/resume 与空目标不拦截（原文直发由桌面解释）
-        assertNull(vm.parseSlashIntent("/goal pause"))
-        assertNull(vm.parseSlashIntent("/goal"))
+        // /goal 子命令守卫（v4.2.0 submission.ts:41-50 同构）：空目标 → EmptyGoal；
+        // resume → ResumeGoal；pause/clear/show → UnsupportedGoal
+        assertEquals(ChatViewModel.SlashIntent.UnsupportedGoal("pause"), vm.parseSlashIntent("/goal pause"))
+        assertEquals(ChatViewModel.SlashIntent.ResumeGoal, vm.parseSlashIntent("/goal resume"))
+        assertEquals(ChatViewModel.SlashIntent.EmptyGoal, vm.parseSlashIntent("/goal"))
+        assertEquals(ChatViewModel.SlashIntent.EmptyGoal, vm.parseSlashIntent("/goal replace"))
         // replace 首词整词匹配："replaces" 不误剥
         assertEquals(
             ChatViewModel.SlashIntent.Goal(objective = "replaces 旧目标"),
@@ -633,6 +649,55 @@ class ChatViewModelTest {
             ChatViewModel.SlashIntent.Goal(objective = "新目标文本"),
             vm.parseSlashIntent("/goal replace 新目标文本"),
         )
+    }
+
+    // MARK: composer 触发候选解析（web promptInputTriggers ACTIVE_TRIGGER_RE 移动子集）
+
+    @Test
+    fun composerTriggerParsing() {
+        // 三触发符 + 裸触发符（空 query = 呈现全量候选）
+        assertEquals('/' to "", ChatViewModel.parseComposerTrigger("/"))
+        assertEquals('$' to "", ChatViewModel.parseComposerTrigger("$"))
+        assertEquals('#' to "", ChatViewModel.parseComposerTrigger("#"))
+        // token 字符集（字母数字 `.` `_` `-`），大小写归一
+        assertEquals('/' to "go", ChatViewModel.parseComposerTrigger("/go"))
+        assertEquals('$' to "code-review", ChatViewModel.parseComposerTrigger("\$Code-Review"))
+        assertEquals('#' to "sess_09c6b03", ChatViewModel.parseComposerTrigger("#sess_09c6b03"))
+        assertEquals('/' to "a.b_c-d1", ChatViewModel.parseComposerTrigger("/a.b_c-d1"))
+        // 含空格 = 进入参数段，退出候选
+        assertNull(ChatViewModel.parseComposerTrigger("/go now"))
+        assertNull(ChatViewModel.parseComposerTrigger("\$sk "))
+        // @ 与其它符号不触发（@ 走提及面板对话框）
+        assertNull(ChatViewModel.parseComposerTrigger("@file"))
+        assertNull(ChatViewModel.parseComposerTrigger("!cmd"))
+        assertNull(ChatViewModel.parseComposerTrigger(""))
+        // 路径斜杠不触发（触发符前必须行首或空白）
+        assertNull(ChatViewModel.parseComposerTrigger("a/b"))
+        assertNull(ChatViewModel.parseComposerTrigger("src/main.swift"))
+    }
+
+    /**
+     * 触发符可在**文本任意位置**（2026-11-28 用户「slash command 在 web 是文本中任何
+     * 地方都可以，app 只有会话一开始才生效」；iOS `testParseComposerTriggerWorksMidText`
+     * 同构）。
+     *
+     * web ACTIVE_TRIGGER_RE 只看光标前 token 的首字符；移动端此前 `draft.first()`
+     * 锚定，句中永不触发。
+     */
+    @Test
+    fun composerTriggerParsingWorksMidText() {
+        // 空白后的触发符
+        assertEquals('/' to "plan", ChatViewModel.parseComposerTrigger("看下 /plan"))
+        assertEquals('/' to "goal", ChatViewModel.parseComposerTrigger("先做 A 再做 /goal"))
+        // 换行后的触发符（多行草稿）
+        assertEquals('$' to "code-review", ChatViewModel.parseComposerTrigger("第一行\n\$code-review"))
+        assertEquals('#' to "sess_09c6", ChatViewModel.parseComposerTrigger("abc\n#sess_09c6"))
+        // 取「最后一个」token（用户正在输入的那段）
+        assertEquals('/' to "plan", ChatViewModel.parseComposerTrigger("/go /plan"))
+        // 句中但尾随空格 → 已选完，不触发
+        assertNull(ChatViewModel.parseComposerTrigger("看下 /plan 然后"))
+        // 触发符后还有字（同一 token）→ 不是候选段
+        assertNull(ChatViewModel.parseComposerTrigger("先做 A 再做 /goal 新目标"))
     }
 
     // MARK: 审批卡三族应答形状（A-3 对象分形回归门——answer 恒对象禁平铺裸串，
@@ -1112,6 +1177,89 @@ class ChatViewModelTest {
         vm.attach(FakeConversationStore().apply { readOnly = true })
         advanceUntilIdle()
         assertNull(vm.inputHint.value, "切会话/换源：作废在途预测并清 hint")
+    }
+
+    // MARK: D13a 审批卡「稍后处理」（snoozeInteractionAutoResolution；iOS
+    // ChatViewModel.snoozeInteraction :642-668 同构——成功回流撤卡 + >1s 遮罩兜底、
+    // unknown 回执降级纯关闭）
+
+    private fun permissionInteraction(id: String = "it-1"): RemotePendingInteraction =
+        RemotePendingInteraction(
+            id = id,
+            kind = "permission",
+            title = "关键操作",
+            command = "rm -rf /tmp/x",
+            options = listOf(
+                RemoteInteractionOption("allowOnce", "允许一次"),
+                RemoteInteractionOption("rejectOnce", "拒绝"),
+            ),
+        )
+
+    @Test
+    fun snoozeAcceptedRecordsCallMasksAfterDesktopReflowMiss() = runTest {
+        val interaction = permissionInteraction()
+        val store = FakeConversationStore(interactions = listOf(interaction))
+        store.readOnly = true
+        store.snoozeAck = acceptedAck()
+        val vm = ChatViewModel(conversationId = "sess-1", scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        vm.attach(store)
+        advanceUntilIdle()
+        assertEquals(listOf("it-1"), vm.pendingInteractions.value.map { it.id })
+
+        assertNull(vm.snoozeInteraction(interaction), "权威成功 = null")
+        assertEquals(listOf("it-1"), store.snoozeCalls)
+        assertTrue(vm.snoozeHint.value is ChatViewModel.SnoozeHint.Accepted)
+        assertFalse(vm.snoozeUnsupported.value)
+
+        // 桌面未撤卡（fake 投影恒在场）：1s 后本地遮罩兜底撤卡
+        advanceTimeBy(1_100)
+        advanceUntilIdle()
+        assertEquals(emptyList(), vm.pendingInteractions.value.map { it.id })
+    }
+
+    @Test
+    fun snoozeUnknownRejectionDegradesToLocalClose() = runTest {
+        val interaction = permissionInteraction()
+        val store = FakeConversationStore(interactions = listOf(interaction))
+        store.readOnly = true
+        // 旧桌面端无 snooze 命令：reasonCode 含 unknown（iOS 宽容判定同源）
+        store.snoozeAck = JSONValue.Obj(
+            mapOf(
+                "status" to JSONValue.Str("rejected"),
+                "reasonCode" to JSONValue.Str("unknown_command"),
+            ),
+        )
+        val vm = ChatViewModel(conversationId = "sess-1", scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        vm.attach(store)
+        advanceUntilIdle()
+
+        // rejected + unknown 回执（旧桌面无 snooze 命令）→ 返回失败 + 置降级位
+        val failure = vm.snoozeInteraction(interaction)
+        assertTrue(failure is ChatViewModel.InteractionFailure.Rejected)
+        assertTrue(vm.snoozeUnsupported.value, "unknown 回执 → 按钮降级纯关闭")
+
+        // 降级路径「关闭」= 纯本地遮罩（不再发命令；snoozeCalls 不增长）
+        vm.dismissInteractionLocally(interaction)
+        advanceUntilIdle()
+        assertEquals(listOf("it-1"), store.snoozeCalls)
+        assertEquals(emptyList(), vm.pendingInteractions.value.map { it.id })
+    }
+
+    @Test
+    fun snoozeUndeliveredKeepsCardAndSurfacesFailedHint() = runTest {
+        val interaction = permissionInteraction()
+        val store = FakeConversationStore(interactions = listOf(interaction))
+        store.readOnly = true
+        store.snoozeAck = null // 未送达
+        val vm = ChatViewModel(conversationId = "sess-1", scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        vm.attach(store)
+        advanceUntilIdle()
+
+        assertEquals(ChatViewModel.InteractionFailure.Undelivered, vm.snoozeInteraction(interaction))
+        assertTrue(vm.snoozeHint.value is ChatViewModel.SnoozeHint.Failed)
+        // 未送达不落本地遮罩——卡片保留（写面禁假成功 §5-12）
+        assertEquals(listOf("it-1"), vm.pendingInteractions.value.map { it.id })
+        assertFalse(vm.snoozeUnsupported.value)
     }
 }
 

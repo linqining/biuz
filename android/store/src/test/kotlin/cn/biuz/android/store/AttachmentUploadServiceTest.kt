@@ -1,7 +1,7 @@
 package cn.biuz.android.store
 
 // 附件链路单测（2026-10-10 附件链路移植轮；对应 iOS 门禁面）：
-// - AttachmentUploadService：add 三道超限闸（空数据/20MB/8 条）、事务三步
+// - AttachmentUploadService：add 三道超限闸（空数据/20MB/10 条）、事务三步
 //   begin(sha256+totalChunks)→chunk(chunkIndex 非 offset)→commit、每块独立 base64
 //   自带 padding（A11）、Begin committed 短路 / staging 续传起点、进度错位即中止、
 //   Begin 失败不发 Abort（web u=false 同款）、Abort 未送达如实上屏（戊-3）；
@@ -46,8 +46,8 @@ class AttachmentUploadServiceTest {
         repeat(AttachmentUploadService.MAX_ITEMS) {
             assertTrue(service.add("f$it.bin", "application/octet-stream", ByteArray(1)))
         }
-        assertFalse(service.add("9th.bin", "application/octet-stream", ByteArray(1)))
-        assertTrue(service.hint!!.contains("最多同时携带 8"), "条数上限（staged 64MB 预算防击穿）：${service.hint}")
+        assertFalse(service.add("11th.bin", "application/octet-stream", ByteArray(1)))
+        assertTrue(service.hint!!.contains("最多同时携带 ${AttachmentUploadService.MAX_ITEMS}"), "条数上限（staged 64MB 预算防击穿）：${service.hint}")
         assertEquals(AttachmentUploadService.MAX_ITEMS, service.totalCount)
     }
 

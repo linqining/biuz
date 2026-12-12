@@ -32,13 +32,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -83,6 +88,7 @@ import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZOrange
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.store.AttachmentPreview
@@ -319,12 +325,23 @@ fun AttachmentThumbView(
         else -> {
             val filePreview = preview
             if (filePreview != null && !isVideo(filePreview)) {
+                var showTextPreview by remember(ref) { mutableStateOf(false) }
+                val decodedText = remember(filePreview.data, filePreview.mediaType) {
+                    val mt = filePreview.mediaType.lowercase()
+                    if (mt.startsWith("text/") || mt == "application/json" || mt.contains("xml") || mt.contains("javascript")) {
+                        filePreview.data.toString(Charsets.UTF_8).takeIf { it.isNotEmpty() }?.take(12_000)
+                    } else null
+                }
                 Column(
                     modifier = Modifier
                         .size(width = 132.dp, height = 96.dp)
                         .clip(BiuZRadius.medium)
                         .background(BiuZBgInput)
                         .border(1.dp, BiuZBorder, BiuZRadius.medium)
+                        .then(
+                            if (decodedText != null) Modifier.clickable { showTextPreview = true }
+                            else Modifier,
+                        )
                         .padding(BiuZSpacing.tiny)
                         .testTag("05-attachment-file"),
                     verticalArrangement = Arrangement.Center,
@@ -343,6 +360,60 @@ fun AttachmentThumbView(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (showTextPreview && decodedText != null) {
+                    @Suppress("DEPRECATION")
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    var copiedText by remember { mutableStateOf(false) }
+                    @OptIn(ExperimentalMaterial3Api::class)
+                    ModalBottomSheet(
+                        onDismissRequest = { showTextPreview = false },
+                        containerColor = cn.biuz.android.app.ui.theme.BiuZBgElevated,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = BiuZSpacing.lg)
+                                .padding(bottom = BiuZSpacing.xl),
+                            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = filePreview.mediaType,
+                                    style = TextStyle(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                                    color = BiuZText,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = if (copiedText) "已复制" else "复制",
+                                    style = TextStyle(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                                    color = cn.biuz.android.app.ui.theme.BiuZAccent,
+                                    modifier = Modifier
+                                        .clickable {
+                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(decodedText))
+                                            copiedText = true
+                                        }
+                                        .padding(BiuZSpacing.xs),
+                                )
+                            }
+                            Text(
+                                text = decodedText,
+                                style = TextStyle(
+                                    fontSize = 12.sp,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    lineHeight = 17.sp,
+                                ),
+                                color = BiuZText,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 420.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
                 }
             } else {
                 // 读面在途：小转圈（预览未到达；到达后上面各分支必接管）

@@ -93,7 +93,7 @@ struct ComposerOptionSheet: View {
                 dismiss()
             } label: {
                 Text("取消")
-                    .font(T.font(14.5, .medium))
+                    .font(T.font(15, .medium))
                     .foregroundColor(T.text2)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(T.bgInput)
@@ -136,10 +136,10 @@ struct ComposerOptionSheet: View {
                     .background(T.accentDim)
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(option.title).font(T.font(14.5, .medium)).foregroundColor(T.text)
+                    Text(option.title).font(T.font(15, .medium)).foregroundColor(T.text)
                     if !option.detail.isEmpty {
                         Text(option.detail)
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                             .multilineTextAlignment(.leading)
                     }

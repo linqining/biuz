@@ -16,10 +16,14 @@ package cn.biuz.android.app.ui.screen
 // 数据源 = [AppSession.storeSurface]（file/task/conversation 三 Store 面 + workspace 路径）；
 // store 换源以 epoch 为 key 重拉（iOS .task(id: ObjectIdentifier(store)) 同语义）。
 
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +43,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,8 +61,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.chat.MarkdownText
 import cn.biuz.android.app.ui.chat.byteText
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZAccent
@@ -91,7 +105,9 @@ import cn.biuz.android.protocol.DiffLine
 import cn.biuz.android.protocol.DiffLineKind
 import cn.biuz.android.protocol.FileNode
 import cn.biuz.android.protocol.CodePreviewSettings
+import cn.biuz.android.store.CommitGraphSnapshot
 import cn.biuz.android.store.FileStore
+import cn.biuz.android.store.GitIdentityInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -100,6 +116,7 @@ enum class DiffSource(val id: String) {
     WorkspaceUnstaged("unstaged"),
     WorkspaceStaged("staged"),
     Session("session"),
+    Branch("branch"),
     ;
 
     val labelRes: Int
@@ -107,12 +124,15 @@ enum class DiffSource(val id: String) {
             WorkspaceUnstaged -> R.string.files_tab_unstaged
             WorkspaceStaged -> R.string.files_tab_staged
             Session -> R.string.files_tab_session
+            Branch -> R.string.files_tab_branch
         }
 }
 
 /**
  * Diff 审查（文件页根）：分段数据源 + 统计行 + 文件卡列表 + 底部「全部批准」。
  * 演示态（EmptyFileStore）不渲染分段、行为退化为单维度空读。
+ * D22：[initialSource]/[initialSessionId] 供会话页 ⋯「更改」直达（iOS
+ * SessionChangesSheet 同位——sessionId 显式传入，不再走「最近活跃会话」兜底）。
  */
 @Composable
 fun FilesScreen(
@@ -120,13 +140,15 @@ fun FilesScreen(
     onBack: () -> Unit,
     onOpenTree: () -> Unit,
     modifier: Modifier = Modifier,
+    initialSource: DiffSource? = null,
+    initialSessionId: String? = null,
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
     val conversationStore = surface.conversation
     val scope = rememberCoroutineScope()
 
-    var source by remember { mutableStateOf(DiffSource.WorkspaceUnstaged) }
+    var source by remember { mutableStateOf(initialSource ?: DiffSource.WorkspaceUnstaged) }
     var files by remember { mutableStateOf<List<DiffFile>>(emptyList()) }
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -135,14 +157,19 @@ fun FilesScreen(
     var actionError by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var hasMore by remember { mutableStateOf(false) }
+    var branchLabel by remember(surface.epoch) { mutableStateOf<String?>(null) }
+    var pushConfirmOpen by remember { mutableStateOf(false) }
+    var pushing by remember { mutableStateOf(false) }
+    var pushMessage by remember { mutableStateOf<String?>(null) }
     // 换源/手动刷新令牌（全部批准成功后 bump 重拉列表——iOS diffReloadToken 同语义）
     var reloadTick by remember(surface.epoch) { mutableStateOf(0) }
 
     // 「本次会话」分段的会话 id（最近活动会话承载；conversations() 已按 updatedAt 排序——
     // iOS DiffViewModel :60-62/:104 直译。惰性解析：load 触发于 store 切换瞬间会话列表
-    // 可能尚未加载，一次性解析会永久落空）
+    // 可能尚未加载，一次性解析会永久落空。D22：会话页「更改」入口显式锚定
+    // initialSessionId 优先——作用域终于正确，不再有「最近活跃会话」兜底偏差）
     suspend fun sessionIdForSessionSource(): String? =
-        conversationStore.conversations().firstOrNull()?.id
+        initialSessionId ?: conversationStore.conversations().firstOrNull()?.id
 
     // 拉取 + 三态应用（空结果 + Store 失败信号 = 瞬时读取失败：replacesExisting 决定
     // 保留旧列表或转错误态；iOS DiffViewModel.applyFetch :84-97 直译）
@@ -158,11 +185,18 @@ fun FilesScreen(
                 } else {
                     emptyList()
                 }
+            DiffSource.Branch ->
+                if (target.isRemote) target.diffFiles("branch") else emptyList()
         }
         hasMore = when (src) {
             DiffSource.WorkspaceUnstaged -> target.hasMoreChanges("unstaged")
             DiffSource.WorkspaceStaged -> target.hasMoreChanges("staged")
-            DiffSource.Session -> false
+            DiffSource.Session, DiffSource.Branch -> false
+        }
+        branchLabel = if (src == DiffSource.Branch && target.isRemote) {
+            runCatching { target.branchComparisonLabel() }.getOrNull()
+        } else {
+            null
         }
         val remoteFailure = (target as? cn.biuz.android.store.RemoteFileStore)?.loadFailure(src.id)
         if (fetched.isEmpty() && remoteFailure != null) {
@@ -218,6 +252,19 @@ fun FilesScreen(
                 color = BiuZText,
                 modifier = Modifier.weight(1f),
             )
+            if (fileStore.isRemote) {
+                Text(
+                    text = if (pushing) "推送中…" else "推送",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = BiuZSeal,
+                    modifier = Modifier
+                        .clip(BiuZRadius.small)
+                        .clickable(enabled = !pushing) { pushConfirmOpen = true }
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .testTag("08-act-push"),
+                )
+            }
             Text(
                 text = "▤",
                 fontSize = 16.sp,
@@ -227,6 +274,71 @@ fun FilesScreen(
                     .padding(BiuZSpacing.sm)
                     .testTag("08-act-browse"),
             )
+        }
+        if (fileStore.isRemote) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
+                DiffSource.entries.forEach { candidate ->
+                    Text(
+                        text = stringResource(candidate.labelRes),
+                        style = TextStyle(
+                            fontSize = 12.sp,
+                            fontWeight = if (candidate == source) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = if (candidate == source) BiuZText else BiuZText3,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (candidate == source) BiuZBgInput else BiuZBgCard)
+                            .border(
+                                1.dp,
+                                if (candidate == source) BiuZBorderStrong else BiuZBorder,
+                                RoundedCornerShape(999.dp),
+                            )
+                            .clickable {
+                                scope.launch {
+                                    source = candidate
+                                    expanded = emptySet()
+                                    actionError = null
+                                    applyFetch(fileStore, candidate, replacesExisting = true)
+                                }
+                            }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
+                            .testTag("08-seg-source-${candidate.id}"),
+                    )
+                }
+            }
+            if (source == DiffSource.Branch && !branchLabel.isNullOrEmpty()) {
+                Text(
+                    text = branchLabel ?: "",
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = BiuZText3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xxs),
+                )
+            }
+        }
+        pushMessage?.let { msg ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs)
+                    .clip(BiuZRadius.small)
+                    .background(BiuZBgCard)
+                    .border(1.dp, BiuZBorderStrong, BiuZRadius.small)
+                    .clickable { pushMessage = null }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = msg, fontSize = 12.sp, color = BiuZText2, modifier = Modifier.weight(1f))
+                Text(text = "✕", fontSize = 11.sp, color = BiuZText3)
+            }
         }
         when {
             isLoading -> Text(
@@ -329,40 +441,6 @@ fun FilesScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
             ) {
-                if (fileStore.isRemote) {
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
-                            DiffSource.entries.forEach { candidate ->
-                                Text(
-                                    text = stringResource(candidate.labelRes),
-                                    style = TextStyle(
-                                        fontSize = 12.sp,
-                                        fontWeight = if (candidate == source) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
-                                    color = if (candidate == source) BiuZText else BiuZText3,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(if (candidate == source) BiuZBgInput else BiuZBgCard)
-                                        .border(
-                                            1.dp,
-                                            if (candidate == source) BiuZBorderStrong else BiuZBorder,
-                                            RoundedCornerShape(999.dp),
-                                        )
-                                        .clickable {
-                                            scope.launch {
-                                                source = candidate
-                                                expanded = emptySet()
-                                                actionError = null
-                                                applyFetch(fileStore, candidate, replacesExisting = true)
-                                            }
-                                        }
-                                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
-                                        .testTag("08-seg-source-${candidate.id}"),
-                                )
-                            }
-                        }
-                    }
-                }
                 item {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
@@ -581,6 +659,37 @@ fun FilesScreen(
                 }
             }
         }
+    }
+
+    if (pushConfirmOpen) {
+        AlertDialog(
+            onDismissRequest = { pushConfirmOpen = false },
+            title = { Text("推送当前分支到远程？") },
+            text = { Text("将把本地当前分支提交推送到桌面端 Git 远程仓库") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pushConfirmOpen = false
+                    scope.launch {
+                        pushing = true
+                        val outcome = fileStore.gitPush()
+                        pushing = false
+                        pushMessage = if (!outcome.errorMessage.isNullOrEmpty()) {
+                            "推送失败：${outcome.errorMessage}"
+                        } else {
+                            "已推送" + (outcome.target?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+                        }
+                        if (outcome.errorMessage.isNullOrEmpty() && source == DiffSource.Branch) {
+                            applyFetch(fileStore, source, replacesExisting = false)
+                        }
+                    }
+                }) { Text("确认推送", color = BiuZSeal) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pushConfirmOpen = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -808,6 +917,7 @@ fun DiffLineList(lines: List<DiffLine>, modifier: Modifier = Modifier) {
  * 工作区文件树。演示态（!isRemote）保持本地过滤；连接态搜索走 file.searchWorkspaceFiles
  * 防抖 250ms。读面三态：last-good 树 + 失败横幅共存；首载失败错误空态。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileTreeScreen(
     session: AppSession,
@@ -818,6 +928,7 @@ fun FileTreeScreen(
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
 
     var tree by remember(surface.epoch) { mutableStateOf<List<FileNode>>(emptyList()) }
     var expanded by remember { mutableStateOf(setOf<String>()) }
@@ -829,6 +940,9 @@ fun FileTreeScreen(
     var isLoading by remember(surface.epoch) { mutableStateOf(true) }
     var searchResults by remember { mutableStateOf<List<FileNode>?>(null) }
     var loadError by remember(surface.epoch) { mutableStateOf<String?>(null) }
+    var copyHint by remember { mutableStateOf<String?>(null) }
+    var commitSheetOpen by remember { mutableStateOf(false) }
+    var commitGraphOpen by remember { mutableStateOf(false) }
 
     // 拉取文件树并对账失败信号。Store 端 last-good 兜底：重拉失败返回旧树（不清空），
     // 视图旧行保留，失败横幅如实声明「暂显示上次结果」（iOS loadTree :31-39 直译）。
@@ -911,6 +1025,34 @@ fun FileTreeScreen(
                 color = BiuZText,
             )
             Spacer(Modifier.weight(1f))
+            if (fileStore.isRemote) {
+                Text(
+                    text = "图谱",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = BiuZText2,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BiuZBgInput)
+                        .clickable { commitGraphOpen = true }
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .testTag("09-act-commit-graph"),
+                )
+                Spacer(Modifier.width(BiuZSpacing.xs))
+                Text(
+                    text = "提交",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = BiuZSeal,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BiuZBgInput)
+                        .clickable { commitSheetOpen = true }
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .testTag("09-act-commit"),
+                )
+                Spacer(Modifier.width(BiuZSpacing.xs))
+            }
             // G32 仅显示变更 chip（web WorkspaceFileTree showChangedOnly 同位；
             // 开 = 拉一次 git unstaged 变更集叠加过滤）
             Text(
@@ -1058,6 +1200,21 @@ fun FileTreeScreen(
                         modifier = Modifier.padding(top = BiuZSpacing.xs),
                     )
                 }
+                copyHint?.let { msg ->
+                    item(key = "copy-hint") {
+                        Text(
+                            text = msg,
+                            fontSize = 12.sp,
+                            color = BiuZSeal,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgCard)
+                                .clickable { copyHint = null }
+                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+                        )
+                    }
+                }
                 items(visibleRows, key = { it.id }) { node ->
                     TreeRow(
                         node = node,
@@ -1070,31 +1227,61 @@ fun FileTreeScreen(
                                 onOpenPreview(node)
                             }
                         },
+                        onCopyReference = if (!node.isDirectory) {
+                            {
+                                clipboard.setText(AnnotatedString("@\"${node.path}\" "))
+                                copyHint = "已复制 @\"${node.path}\"，可粘贴到会话引用"
+                            }
+                        } else null,
+                        onCopyPath = {
+                            clipboard.setText(AnnotatedString(node.path))
+                            copyHint = "已复制路径 ${node.path}"
+                        },
                     )
                 }
-                // HIDDEN(对齐修复 H3)：一站式提交入口与检查点入口在此按 iOS FileTreeView
-                // commitSection/:294-317 同位挂载——本任务清单未含提交 sheet（iOS P3-8
-                // generateCommitMessage/commit 族），检查点三方法 web bundle 0 命中且协议
-                // 文档零实证条目（审查报告 §五），恢复条件 = 真机取证 + 协议文档立条。
-                // 破坏性入口（discardPaths/push/restoreBetweenCheckpoints）一律不接 UI。
             }
         }
     }
+
+    if (commitSheetOpen) {
+        GitCommitModalSheet(
+            fileStore = fileStore,
+            onDismiss = { commitSheetOpen = false },
+            onCommitted = {
+                commitSheetOpen = false
+                scope.launch { loadTree() }
+            },
+        )
+    }
+    if (commitGraphOpen) {
+        GitCommitGraphModalSheet(
+            fileStore = fileStore,
+            onDismiss = { commitGraphOpen = false },
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TreeRow(
     node: FileNode,
     expanded: Boolean,
     showRelativePath: Boolean,
     onClick: () -> Unit,
+    onCopyReference: (() -> Unit)? = null,
+    onCopyPath: (() -> Unit)? = null,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(BiuZRadius.small)
             .background(BiuZBgCard)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { if (onCopyReference != null || onCopyPath != null) menuOpen = true },
+            )
             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
             .testTag("09-row-${if (node.isDirectory) "dir" else "file"}-${node.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -1140,6 +1327,182 @@ private fun TreeRow(
             }
         }
     }
+    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+        onCopyReference?.let { act ->
+            DropdownMenuItem(
+                text = { Text("引用到对话 (@)") },
+                onClick = { menuOpen = false; act() },
+            )
+        }
+        onCopyPath?.let { act ->
+            DropdownMenuItem(
+                text = { Text("复制路径") },
+                onClick = { menuOpen = false; act() },
+            )
+        }
+    }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GitCommitModalSheet(
+    fileStore: FileStore,
+    onDismiss: () -> Unit,
+    onCommitted: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var identity by remember { mutableStateOf<GitIdentityInfo?>(null) }
+    var diffPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var message by remember { mutableStateOf("") }
+    var generating by remember { mutableStateOf(false) }
+    var committing by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(fileStore) {
+        identity = runCatching { fileStore.gitIdentity() }.getOrNull()
+        val staged = runCatching { fileStore.diffFiles("staged") }.getOrDefault(emptyList())
+        val unstaged = runCatching { fileStore.diffFiles("unstaged") }.getOrDefault(emptyList())
+        diffPaths = (staged + unstaged).map { it.path }.distinct()
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BiuZBgCard) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(BiuZSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+        ) {
+            Text("Git 提交", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
+            val idMissing = identity?.isComplete != true
+            Text(
+                text = identity?.displayText?.takeIf { it.isNotEmpty() }
+                    ?: "桌面端未配置 Git 用户名或邮箱，提交不可用",
+                fontSize = 12.sp,
+                color = if (idMissing) BiuZOrange else BiuZText3,
+            )
+            BasicTextField(
+                value = message,
+                onValueChange = { message = it },
+                textStyle = TextStyle(fontSize = 14.sp, color = BiuZText),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 84.dp)
+                    .clip(BiuZRadius.medium)
+                    .background(BiuZBgInput)
+                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                    .padding(BiuZSpacing.md),
+                decorationBox = { inner ->
+                    if (message.isEmpty()) Text("输入提交说明", fontSize = 14.sp, color = BiuZText3)
+                    inner()
+                },
+            )
+            Text(
+                text = if (generating) "正在生成提交说明…" else "✨ 自动生成提交说明",
+                fontSize = 13.sp,
+                color = BiuZSeal,
+                modifier = Modifier
+                    .clip(BiuZRadius.small)
+                    .background(BiuZBgInput)
+                    .clickable(enabled = !generating) {
+                        scope.launch {
+                            generating = true
+                            val generated = runCatching {
+                                fileStore.generateCommitMessage(diffPaths)
+                            }.getOrNull()
+                            generating = false
+                            if (!generated.isNullOrBlank()) {
+                                message = generated
+                            } else {
+                                statusText = "未能生成提交说明，请手动填写"
+                            }
+                        }
+                    }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+            )
+            statusText?.let { Text(text = it, fontSize = 12.sp, color = BiuZOrange) }
+            val canSubmit = !committing && !idMissing && message.isNotBlank()
+            Text(
+                text = if (committing) "提交中…" else "提交变更",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (canSubmit) BiuZOnSeal else BiuZText3,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(BiuZRadius.medium)
+                    .background(if (canSubmit) BiuZSeal else BiuZBgInput)
+                    .clickable(enabled = canSubmit) {
+                        scope.launch {
+                            committing = true
+                            val outcome = fileStore.commit(message.trim())
+                            committing = false
+                            if (!outcome.errorMessage.isNullOrEmpty()) {
+                                statusText = "提交失败：${outcome.errorMessage}"
+                            } else {
+                                onCommitted()
+                            }
+                        }
+                    }
+                    .padding(vertical = BiuZSpacing.md),
+            )
+            Spacer(Modifier.height(BiuZSpacing.lg))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GitCommitGraphModalSheet(
+    fileStore: FileStore,
+    onDismiss: () -> Unit,
+) {
+    var snapshot by remember { mutableStateOf<CommitGraphSnapshot?>(null) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(fileStore) {
+        snapshot = runCatching { fileStore.commitGraph() }.getOrNull()
+        loading = false
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BiuZBgCard) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .padding(BiuZSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+        ) {
+            Text("提交图谱", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
+            snapshot?.comparisonText?.takeIf { it.isNotEmpty() }?.let { cmp ->
+                Text(text = cmp, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = BiuZText3)
+            }
+            when {
+                loading -> Text("加载中…", fontSize = 13.sp, color = BiuZText3)
+                snapshot == null || snapshot?.commits.isNullOrEmpty() ->
+                    Text("暂无提交记录", fontSize = 13.sp, color = BiuZText3)
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+                    items(snapshot?.commits.orEmpty(), key = { it.id }) { item ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgInput)
+                                .padding(BiuZSpacing.sm),
+                        ) {
+                            Text(text = item.subject, fontSize = 13.sp, color = BiuZText)
+                            Text(
+                                text = listOf(item.id.take(7), item.author, item.whenLabel)
+                                    .filter { it.isNotEmpty() }
+                                    .joinToString(" · "),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = BiuZText3,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // MARK: - 产物预览（Push L3）：文件名 + 大小、分段 预览/源码 + 有界分页读
@@ -1162,17 +1525,27 @@ fun FilePreviewScreen(
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var segment by remember(path) { mutableStateOf(0) } // 0=预览 1=源码
-    // G42 残面：代码预览偏好（字号 12–20/行号/换行；web codePreviewSettings 同语义）
+    // G42 残面：代码预览偏好持久化（zcode.code.preview.v1，与外观页共享）
     var previewSettings by remember(path) {
+        val prefs = context.getSharedPreferences("zcode.code.preview.v1", Context.MODE_PRIVATE)
         mutableStateOf(
             CodePreviewSettings(
-                fontSizePx = cn.biuz.android.app.ui.theme.UiFontScale.px.coerceIn(12, 20),
-                showLineNumbers = true,
-                wrapLongLines = false,
+                fontSizePx = prefs.getInt("fontSizePx", cn.biuz.android.app.ui.theme.UiFontScale.px).coerceIn(12, 20),
+                showLineNumbers = prefs.getBoolean("showLineNumbers", true),
+                wrapLongLines = prefs.getBoolean("wrapLongLines", false),
             ),
         )
+    }
+    fun updatePreviewSettings(next: CodePreviewSettings) {
+        previewSettings = next
+        context.getSharedPreferences("zcode.code.preview.v1", Context.MODE_PRIVATE).edit()
+            .putInt("fontSizePx", next.fontSizePx)
+            .putBoolean("showLineNumbers", next.showLineNumbers)
+            .putBoolean("wrapLongLines", next.wrapLongLines)
+            .apply()
     }
     var content by remember(path) { mutableStateOf("") }
     var isLoading by remember(path) { mutableStateOf(true) }
@@ -1238,7 +1611,7 @@ fun FilePreviewScreen(
                     .clickable(onClick = onBack)
                     .padding(BiuZSpacing.sm),
             )
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = name,
                     style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
@@ -1251,6 +1624,25 @@ fun FilePreviewScreen(
                         ?: (totalBytes.takeIf { it > 0 }?.let { byteText(it) } ?: "—"),
                     style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
                     color = BiuZText3,
+                )
+            }
+            if (!isImage && content.isNotEmpty()) {
+                Text(
+                    text = "分享",
+                    fontSize = 12.sp,
+                    color = BiuZSeal,
+                    modifier = Modifier
+                        .clip(BiuZRadius.small)
+                        .clickable {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, name)
+                                putExtra(Intent.EXTRA_TEXT, content)
+                            }
+                            context.startActivity(Intent.createChooser(sendIntent, name))
+                        }
+                        .padding(BiuZSpacing.sm)
+                        .testTag("09-act-share"),
                 )
             }
         }
@@ -1372,21 +1764,26 @@ fun FilePreviewScreen(
                     )
                 }
 
-                segment == 0 -> Text(
-                    // 预览段（markdown 正文原样呈现——TinyMarkdown 富渲染未移植，见文件头偏差注）
-                    text = content,
-                    style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-                    color = BiuZText,
+                segment == 0 -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(BiuZRadius.medium)
                         .background(BiuZBgCard)
                         .padding(BiuZSpacing.md),
-                )
+                ) {
+                    if (isMarkdown) {
+                        MarkdownText(text = content, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        Text(
+                            text = content,
+                            style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+                            color = BiuZText,
+                        )
+                    }
+                }
 
                 else -> {
-                    // G42 残面：源码段顶三键行内控制（字号循环 12→20→12 / 行号 / 换行；
-                    // web settingsCodePreview 移动端化——独立设置页入口成本高，行内即达意）
+                    // G42 残面：源码段顶三键行内控制（字号循环 12→20→12 / 行号 / 换行）
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1403,8 +1800,10 @@ fun FilePreviewScreen(
                                 .clip(BiuZRadius.small)
                                 .background(BiuZBgInput)
                                 .clickable {
-                                    previewSettings = previewSettings.copy(
-                                        fontSizePx = if (previewSettings.fontSizePx >= 20) 12 else previewSettings.fontSizePx + 1,
+                                    updatePreviewSettings(
+                                        previewSettings.copy(
+                                            fontSizePx = if (previewSettings.fontSizePx >= 20) 12 else previewSettings.fontSizePx + 1,
+                                        ),
                                     )
                                 }
                                 .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
@@ -1418,8 +1817,10 @@ fun FilePreviewScreen(
                                 .clip(BiuZRadius.small)
                                 .background(BiuZBgInput)
                                 .clickable {
-                                    previewSettings = previewSettings.copy(
-                                        showLineNumbers = !previewSettings.showLineNumbers,
+                                    updatePreviewSettings(
+                                        previewSettings.copy(
+                                            showLineNumbers = !previewSettings.showLineNumbers,
+                                        ),
                                     )
                                 }
                                 .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
@@ -1433,8 +1834,10 @@ fun FilePreviewScreen(
                                 .clip(BiuZRadius.small)
                                 .background(BiuZBgInput)
                                 .clickable {
-                                    previewSettings = previewSettings.copy(
-                                        wrapLongLines = !previewSettings.wrapLongLines,
+                                    updatePreviewSettings(
+                                        previewSettings.copy(
+                                            wrapLongLines = !previewSettings.wrapLongLines,
+                                        ),
                                     )
                                 }
                                 .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)

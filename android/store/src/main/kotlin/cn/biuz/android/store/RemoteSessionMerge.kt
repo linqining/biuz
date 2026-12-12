@@ -99,6 +99,10 @@ data class SessionSummary(
      * 缺席（旧桌面）= false。
      */
     val hasBackgroundWork: Boolean = false,
+    /** v4.0.0 sessions-index.ts：是否正在后台压缩上下文 */
+    val hasCompactWork: Boolean = false,
+    /** v4.2.0 sessions-index.ts：当前输入租约客户端 id */
+    val activeInputClientId: String? = null,
 )
 
 /** 会话摘要行解析（iOS `extension RemoteConversationStore.SessionSummary` 直译，:5581-5706）。 */
@@ -207,6 +211,8 @@ object SessionSummaryParser {
                 ?: workspaceObj?.get("path")?.stringValue,
             workflowActivity = dict["workflowActivity"],
             hasBackgroundWork = dict["hasBackgroundWork"]?.boolValue ?: false,
+            hasCompactWork = dict["hasCompactWork"]?.boolValue ?: false,
+            activeInputClientId = dict["activeInputClientId"]?.stringValue,
         )
     }
 }
@@ -261,6 +267,19 @@ class SessionMergeTable {
      * 不动标题与其它富字段。
      */
     private var retainedBootstrapItems: List<JSONValue> = emptyList()
+
+    /**
+     * 最近一次 listTaskList 聚合行（host-scope 主清单+置顶/归档专查或逐区聚合）。
+     * **留存并在快照/兜底替换后重放**（真机反馈 2026-11-26「会话列表不全」根修）：
+     * sessions-index 快照只覆盖当前 workspace（topic 按区派发），整表替换会把
+     * host-scope 回填带来的跨区行一并清掉——列表退化回单区直至下一轮 120s 回填。
+     * 与 [retainedBootstrapItems] 同纪律；重放走 [mergeTaskIndexRows] 的「更新者赢 +
+     * 字段级回填」，不整行替换（iOS RemoteConversationStore.retainedTaskIndexItems 同构）。
+     */
+    private var retainedTaskIndexItems: List<JSONValue> = emptyList()
+
+    /** 最近一次合并使用的本地改名 override 集（重放沿用——标题让位语义与原批一致）。 */
+    private var retainedTitleOverriddenIds: Set<String> = emptySet()
 
     /** 锁内 bootstrap 行合并（调用方持锁；语义与 [mergeBootstrapTasks] 行循环一致）。 */
     private fun mergeBootstrapRowsLocked(items: List<JSONValue>): Int {
@@ -382,6 +401,12 @@ class SessionMergeTable {
         items: List<JSONValue>,
         titleOverriddenIds: Set<String> = emptySet(),
     ): Pair<Int, Int> {
+        // 留存本轮行（快照/listSessions 兜底整表替换后重放——快照只覆盖当前 workspace
+        // topic，不留存则 host 回填的跨区行随每次快照丢失；mergeBootstrapTasks 同纪律）
+        if (items.isNotEmpty()) {
+            retainedTaskIndexItems = items
+            retainedTitleOverriddenIds = titleOverriddenIds
+        }
         var merged = 0
         var backfilled = 0
         val workspacesSeen = HashSet<String>()
@@ -484,11 +509,144 @@ class SessionMergeTable {
         mutex.withLock {
             sessions.clear()
             sessions.putAll(next)
+            lastCurrentScopeSnapshotIds = next.keys.toSet()
             // bootstrap 留存行重放（补齐本快照未覆盖/新到行的项目归属与状态）
             if (retainedBootstrapItems.isNotEmpty()) {
                 mergeBootstrapRowsLocked(retainedBootstrapItems)
             }
         }
+        // 跨区行重放（快照只覆盖当前 workspace topic；字段级回填语义，见
+        // retainedTaskIndexItems——否则 host 回填的跨区行被 clear 清掉）
+        if (retainedTaskIndexItems.isNotEmpty()) {
+            mergeTaskIndexRows(retainedTaskIndexItems, titleOverriddenIds = retainedTitleOverriddenIds)
+        }
+        // 跨区 sessions-index 活性重放（快照整表替换会把外区行的实时 phase/
+        // hasBackgroundWork 一并清掉——转圈随连接区快照闪断；overlay 重放同规）
+        replayForeignOverlay()
+    }
+
+    // MARK: 跨工作区 sessions-index 帧（字段级刷新，不建行——web 左表 join 纪律）
+
+    /**
+     * 外区实时活性 overlay（sessionId → 最近一次外区帧解析行）：快照/兜底整表替换
+     * 只重建连接区行 + task-index 留存行，外区行的实时 phase/hasBackgroundWork/
+     * 待交互投影不在任何留存源里——不重放则转圈随下一次连接区快照集体闪断
+     * （订阅还在、帧不重发，只能本地重放）。锁内读写。
+     */
+    private val foreignOverlay = HashMap<String, SessionSummary>()
+
+    /**
+     * 最近一次连接区快照/兜底读覆盖的 sessionId 集：外区 overlay 重放跳过这些 id——
+     * 连接区行的 phase 权威在连接区快照（整行替换），外区帧对同 id 只可能是历史幽灵
+     * 行（乙-6 上游 seedTaskMetaIfMissing 旧伤），不得反盖实时值。锁内读写。
+     */
+    private var lastCurrentScopeSnapshotIds: Set<String> = emptySet()
+
+    /** 跨区快照应用：逐行 [applyForeignRow]，返回实际刷新行数。 */
+    suspend fun applyForeignSnapshot(snapshot: JSONValue): Int {
+        val dict = snapshot.objectValue ?: return 0
+        val rows = dict["sessions"]?.arrayValue ?: return 0
+        var updated = 0
+        for (item in rows) {
+            if (applyForeignRow(item)) updated += 1
+        }
+        return updated
+    }
+
+    /**
+     * 跨区单条增量：`session.upserted` 刷新既有行；`session.removed` 只撤实时活性
+     * （phase 回终态默认 + overlay 撤除——web session.removed 只移除实时 detail，
+     * 持久行删除归 task-index tombstone，mapSessionSummaryToTaskMeta.ts:5-6）。
+     * 返回是否命中已知 op（未知 op 静默忽略——宽容解析纪律）。
+     */
+    suspend fun applyForeignDelta(delta: JSONValue): Boolean {
+        val dict = delta.objectValue ?: return false
+        return when (dict["op"]?.stringValue) {
+            "session.upserted" -> {
+                applyForeignRow(dict["session"] ?: return true)
+                true
+            }
+            "session.removed" -> {
+                val sessionId = dict["sessionId"]?.stringValue ?: return true
+                mutex.withLock {
+                    foreignOverlay.remove(sessionId)
+                    sessions[sessionId]?.let { existing ->
+                        sessions[sessionId] = existing.copy(
+                            phase = "completedSuccess",
+                            phaseExplicit = false,
+                            hasBackgroundWork = false,
+                        )
+                    }
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    /**
+     * 外区行字段级刷新：**只动既有行，不建行**（web applyProjectTaskActivities
+     * project-sidebar/view.ts:35-41 对持久行 map 附着 activity 的左表纪律——外区
+     * sessions-index 行不决定列表行存在性；未回填的会话等 task-index 行到达）。
+     * 刷新字段 = sessions-index 实时权威面：phase/phaseExplicit（转圈真值源）、
+     * lastActivityAt（新者赢——web mergeTaskListMembershipFields updatedAt =
+     * activity.lastActivityAt 同构）、hasBackgroundWork（排序运行层第二源）、
+     * 待交互投影块（upserted=全量对象，缺席即无挂起——整块替换）、preview（非空回填）。
+     * **不动** title/workspacePath/taskStatus（归属与持久态权威在 task-index 侧，
+     * 外区行不回写；跨快照保全语义已在快照路径承担）。
+     */
+    private suspend fun applyForeignRow(item: JSONValue): Boolean {
+        val summary = SessionSummaryParser.parse(item) ?: return false
+        val applied = applyForeignSummaryRow(summary)
+        if (applied) {
+            mutex.withLock { foreignOverlay[summary.sessionId] = summary }
+        }
+        return applied
+    }
+
+    /** 快照/兜底整表替换后重放外区实时活性（只刷既有行；行尚未回填则等下轮）。 */
+    private suspend fun replayForeignOverlay() {
+        val (overlay, snapshotIds) = mutex.withLock {
+            foreignOverlay.values.toList() to lastCurrentScopeSnapshotIds
+        }
+        for (summary in overlay) {
+            if (summary.sessionId in snapshotIds) continue // 连接区快照权威，不反盖（幽灵行防线）
+            applyForeignSummaryRow(summary)
+        }
+    }
+
+    /** 已解析行变体（[applyForeignRow] 与 overlay 重放共用同一刷新语义）。 */
+    private suspend fun applyForeignSummaryRow(summary: SessionSummary): Boolean {
+        mutex.withLock {
+            val existing = sessions[summary.sessionId] ?: return false
+            // 幽灵行防线：连接区快照覆盖的 id 权威在连接区流（整行替换）；外区帧对同
+            // id 只能是乙-6 历史幽灵行，帧时即跳过（不反盖实时 phase/活性）
+            if (summary.sessionId in lastCurrentScopeSnapshotIds) return false
+            var updated = existing.copy(
+                phase = summary.phase,
+                phaseExplicit = true,
+                hasBackgroundWork = summary.hasBackgroundWork,
+                pendingPermissionCount = summary.pendingPermissionCount,
+                pendingUserInputCount = summary.pendingUserInputCount,
+                pendingInteractionId = summary.pendingInteractionId,
+                pendingInteractionKind = summary.pendingInteractionKind,
+                pendingInteractionDeadline = summary.pendingInteractionDeadline,
+                pendingInteractionVisibleAt = summary.pendingInteractionVisibleAt,
+                pendingInteractionSnoozedAt = summary.pendingInteractionSnoozedAt,
+            )
+            val incomingAt = summary.lastActivityAt
+            val currentAt = updated.lastActivityAt
+            if (incomingAt != null && (currentAt == null || incomingAt > currentAt)) {
+                updated = updated.copy(lastActivityAt = incomingAt)
+            }
+            if (!summary.lastAssistantPreview.isNullOrEmpty() &&
+                summary.lastAssistantPreview != existing.lastAssistantPreview
+            ) {
+                updated = updated.copy(lastAssistantPreview = summary.lastAssistantPreview)
+            }
+            sessions[summary.sessionId] = updated
+        }
+        return true
     }
 
     /**
@@ -542,7 +700,15 @@ class SessionMergeTable {
         mutex.withLock {
             sessions.clear()
             sessions.putAll(next)
+            lastCurrentScopeSnapshotIds = next.keys.toSet()
         }
+        // 兜底读同样只覆盖当前 workspace（listSessions 按 workspacePath 界定范围）：
+        // 跨区行重放（applySessionsSnapshot 同口径）
+        if (retainedTaskIndexItems.isNotEmpty()) {
+            mergeTaskIndexRows(retainedTaskIndexItems, titleOverriddenIds = retainedTitleOverriddenIds)
+        }
+        // 外区实时活性重放（整表替换同样清掉外区行的 phase/后台工作——转圈不闪断）
+        replayForeignOverlay()
         return true
     }
 

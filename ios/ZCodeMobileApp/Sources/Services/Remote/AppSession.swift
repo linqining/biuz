@@ -149,6 +149,10 @@ struct RemoteQueueItem: Equatable, Identifiable {
     var text: String
     /// delivery.admitted（"queue"=排队等待 / "guide"=引导模式待发）
     var admitted: String?
+    /// 排队项种类（"/compact" compact 队列项角标）
+    var isCompact: Bool = false
+    /// 附带文件名列表（web ConversationQueuePanel 附件名预览）
+    var attachmentNames: [String] = []
     /// 编辑锁（CLI 内存权威【实证·上游仓 snapshot.ts:218-227】：冻结期间该项不能
     /// 删除/重排/立即发送，自动续跑停在该项前；缺省 = 未锁。editorId 标识单个
     /// 编辑器实例（clientId 同设备多窗口共享，不能单独作为锁归属））
@@ -171,23 +175,22 @@ struct ConversationQueueInfo: Equatable {
     var items: [RemoteQueueItem]
     /// 自动排空（桌面 queue.autoDrain；setAutoDrain 命令切换）
     var autoDrain: Bool
+    var pauseReason: String? = nil
 }
 
 // MARK: - 应用会话装配（OAuth 账户层 + 桌面配对连接层 + Store 装配策略）
 
-/// 装配策略（对齐修复后）：
+/// 装配策略：
 /// - 连接成功 → 真实 API 实现 Store 协议（remote 三件）；
 /// - 断线/连接中 → 保留现有 Store 引用（断线保留最后快照，不回落引导页）；
-/// - 未配对/连接失败 → 空实现 Store（**未连接 ≠ 演示**：无假数据；未配对=连接引导
-///   页为根，失败=空 Tab + 红横幅重试）。
-/// Mock 演示数据仅启动参数携带 `-ZCodeDemoData`（E2E 演示开关）时装配——用户裁决
-/// 「Mock 假数据全部移除，仅测试用例允许」；正式用户路径永不装配。
+/// - 未配对/连接失败 → 空实现 Store（无任何 Mock 假数据；未配对=连接引导页为根，
+///   失败=空状态与重试引导）。
 @MainActor
 @Observable
 final class AppSession {
 
     enum Mode: Equatable {
-        case demo                              // 未配对（连接引导页为根；-ZCodeDemoData 下演示数据）
+        case demo                              // 未配对（连接引导页为根）
         case connecting(ServerConfig)          // 配对连接中
         case connected(ServerConfig)           // 已连接（真实 Store）
         case connectFailed(ServerConfig, ConnectError) // 连接失败（空数据 + 红横幅重试）
@@ -360,23 +363,6 @@ final class AppSession {
     private(set) var codingPlanUsage: CodingPlanUsageInfo?
     /// 套餐权益只读投影（getEntitlementSnapshot；P3-9 额度页「当前套餐权益」子块数据源）
     private(set) var codingPlanEntitlements: CodingPlanEntitlementInfo?
-
-    /// E2E Mock 激活开关（用户裁决「Mock 假数据全部移除，仅测试用例允许」的落地）：仅启动参数携带 `-ZCodeDemoData` 时未连接态装配 Mock 三件
-    /// （演示页脚/演示清单等演示态 UI 随之保留）；正式用户路径永不装配——未连接 =
-    /// 空数据/连接引导，非「演示」。测试面零 Mock 编译引用（调研实证），改动集中在
-    /// 启动参数与装配层一处 if。
-    static let demoDataArgument = "-ZCodeDemoData"
-    static var isDemoDataEnabled: Bool {
-        ProcessInfo.processInfo.arguments.contains(demoDataArgument)
-    }
-
-    /// Mock 演示数据是否在场（isDemo 语义清理：**未连接 ≠ 演示**——仅 E2E 开关激活
-    /// 且未连接时为 true；正式路径恒 false。连接态 gating 请用 isConnected）
-    var isDemo: Bool {
-        guard Self.isDemoDataEnabled else { return false }
-        if case .connected = mode { return false }
-        return true
-    }
 
     /// 是否已连接桌面端（便捷属性：横幅/DiffActionBar/入口 gating 用；
     /// P2ExtrasViews 各页私有 isConnected 先例上移统一）
@@ -1288,11 +1274,61 @@ final class AppSession {
     }
 
     /// L5 删除服务器：清 Keychain 令牌与最近连接记录（二次确认后调用）
+    ///
+    /// 2026-11-27 修正：原实现无条件断开 + teardown + 落 demo——多设备场景下删除
+    /// **另一台**闲置记录会把当前正在用的连接一起掐断（设备与配对页列出多台时即可
+    /// 复现）。Android `deleteServer` 同缺陷，双端同修。现语义：只有删的就是当前
+    /// 连接/连接中/失败/断线所指那台才断连落 demo；删别的记录只清册。
     func deleteServer(_ server: ServerConfig) {
         ServerRegistry.remove(id: server.id)
+        let activeServerID: String? = {
+            switch mode {
+            case .connected(let s), .connecting(let s), .disconnected(let s, _),
+                 .connectFailed(let s, _):
+                return s.id
+            case .demo:
+                return nil
+            }
+        }()
+        guard activeServerID == server.id else { return }
         connection.disconnect()
         teardownRemoteStores()
         mode = .demo
+    }
+
+    /// 前台恢复存活探测（2026-11-28 根修「后台回来卡正在同步会话」）。
+    ///
+    /// 根因（专项诊断实证）：iOS 挂起进程后 LAN WebSocket 半开，`receive` 永不回调
+    /// 错误 → `ZCodeServerConnection.state` 停在 `.connected`、`isActive` 恒 true
+    /// （ZCodeServerConnection.swift:307-310）→ `onConnectionDropped` 不触发 → UI
+    /// 全程「以为已连接」，而 `ChannelClient` 全文**无 sendPing、无 idle 看门狗**
+    /// → 没有任何机制能发现这条死连接。此后任何 `conversations()` 的串行 await
+    /// 都排在这条死 socket 后面（26 工作区 × 30s 超时链 ≈ 13 分钟）。
+    ///
+    /// **`isActive` 不能作判据**（死连接下恒 true，这正是本 bug 核心）。故用一次
+    /// 带短超时的真实只读 RPC 探活：拿到回执才算活。
+    ///
+    /// - 返回 true = 连接健在（不打断用户）。
+    /// - 返回 false = 已调 [reconnect] 重建链路（旧 socket 与陈旧订阅簿记一并作废）。
+    @discardableResult
+    func probeAndRecoverIfNeeded(timeout: TimeInterval = 5) async -> Bool {
+        guard case .connected = mode else { return false }
+        // `listSessions` 是列表页首屏必用命令，轻量且只读（ReadOnlyGate 放行）
+        var builder = JSONObjectBuilder()
+        builder.set("limit", 1)
+        do {
+            _ = try await connection.call(
+                "zcode-agent", "listSessions", .json(.object(builder.fields)), timeout: timeout)
+            return true
+        } catch {
+            // 超时/传输错误 = 死连接（也可能是桌面真的慢）：一律重连，因为
+            // 重连是幂等的，而「以为连着其实没连」是用户可见的卡死
+            UserDefaults.standard.set(
+                "probe failed → reconnect: \(String(describing: error).prefix(160))",
+                forKey: "diag.foregroundProbe")
+            await reconnect()
+            return false
+        }
     }
 
     /// 断线重连（横幅「重试」/自动重连失败后的手动入口）

@@ -72,7 +72,7 @@ struct WhiteboardPanelView: View {
 
             if let notice {
                 Text(notice)
-                    .font(T.font(11.5, .semibold))
+                    .font(T.font(12, .semibold))
                     .foregroundColor(noticeIsError ? T.red : T.accentText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, T.sp4)

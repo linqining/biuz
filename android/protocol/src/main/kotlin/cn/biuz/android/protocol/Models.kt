@@ -41,7 +41,49 @@ data class ToolCall(
     val description: String? = null,
     /** 工具调用标题（行 `title`；web primary 文案优先级最高）。 */
     val title: String? = null,
+    /**
+     * 工具结果携带的图片（2026-11-27 用户「这种读取图片的看 web 怎么实现，应该要允许我
+     * 点击查看图片」）。
+     *
+     * **权威位置 = 行 `output.display.media[]`**（`{mimeType, data(base64), artifactUri?}`，
+     * ≤4 条；【实证·上游仓 zcode-protocol-v4/toolDisplay.ts:110-120】）。`output.text` 里
+     * 只有 `[Attached image/jpeg: Read image]` 这种占位串——图片本体从不在文本里
+     * （上游 `read.ts` formatReadImageOutput 只把媒体 block 送 provider）。
+     * 空列表 = 无图（不渲染占位死块）。
+     */
+    val images: List<ToolCallImage> = emptyList(),
 )
+
+/**
+ * 工具结果图片（行 `output.display.media[]` 单项投影）。
+ *
+ * 与 iOS `ToolCallImage`（Models.swift 同段落）同构。
+ */
+data class ToolCallImage(
+    /** 稳定 id（mimeType + 正文指纹；同一条工具结果内不重复）。 */
+    val id: String,
+    val mimeType: String,
+    /** base64 正文（wire 单条上限 349528 字符；null = 只有 artifactUri 引用的形态）。 */
+    val base64: String? = null,
+    /** 桌面 artifact 引用（`zcode-artifact://…` 或本地路径；无 base64 时留档展示）。 */
+    val artifactUri: String? = null,
+) {
+    /**
+     * 可解码字节（公差：忽略空白；非法 base64 返回 null 不崩）。
+     * 用 java.util.Base64（纯 JVM 可单测；:protocol 是 JVM 模块，取不到 android.util）。
+     */
+    val bytes: ByteArray?
+        get() {
+            val raw = base64 ?: return null
+            return try {
+                java.util.Base64.getMimeDecoder().decode(raw)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+
+    val isRenderable: Boolean get() = bytes != null
+}
 
 /**
  * todo/plan 步骤状态：done/now/todo 为既有三态；failed 为 BiuZ 扩展
@@ -392,6 +434,8 @@ data class BackgroundWorkSummary(
     /** 完成摘要（v4.0.0 `backgroundWorkSummarySchema.resultSummary`，max 4096；
      * 活动摘要折叠行展示，缺席 = 不展示）【实证·上游仓 snapshot.ts:401】 */
     val resultSummary: String? = null,
+    /** 后台子代理 parked（v4.2.0 `snapshot.ts:420`）：这一轮已结束，在等它自己的后台工作；仍在运行、可停止。 */
+    val parked: Boolean = false,
 ) {
     val id: String get() = workId
 
@@ -423,6 +467,11 @@ data class SubagentSessionSummary(
     val agentType: String? = null,
     val name: String? = null,
     val rawStatus: String? = null,
+    /** 后台子代理 parked（v4.2.0 `snapshot.ts:438`）：在等自身后台工作，显示「等待后台任务」且不画转圈。 */
+    val parked: Boolean = false,
+    /** stopControl（v4.2.0 `snapshot.ts:439-442`）：停止单个子代理的凭据。 */
+    val stopTaskId: String? = null,
+    val stopExecutionId: String? = null,
 ) {
     val id: String get() = childSessionId
 
@@ -437,9 +486,13 @@ data class SubagentSessionSummary(
 
 /** 待处理交互的服务端选项（A-3：应答=回传 optionId，label 仅作展示）。
  * 元素形状宽容（对象 id/optionId + label/title；裸字符串 id=label=该串）。（:331-334） */
-/** G22 多题向导单题（userInputRequestPayloadSchema.questions[] 元素） */
+/** G22 多题向导单题（userInputRequestPayloadSchema.questions[] 元素：
+ * {question, header, options[{value,label,description?,preview?}], multiSelect?}
+ * ——snapshot.ts:296-302【实证·上游仓】；header 为题面短标签，web 对话框顶部
+ * titleHeader 即它，iOS RemoteInteractionQuestion 同字段） */
 data class RemoteInteractionQuestion(
     val question: String,
+    val header: String? = null,
     val options: List<RemoteInteractionOption> = emptyList(),
     val multiSelect: Boolean = false,
 )
@@ -447,6 +500,7 @@ data class RemoteInteractionQuestion(
 data class RemoteInteractionOption(
     val id: String,
     val label: String,
+    val description: String? = null,
 )
 
 /**
@@ -501,13 +555,15 @@ data class RemotePendingInteraction(
     val pluginScope: String? = null,
     /** "install" | "enable"（确认按钮文案分叉） */
     val pluginAction: String? = null,
-    /** G22 多题向导（userInputRequestPayloadSchema.questions——{question, options[{value,
-     * label}], multiSelect?}【实证·上游仓 snapshot.ts userInputRequestPayloadSchema】；
-     * 缺席/空 = 单题卡） */
+    /** G22 多题向导（userInputRequestPayloadSchema.questions——{question, header,
+     * options[{value,label,description?,preview?}], multiSelect?}
+     * 【实证·上游仓 snapshot.ts:296-302 userInputQuestionPayloadSchema】；
+     * 缺席/空 = 单题卡；单题卡同走逐题渲染——2026-11-26 实机报障根修） */
     val questions: List<RemoteInteractionQuestion> = emptyList(),
     /** G22 提问自由输入开关（payload.freeText / 存在无选项题 / 纯自由输入——iOS
      * RemoteConversationStore.swift:3358-3366 同构【实证·上游仓 snapshot.ts freeText】） */
     val freeTextEnabled: Boolean = false,
+    val sensitive: Boolean = false,
     /** G33 行内自动决议倒计时（interactionAutoResolutionSchema snapshot.ts:329-341 两态） */
     val autoResolutionState: String? = null,
     val autoResolutionDeadline: Long? = null,
@@ -606,6 +662,100 @@ data class TurnFileChanges(
     val additions: Int,
     val deletions: Int,
     val reverted: Boolean = false,
+    /** v4.2.0 rows.ts:109：多段不连续修改（「独立修改片段」，与 reverted 同不展具体 +A/-D） */
+    val discontinuous: Boolean = false,
+    /**
+     * turnHeader 行游标（rowId + entityId；web `fileChangesTarget` 同款，
+     * SessionPane.tsx:875-879）。**「N 个文件已更改」条点开拉明细的 RPC 游标**——
+     * `conversationFileChangesV4` 的 target 必须成对提交（core.ts:11-17 row target
+     * 校验）；null = 旧行无 entityId，点开不可达（条不渲染展开入口）。
+     */
+    val targetRowId: Int? = null,
+    val targetEntityId: String? = null,
+)
+
+/**
+ * 轮维度文件变更明细项（`conversationFileChangesV4` 回执 items 元素；
+ * 【实证·上游仓 transport.ts:629-648 回执 strict schema + :613-626 params】）。
+ * patches（hunk 结构）移动端首版不上——列文件 + 各自增删已达「能点开」；
+ * patch 预览登记后续项。
+ */
+data class TurnFileChangeItem(
+    val path: String,
+    val additions: Int,
+    val deletions: Int,
+    val patches: List<DiffLine> = emptyList(),
+)
+
+/**
+ * 回合工时（turnHeader 行 `startedAt`/`endedAt`/`activeMs`/`state` 投影）。
+ *
+ * 【实证·上游仓 conversationTurnWorkSegments.ts:11-22 + protocol-spec 4.4.2】
+ * - [state]：web `ConversationTurnWorkStatus` 三态（上游 turnHeader.state 是
+ *   `running|completedSuccess|completedInterrupted|failed`，投影时归并）
+ * - [durationMs]：**权威工时**——优先 `activeMs`（排除权限等待/用户输入等待/
+ *   verifier 等待），其次 `endedAt - startedAt`；运行中两者皆缺由 UI 用 [startedAt]
+ *   对当前时钟求差
+ *
+ * 客户端禁止自己累积计时：web 注释明确「完成态缺少 activeMs/endedAt 时不能继续吃
+ * 当前时钟，否则历史『已工作』会随时间增长」。iOS `TurnWorkStatus` 同构。
+ */
+data class TurnWorkStatus(
+    val state: State,
+    /** 服务端权威时长（ms）；null = 该轮无工时（旧桌面/controlOnly 轮） */
+    val durationMs: Long? = null,
+    /** turnHeader.startedAt（epoch 毫秒）——运行中无 durationMs 时据此求差 */
+    val startedAt: Long? = null,
+) {
+    enum class State { Running, Completed, Interrupted }
+}
+
+/**
+ * 会话投影错误（`state.control.lastError`，web `SessionErrorInfo` 同构）。
+ *
+ * 【实证·上游仓 `packages/ui/src/v4/SessionPane.tsx:506-523` `toComposerUiError`
+ * + `packages/ui/src/ChatErrorBanner.tsx:191-215`】——用户报障「执行错误在 app 端
+ * 无显示」（web 有「ⓘ Cannot connect to API: write EPIPE | 展开详情 | 复制 |
+ * 反馈问题 | ✕」整条横幅，App 全静默）。
+ *
+ * **此前双端从未读 `control.lastError`**：该键在快照白名单里被整体保存，但零消费点，
+ * 于是 provider/runtime/tool/network 四类错误在移动端全部丢失。iOS `SessionErrorInfo` 同构。
+ */
+data class SessionErrorInfo(
+    /** 故障目录命名空间（`provider.rateLimited` 等；用于回溯，不上屏） */
+    val code: String,
+    /** 展示文案（桌面已本地化） */
+    val message: String,
+    /** 详细堆栈/原文（web「展开详情」弹层；null = 无详情不渲染该钮） */
+    val detail: String? = null,
+    /** 追踪 ID（复制内容的一部分） */
+    val traceId: String? = null,
+    val recoverable: Boolean = false,
+    /** provider / runtime / tool / network */
+    val source: String? = null,
+    /** 发生时间（epoch 毫秒；去重指纹用） */
+    val at: Long = 0,
+) {
+    /**
+     * 去重指纹（web `createSessionErrorKey` SessionPane.tsx:483-495 逐字段同口径）：
+     * code + at + message + traceId + detail 五件全等视为同一条错误；
+     * 关掉后不被同一投影立刻顶回来。
+     */
+    fun fingerprint(sessionId: String): String =
+        listOf(sessionId, code, at.toString(), message, traceId ?: "", detail ?: "")
+            .joinToString(":")
+}
+
+/**
+ * provider 请求重试状态（`state.control.apiRetry`，web `ApiRetryState` 同构）。
+ * 【实证·上游仓 `docs/v4-refactor/10-protocol-spec.md:520-525`】
+ */
+data class ApiRetryState(
+    val attempt: Int,
+    val maxAttempts: Int = 0,
+    /** 下次重试时间（epoch 毫秒） */
+    val nextRetryAt: Long? = null,
+    val reasonCode: String? = null,
 )
 
 /**
@@ -781,6 +931,14 @@ data class ChatMessage(
     val turnIndex: Int = -1,
     /** 服务端 turnId（行携带时；null = 无）。 */
     val turnId: String? = null,
+    /**
+     * 回合工时投影（turnHeader 行 `startedAt`/`endedAt`/`activeMs`/`state`；null = 该轮无工时）。
+     *
+     * 【实证·上游仓 conversationTurnWorkSegments.ts:11-22 + protocol-spec 4.4.2】
+     * 这是**权威工时**（`activeMs` 排除权限等待/用户等待）——web 的「工作中/已工作/已停止」
+     * 三种文案全部由它算，客户端不做本地累积计时。iOS `ChatMessage.turnWork` 同构。
+     */
+    val turnWork: TurnWorkStatus? = null,
     /** 子代理行结构化投影（web SubagentRowView：`type · status — summary`）。 */
     val subagent: SubagentSummary? = null,
     /** 产物行结构化投影（web ArtifactRowView：名称 + `TYPE · N bytes`）。 */
@@ -821,6 +979,8 @@ data class SubagentRuntimeSummary(
     val toolCallId: String? = null,
     val startedAt: Long? = null,
     val endedAt: Long? = null,
+    /** 后台子代理 parked（v4.2.0 `snapshot.ts:438`）：在等自身后台工作，仍在运行、可停止。 */
+    val parked: Boolean = false,
 ) {
     val isRunning: Boolean get() = status == "running" || status == "waiting"
 }
@@ -965,6 +1125,26 @@ data class Conversation(
             // Swift split(separator:)" omittingEmptySubsequences 默认开：空段剔除后取末段，全空回退原文
             return trimmed.split('/').lastOrNull { it.isNotEmpty() } ?: trimmed
         }
+
+    /** 列表/头行展示标题：将 `[@name](plugin://id)` 等内部提及语法还原为可读文本。 */
+    val displayTitle: String
+        get() = cleanDisplayTitle(title)
+
+    companion object {
+        private val MENTION_LINK_REGEX = Regex("""\[((?:\\.|[^\]])*)\]\((?:plugin|zcode|https?)://[^)]+\)""")
+        private val TRUNCATED_MENTION_LINK_REGEX = Regex("""\[((?:\\.|[^\]])*)\]\((?:plugin|zcode|https?)://[^\s)]*$""")
+
+        fun cleanDisplayTitle(raw: String): String {
+            if (!raw.contains("](")) return raw
+            val unescape: (String) -> String = { s ->
+                s.replace("\\[", "[")
+                    .replace("\\]", "]")
+                    .replace("\\\\", "\\")
+            }
+            val complete = MENTION_LINK_REGEX.replace(raw) { match -> unescape(match.groupValues[1]) }
+            return TRUNCATED_MENTION_LINK_REGEX.replace(complete) { match -> unescape(match.groupValues[1]) }
+        }
+    }
 }
 
 /**

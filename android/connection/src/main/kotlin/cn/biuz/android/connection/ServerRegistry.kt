@@ -51,6 +51,20 @@ class InMemoryServerRegistryPersistence : ServerRegistryPersistence {
  */
 class ServerRegistry(private val persistence: ServerRegistryPersistence) {
 
+    /**
+     * 注册表变更代数（每次 upsert / remove / 选中态变化 +1）。
+     *
+     * `servers` 是持久化直读的计算属性（无状态流）——Compose 观察不到；设备页的
+     * 「本机已配对」列表曾因此恒读旧快照，扫码新增设备后不刷新（2026-11-27 用户报
+     * 「扫码添加另一台设备没有添加到设备列表」根因之二）。UI 以本流作重组键。
+     */
+    private val _revision = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val revision: kotlinx.coroutines.flow.StateFlow<Int> = _revision
+
+    private fun bumpRevision() {
+        _revision.value = _revision.value + 1
+    }
+
     val servers: List<ServerConfig>
         get() = persistence.loadServers()
 
@@ -60,6 +74,7 @@ class ServerRegistry(private val persistence: ServerRegistryPersistence) {
         val index = all.indexOfFirst { it.id == config.id }
         if (index >= 0) all[index] = config else all.add(0, config)
         persistence.saveServers(all)
+        bumpRevision()
     }
 
     fun remove(id: String) {
@@ -67,11 +82,15 @@ class ServerRegistry(private val persistence: ServerRegistryPersistence) {
         if (selectedServerId == id) {
             persistence.saveSelectedId(null)
         }
+        bumpRevision()
     }
 
     var selectedServerId: String?
         get() = persistence.loadSelectedId()
-        set(value) = persistence.saveSelectedId(value)
+        set(value) {
+            persistence.saveSelectedId(value)
+            bumpRevision()
+        }
 
     val selectedServer: ServerConfig?
         get() = selectedServerId?.let { id -> servers.firstOrNull { it.id == id } }
@@ -80,5 +99,6 @@ class ServerRegistry(private val persistence: ServerRegistryPersistence) {
     fun clear() {
         persistence.saveServers(emptyList())
         persistence.saveSelectedId(null)
+        bumpRevision()
     }
 }

@@ -103,6 +103,22 @@ class ConversationGroupingTest {
     }
 
     @Test
+    fun pinnedSectionSortsRunningFirst() {
+        // web kind=pinned → compareProjectTaskRows → compareZCodeTaskListItems：
+        // 置顶区内运行层（isActive）恒在非运行之上（2026-11-26 对齐——此前只按
+        // updatedAt，运行中的置顶会话在移动端不居首；web「已置顶」首位即运行行）
+        val runningOld = row("pin-running-old", todayStart - 60_000L, pinned = true)
+            .copy(isRunning = true, isActive = true)
+        val idleNew = row("pin-idle-new", todayStart, pinned = true)
+        val sections = timelineSections(listOf(idleNew, runningOld), "已置顶", "最近更新")
+        assertEquals(listOf("pin-running-old", "pin-idle-new"), sections[0].rows.map { it.id })
+        // 20 上限照常生效（G34）：溢出行不进首屏
+        val many = (1..25).map { row("pin-$it", todayStart - it * 1_000L, pinned = true) }
+        assertEquals(20, timelineSections(many, "已置顶", "最近更新").first().rows.size)
+        assertEquals(25, timelineSections(many, "已置顶", "最近更新", pinnedLimit = null).first().rows.size)
+    }
+
+    @Test
     fun unreadSectionsKeepPinnedAndFilterUnread() {
         val rows = listOf(
             row("pinned-1", todayStart, pinned = true),

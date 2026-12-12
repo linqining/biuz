@@ -325,4 +325,35 @@ class ActivitySummaryModelTest {
         )
         assertTrue(model.ended.isEmpty(), "但摘要明细里 c-ok 已被忽略")
     }
+
+    @Test
+    fun avatarDismissedFiltersAvatarsCountsAndReportsRunningPlusFailed() {
+        val model = buildActivitySummaryModel(
+            workflowRuns = listOf(
+                run("r-fail-old", "errored"),
+                run("r-fail-new", "errored"),
+                run("r-ok", "completed"),
+            ),
+            backgroundWorks = listOf(work("b1", "running", startedAt = 100)),
+            subagentProjection = projection(
+                running = listOf(agent("c-parked", "running").copy(parked = true)),
+                ended = listOf(
+                    agent("c-ok-dismissed", "success", endedAt = 10),
+                    agent("c-ok-fresh", "success", endedAt = 20),
+                ),
+            ),
+            dismissed = ActivitySummaryDismissed(at = 50, workflowRunIds = listOf("r-fail-old")),
+            completedActivityCount = 2,
+            avatarDismissed = ActivitySummaryDismissed(
+                at = 50,
+                subagentIds = listOf("c-ok-dismissed"),
+                workflowRunIds = listOf("r-fail-old"),
+            ),
+        )
+        assertEquals(1, model.failedCount, "r-fail-old 被 avatarDismissed 过滤，只剩 r-fail-new")
+        assertTrue(model.isRunningAny)
+        assertEquals(2, model.count)
+        assertEquals(listOf("c-parked", "c-ok-fresh"), model.avatarSubagents.map { it.id })
+        assertTrue(model.avatarSubagents.first().parked)
+    }
 }

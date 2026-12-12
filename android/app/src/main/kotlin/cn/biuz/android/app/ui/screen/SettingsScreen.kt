@@ -2,6 +2,7 @@ package cn.biuz.android.app.ui.screen
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -16,11 +17,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Healing
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Anchor
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.ColorLens
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +54,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,12 +75,27 @@ import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
+import cn.biuz.android.connection.CodingPlanUsageInfo
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
- * 设置（iOS SettingsView 同位）：数据与统计/关于分组 + 开发者隐藏开关 +
- * 品牌页脚。行集合随里程碑扩列（IM Bot/设备与配对/模型/外观等 iOS 行的 Android
- * 落位随各自服务面移植接线）。
+ * 设置（iOS SettingsView 同位）：用户卡 + 电脑与账户分组 + 数据与统计 + 基础设置 +
+ * Agent 能力 + 关于 + 开发者隐藏开关 + 品牌页脚。
+ *
+ * D16/D18（2026-11-25 Android↔iOS 一致性收敛轮 R2，iOS SettingsView.swift 取证）：
+ * - 用户卡（iOS userCard :309-368 同构）：头像 56dp 首字母圆（iOS AgentAvatar 对位）
+ *   + 账号名 17 bold + 「@username · 已登录」mono（iOS :316-324；未登录兜底「未登录」
+ *   查表）+ Coding Plan 徽章 + 额度区（percentRemaining 真实数据才渲染进度条与百分比
+ *   ——iOS H10 同纪律，无数据不造假）；进入设置页连接态后台补拉一次
+ *   refreshDesktopReadonlyInfoInBackground（iOS .task(id: isConnected) 同口径）。
+ * - 基础设置分组对齐 iOS :433-469 行序：模型设置 / 外观 / 诊断与日志 / 语言 /
+ *   显示思考过程 / 消息流显示待办卡（Android 增行：G41 行为设置移入 Agent 能力组——
+ *   iOS :529-531 同位）；通知行不落（Android 无本地通知面——iOS NotificationService
+ *   授权驱动的开关，Android 侧数据源缺如实登记，不做死开关，AGENTS §5-13）。
+ * - 数据与统计分组对齐 iOS :470-483 行序：用量统计 / 记忆 / 项目（记忆自能力组移入
+ *   ——iOS 12-row-memory 同位）；归档行为 Android 既有功能行保留组尾（iOS 无此行，
+ *   APP-DIFF 登记）。
  *
  * 开发者模式（§5-17 裁决 Android 落位）：
  * - 品牌页脚行「BiuZ · works with ZCode」**连点 7 次**翻转（隐藏开关，[BrandTapGate]；
@@ -71,6 +112,9 @@ import kotlinx.coroutines.delay
  * - H2 startSavedWorkflow 启动入口（iOS P2ExtrasViews.swift:1091/:1125）——不在
  *   web 枚举；恢复条件 = 真机 accepted 回执。工作流库/错峰任务行随 :store 对应
  *   读面移植时接线，不属本里程碑。
+ * - D17 扩展组 IM Bot 行（iOS SettingsView.swift:428-432 group("扩展")）——Android 无
+ *   botsService 读面（iOS G-001 BotManagementView 数据源：桌面 bots 清单/运行态），
+ *   不造假登记：恢复条件 = :store bots 频道读面移植后补「扩展」组与导航行。
  */
 @Composable
 fun SettingsScreen(
@@ -92,6 +136,10 @@ fun SettingsScreen(
     onOpenHooks: () -> Unit = {},
     onOpenProjects: () -> Unit = {},
     onOpenLogin: () -> Unit = {},
+    onOpenDevices: () -> Unit = {},
+    onOpenConnect: () -> Unit = {},
+    onOpenModel: () -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val developerMode by settings.developerMode.collectAsStateWithLifecycle()
@@ -125,59 +173,41 @@ fun SettingsScreen(
         ) {
             Spacer(Modifier.height(BiuZSpacing.lg))
 
-            // 账号分组（Relay V2 账户层；2026-11-24 用户报障「没有退出登录的按钮，登录按钮
-            // 不明显」——退出入口此前只在设备页「切换账号」小字（iOS 同构），设置页无账号区。
-            // 已登录：账号行 + 实心退出按钮（复用设备页切换账号确认弹窗文案）；未登录：实心登录 CTA）
-            SettingsGroup(title = stringResource(R.string.settings_group_account)) {
+            // D16 用户卡（iOS userCard :309-368 同构；置于第一组之前）
+            SettingsUserCard(session = session)
+            Spacer(Modifier.height(BiuZSpacing.md))
+
+            // 「电脑与账户」组（2026-11-25 Android↔iOS 一致性轮；iOS SettingsView.swift
+            // :112-213 H1 合并同构）：设备与配对 = 用户视角的电脑入口；账户 = 登录态行
+            // （未登录点行进登录页、已登录点行弹退出确认——原整块 CTA 的语义收进行）；
+            // 添加服务器 = 扫码/剪贴板再配对。一台电脑只经一行进入。
+            SettingsGroup(title = stringResource(R.string.settings_group_computer_account)) {
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_pairing),
+                    icon = Icons.Outlined.Devices,
+                    subtitle = stringResource(R.string.settings_row_pairing_sub),
+                    testTagId = "12-row-pairing",
+                    onClick = onOpenDevices,
+                )
                 val oauthVersion by session.oauthSessionVersion.collectAsStateWithLifecycle()
                 androidx.compose.runtime.key(oauthVersion) {
                     val account = session.oauthUserInfo
                     if (account != null) {
                         var showLogoutConfirm by remember { mutableStateOf(false) }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = account.displayName.take(1),
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                                Spacer(Modifier.width(BiuZSpacing.sm))
-                                Text(
-                                    text = "${account.displayName} · Z.ai",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Spacer(Modifier.height(BiuZSpacing.sm))
-                            // 危险按钮 = 红描边，
-                            // 描边/字色显式取印系 red 令牌，不用 Material errorContainer 实底
-                            OutlinedButton(
-                                onClick = { showLogoutConfirm = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("13-btn-logout"),
-                                shape = BiuZRadius.medium,
-                                border = BorderStroke(1.dp, BiuZRed.copy(alpha = BiuZAlpha.half)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = BiuZRed),
-                            ) {
-                                Text(stringResource(R.string.settings_logout))
-                            }
-                        }
+                        SettingsNavRow(
+                            title = stringResource(R.string.settings_row_account),
+                            icon = Icons.Outlined.Person,
+                            subtitle = stringResource(R.string.settings_row_account_sub_fmt, account.displayName),
+                            value = stringResource(
+                                if (session.isOAuthExpired) {
+                                    R.string.settings_account_value_expired
+                                } else {
+                                    R.string.settings_account_value_in
+                                },
+                            ),
+                            testTagId = "13-btn-logout",
+                            onClick = { showLogoutConfirm = true },
+                        )
                         if (showLogoutConfirm) {
                             androidx.compose.material3.AlertDialog(
                                 onDismissRequest = { showLogoutConfirm = false },
@@ -208,51 +238,123 @@ fun SettingsScreen(
                             )
                         }
                     } else {
-                        Button(
+                        SettingsNavRow(
+                            title = stringResource(R.string.settings_row_account),
+                            icon = Icons.Outlined.Person,
+                            subtitle = stringResource(R.string.settings_account_sub_anonymous),
+                            value = stringResource(R.string.settings_account_value_out),
+                            testTagId = "13-btn-login",
                             onClick = onOpenLogin,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                                .height(44.dp)
-                                .testTag("13-btn-login"),
-                            shape = BiuZRadius.medium,
-                        ) {
-                            Text(stringResource(R.string.login_entry))
-                        }
+                        )
                     }
                 }
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_add_server),
+                    icon = Icons.Outlined.AddCircleOutline,
+                    subtitle = stringResource(R.string.settings_row_add_server_sub),
+                    testTagId = "l4-row-add",
+                    onClick = onOpenConnect,
+                )
             }
             Spacer(Modifier.height(BiuZSpacing.md))
 
-            // 数据与统计分组
+            // 数据与统计分组（iOS :470-483 行序同构：用量统计 / 记忆 / 项目；
+            // 归档 = Android 既有功能行保留组尾，iOS 无此行 APP-DIFF 登记）
             SettingsGroup(title = stringResource(R.string.settings_group_data)) {
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_usage),
+                    icon = Icons.Outlined.BarChart,
+                    subtitle = stringResource(R.string.settings_row_usage_sub),
+                    testTagId = "12-row-usage",
+                    onClick = onOpenUsage,
+                )
+                // 12-row-memory（iOS 数据与统计组第二行同位；连接态只读清单）
+                SettingsNavRow(
+                    title = stringResource(R.string.cap_memory_title),
+                    icon = Icons.Outlined.Psychology,
+                    subtitle = stringResource(R.string.settings_row_memory_sub),
+                    testTagId = "13-row-memory",
+                    onClick = { onOpenCapability("memory") },
+                )
                 // 018 项目管理（web「项目排在归档管理之前」同位；readTree 只读第一波）
                 SettingsNavRow(
                     title = stringResource(R.string.projects_title),
-                    icon = "📁",
+                    icon = Icons.Outlined.Folder,
                     subtitle = stringResource(R.string.settings_row_projects_sub),
                     testTagId = "13-row-projects",
                     onClick = onOpenProjects,
                 )
                 SettingsNavRow(
                     title = stringResource(R.string.settings_row_archives),
-                    icon = "🗄",
+                    icon = Icons.Outlined.Archive,
                     subtitle = stringResource(R.string.settings_row_archives_sub),
                     testTagId = "13-row-archives",
                     onClick = onOpenArchives,
                 )
-                SettingsNavRow(
-                    title = stringResource(R.string.settings_row_usage),
-                    icon = "📊",
-                    subtitle = stringResource(R.string.settings_row_usage_sub),
-                    testTagId = "12-row-usage",
-                    onClick = onOpenUsage,
-                )
             }
             Spacer(Modifier.height(BiuZSpacing.md))
 
-            // 基础设置分组（外观 / 语言 / G7 消息流待办卡开关）
+            // 基础设置分组（iOS :433-469 行序同构：模型/外观/诊断/语言/思考/待办卡）
             SettingsGroup(title = stringResource(R.string.settings_group_basic)) {
+                // D18 模型设置（iOS 12-row-model 同位；连接态只读清单 + 点按提示）
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_model),
+                    icon = Icons.Outlined.Tune,
+                    subtitle = null,
+                    value = null,
+                    testTagId = "12-row-model",
+                    onClick = onOpenModel,
+                )
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_appearance),
+                    icon = Icons.Outlined.DarkMode,
+                    subtitle = null,
+                    value = when (appearance) {
+                        AppAppearance.SYSTEM -> stringResource(R.string.appearance_system)
+                        AppAppearance.LIGHT -> "朱批 · 浅色"
+                        AppAppearance.DARK -> "朱批 · 深色"
+                    },
+                    testTagId = "13-row-appearance",
+                    onClick = onOpenAppearance,
+                )
+                // D18 诊断与日志（iOS SettingsView :438-439 普通行同位——R3 撤
+                // dev-gate 对齐；页内技术字段分层由 DiagnosticsScreen 自身承载）
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_diagnostics),
+                    icon = Icons.Outlined.Healing,
+                    subtitle = stringResource(R.string.settings_row_diagnostics_sub),
+                    testTagId = "12-row-diagnostics",
+                    onClick = onOpenDiagnostics,
+                )
+                SettingsNavRow(
+                    title = stringResource(R.string.language_title),
+                    icon = Icons.Outlined.Language,
+                    subtitle = null,
+                    value = when (language) {
+                        AppLanguagePreference.SYSTEM -> stringResource(R.string.language_opt_system)
+                        AppLanguagePreference.CHINESE -> stringResource(R.string.language_opt_chinese)
+                        AppLanguagePreference.ENGLISH -> stringResource(R.string.language_opt_english)
+                    },
+                    testTagId = "12-row-language",
+                    onClick = onOpenLanguage,
+                )
+                // D18 显示思考过程（iOS toggleRow :453-459 同构；生效面 = 消息流每轮
+                // 只保留首条 thinking——RemoteConversationStore 装配过滤）
+                val showThinkingProcess by settings.showThinkingProcess.collectAsStateWithLifecycle()
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_row_thinking),
+                    subtitle = stringResource(R.string.settings_row_thinking_sub),
+                    isOn = showThinkingProcess,
+                    onToggle = { enabled ->
+                        settings.setShowThinkingProcess(enabled)
+                        // 写入面：随开关变更落当前装配的 RemoteConversationStore
+                        // （iOS ChatView.swift:141 同口径；对已装配会话整体重建）
+                        (session.storeSurface.value.conversation as?
+                            cn.biuz.android.store.RemoteConversationStore)
+                            ?.setShowThinkingProcessInPlace(enabled)
+                    },
+                    testTagId = "12-row-thinking",
+                )
                 // G7（2026-11-25 与 iOS 同步）：消息流内待办卡开关（web
                 // messageStreamShowTodos default(false) 同值同义；本机偏好）
                 val showTodosInStream by settings.showTodosInStream.collectAsStateWithLifecycle()
@@ -263,86 +365,44 @@ fun SettingsScreen(
                     onToggle = { enabled -> settings.setShowTodosInStream(enabled) },
                     testTagId = "12-row-stream-todos",
                 )
-                // G41（2026-11-25 与 iOS 同步）：行为设置（桌面行为五键策展面——
-                // setting 频道直写；导航面经 onOpenBehavior 参数挂 BiuZApp）
-                SettingsNavRow(
-                    title = stringResource(R.string.settings_row_behavior),
-                    icon = "⚙",
-                    subtitle = stringResource(R.string.settings_row_behavior_sub),
-                    value = null,
-                    testTagId = "12-row-behavior",
-                    onClick = onOpenBehavior,
-                )
-                SettingsNavRow(
-                    title = stringResource(R.string.settings_row_appearance),
-                    icon = "🌗",
-                    subtitle = null,
-                    value = when (appearance) {
-                        AppAppearance.SYSTEM -> stringResource(R.string.appearance_system)
-                        AppAppearance.LIGHT -> "朱批 · 浅色"
-                        AppAppearance.DARK -> "朱批 · 深色"
-                    },
-                    testTagId = "13-row-appearance",
-                    onClick = onOpenAppearance,
-                )
-                SettingsNavRow(
-                    title = stringResource(R.string.language_title),
-                    icon = "🌐",
-                    subtitle = null,
-                    value = when (language) {
-                        AppLanguagePreference.SYSTEM -> stringResource(R.string.language_opt_system)
-                        AppLanguagePreference.CHINESE -> stringResource(R.string.language_opt_chinese)
-                        AppLanguagePreference.ENGLISH -> stringResource(R.string.language_opt_english)
-                    },
-                    testTagId = "12-row-language",
-                    onClick = onOpenLanguage,
-                )
             }
             Spacer(Modifier.height(BiuZSpacing.md))
 
-            // 关于分组
-            // Agent 能力组（iOS 12-row-memory/skills/mcp/plugins 同位；连接态只读清单）
+            // Agent 能力组（iOS Agent 能力组同位；G41 行为设置自基础设置移入——iOS :529-531）
             SettingsGroup(title = stringResource(R.string.settings_group_capabilities)) {
-                // 027 个性化（web Agent 能力组第一项同位；「仅本地桌面端」指引页）
+                // 027 个性化：行内说明（Batch 3 收拢零交互指引页，消除无效次级跳转）
                 SettingsNavRow(
                     title = stringResource(R.string.personalization_title),
-                    icon = "🧬",
-                    subtitle = stringResource(R.string.settings_row_personalization_sub),
+                    icon = Icons.Outlined.ColorLens,
+                    subtitle = stringResource(R.string.personalization_local_only),
                     testTagId = "13-row-personalization",
-                    onClick = onOpenPersonalization,
-                )
-                SettingsNavRow(
-                    title = stringResource(R.string.cap_memory_title),
-                    icon = "🧠",
-                    subtitle = stringResource(R.string.settings_row_memory_sub),
-                    testTagId = "13-row-memory",
-                    onClick = { onOpenCapability("memory") },
+                    onClick = null,
                 )
                 // 026 子智能体（web Agent 能力组同位；subagents.list 只读清单）
                 SettingsNavRow(
                     title = stringResource(R.string.subagents_title),
-                    icon = "🤖",
+                    icon = Icons.Outlined.SmartToy,
                     subtitle = stringResource(R.string.settings_row_subagents_sub),
                     testTagId = "13-row-subagents",
                     onClick = onOpenSubagents,
                 )
                 SettingsNavRow(
                     title = stringResource(R.string.cap_skills_title),
-                    icon = "✨",
+                    icon = Icons.Outlined.StarOutline,
                     subtitle = stringResource(R.string.settings_row_skills_sub),
                     testTagId = "13-row-skills",
                     onClick = { onOpenCapability("skills") },
                 )
                 SettingsNavRow(
                     title = stringResource(R.string.cap_mcp_title),
-                    icon = "🖧",
+                    icon = Icons.Outlined.Storage,
                     subtitle = stringResource(R.string.settings_row_mcp_sub),
                     testTagId = "13-row-mcp",
                     onClick = { onOpenCapability("mcp") },
                 )
                 SettingsNavRow(
                     title = stringResource(R.string.cap_plugins_title),
-                    icon = "🧩",
+                    icon = Icons.Outlined.Extension,
                     subtitle = stringResource(R.string.settings_row_plugins_sub),
                     testTagId = "13-row-plugins",
                     onClick = { onOpenCapability("plugins") },
@@ -350,7 +410,7 @@ fun SettingsScreen(
                 // 023 自动化（iOS 12-row-automation 同位；只读清单 + 运行历史）
                 SettingsNavRow(
                     title = stringResource(R.string.automation_title),
-                    icon = "⏰",
+                    icon = Icons.Outlined.Schedule,
                     subtitle = stringResource(R.string.settings_row_automation_sub),
                     testTagId = "12-row-automation",
                     onClick = onOpenAutomations,
@@ -358,7 +418,7 @@ fun SettingsScreen(
                 // G-024 错峰任务（iOS 12-row-offpeak 同位；off-peak-task 频道 list 只读）
                 SettingsNavRow(
                     title = "错峰任务",
-                    icon = "🌙",
+                    icon = Icons.Outlined.Bedtime,
                     subtitle = "低峰期排队的后台任务",
                     value = null,
                     testTagId = "12-row-offpeak",
@@ -367,7 +427,7 @@ fun SettingsScreen(
                 // 024 钩子（web Agent 能力组同位；hooks.loadHooks 只读清单）
                 SettingsNavRow(
                     title = stringResource(R.string.hooks_title),
-                    icon = "⚓",
+                    icon = Icons.Outlined.Anchor,
                     subtitle = stringResource(R.string.settings_row_hooks_sub),
                     testTagId = "13-row-hooks",
                     onClick = onOpenHooks,
@@ -375,18 +435,28 @@ fun SettingsScreen(
                 // G43 自动归档（iOS 12-row-auto-archive 同位；two keys 写入桌面侧）
                 SettingsNavRow(
                     title = "自动归档",
-                    icon = "🗂",
+                    icon = Icons.Outlined.Archive,
                     subtitle = "旧任务按保留时长自动归档（桌面侧设置）",
                     value = null,
                     testTagId = "12-row-auto-archive",
                     onClick = onOpenAutoArchive,
+                )
+                // G41（2026-11-25 与 iOS 同步）：行为设置（桌面行为五键策展面；
+                // iOS Agent 能力组末位同位 :529-531）
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_row_behavior),
+                    icon = Icons.Outlined.Settings,
+                    subtitle = stringResource(R.string.settings_row_behavior_sub),
+                    value = null,
+                    testTagId = "12-row-behavior",
+                    onClick = onOpenBehavior,
                 )
                 // 028 桌面设置同步（iOS 12-row-desktop-settings 同位；连接态二分副标题）
                 val connectedForDesktopSettings =
                     session.mode.collectAsStateWithLifecycle().value is AppSession.Mode.Connected
                 SettingsNavRow(
                     title = stringResource(R.string.desktop_settings_title),
-                    icon = "🖥",
+                    icon = Icons.Outlined.Computer,
                     subtitle = stringResource(
                         if (connectedForDesktopSettings) {
                             R.string.desktop_settings_sub_connected
@@ -411,16 +481,9 @@ fun SettingsScreen(
             // feedbackService 仅 create/comment/upload 族无 list，app 侧形状亦未探针）。
             // 恢复条件：feedback.list 真机探针回执成形后还原 navRow
             // （title=反馈工单，testTag=12-row-feedback）+ 路由与只读页。
-            // SettingsGroup(title = …) {
-            //     SettingsNavRow(
-            //         title = stringResource(R.string.settings_row_feedback),
-            //         subtitle = stringResource(R.string.settings_row_feedback_sub),
-            //         testTagId = "12-row-feedback",
-            //         onClick = onOpenFeedbackTickets,
-            //     )
-            // }
-            // HIDDEN(H2 startSavedWorkflow 启动)：不在 web 枚举；恢复条件 = 真机
-            // accepted 回执（工作流库行与运行详情随 :store 读面移植另行接线）。
+            // HIDDEN(D17 扩展组 IM Bot)：Android 无 botsService 读面，不造假登记
+            // （iOS SettingsView.swift:428-432「扩展」组 12-row-bot；恢复条件 =
+            // :store bots 频道清单/运行态读面移植）。
             Spacer(Modifier.height(BiuZSpacing.md))
 
             // 开发者分组（仅开启态出现；总开关自持）
@@ -499,4 +562,204 @@ fun SettingsScreen(
             Spacer(Modifier.height(BiuZSpacing.xxl))
         }
     }
+}
+
+/**
+ * D16 用户卡（iOS userCard SettingsView.swift:309-368 同构）：头像 + 账号名 +
+ * 「@username · 已登录」+ Coding Plan 徽章 + 额度区。
+ *
+ * 额度纪律（iOS H10 同源）：无真实 percentRemaining 数据时进度条与百分比整块不渲染
+ * （仅明细行走诚实文案「额度未获取 · 连接后自动刷新」）；连接态进入设置页后台补拉
+ * 一次桌面只读链（iOS .task(id: isConnected) refreshDesktopReadonlyInfo 同口径——
+ * Android 用 in-flight 去重的 Background 变体，冷启 bootstrap 已拉过则不重发）。
+ */
+@Composable
+private fun SettingsUserCard(session: AppSession) {
+    val mode by session.mode.collectAsStateWithLifecycle()
+    val connected = mode is AppSession.Mode.Connected
+    // OAuth 登录态（oauthSessionVersion 变更即重组；iOS oauthUserInfo 直读同构）
+    val oauthVersion by session.oauthSessionVersion.collectAsStateWithLifecycle()
+    androidx.compose.runtime.key(oauthVersion) {
+        val account = session.oauthUserInfo
+        val usage by session.codingPlanUsage.collectAsStateWithLifecycle()
+
+        // 连接态进入设置页补拉一次（iOS userCard .task(id: isConnected) 同口径）
+        LaunchedEffect(connected) {
+            if (connected) session.refreshDesktopReadonlyInfoInBackground()
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainer, BiuZRadius.large)
+                .border(BorderStroke(1.dp, cn.biuz.android.app.ui.theme.BiuZBorder), BiuZRadius.large)
+                .padding(BiuZSpacing.lg)
+                .testTag("12-usercard"),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(BiuZSpacing.md),
+            ) {
+                // 头像位：首字母圆（iOS AgentAvatar(56) 对位；无远程图加载面，
+                // 取 displayName 首字符——未登录兜底「未」）
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(cn.biuz.android.app.ui.theme.BiuZAccent.copy(alpha = BiuZAlpha.faint), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        // 动态字符直出（首字母非本地化键面）
+                        text = (account?.displayName ?: stringResource(R.string.settings_usercard_signed_out))
+                            .trim()
+                            .firstOrNull()
+                            ?.toString()
+                            ?: "未",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = cn.biuz.android.app.ui.theme.BiuZAccent,
+                    )
+                }
+                Column {
+                    // G-020 + H10 同口径：连接态绑 OAuth displayName（真实数据），
+                    // 兜底「未登录」查表（原 iOS 兜底演示假名已移除）
+                    Text(
+                        text = account?.displayName
+                            ?: stringResource(R.string.settings_usercard_signed_out),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = cn.biuz.android.app.ui.theme.BiuZText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // 「@username · 已登录」mono（若 username 与 displayName 同串则精简为 Z.ai · 已登录）
+                    account?.username?.takeIf { it.isNotEmpty() }?.let { username ->
+                        Spacer(Modifier.height(BiuZSpacing.xxs))
+                        val subtitleText = if (username.equals(account.displayName, ignoreCase = true)) {
+                            "Z.ai · ${stringResource(R.string.settings_account_value_in)}"
+                        } else {
+                            stringResource(
+                                R.string.settings_usercard_handle_fmt,
+                                username,
+                                stringResource(R.string.settings_account_value_in),
+                            )
+                        }
+                        Text(
+                            text = subtitleText,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = BiuZText3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(BiuZSpacing.xs))
+                    // Coding Plan 徽章（iOS :325-333 同构：accent 实底胶囊 + onAccent 字）
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .height(18.dp)
+                            .background(cn.biuz.android.app.ui.theme.BiuZAccent, RoundedCornerShape(999.dp))
+                            .padding(horizontal = BiuZSpacing.sm),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(BiuZSpacing.xxs),
+                    ) {
+                        Text(
+                            text = "⚡",
+                            fontSize = 10.sp,
+                            color = cn.biuz.android.app.ui.theme.BiuZOnAccent,
+                        )
+                        Text(
+                            text = "Coding Plan",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cn.biuz.android.app.ui.theme.BiuZOnAccent,
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(BiuZSpacing.sm))
+            UsageSection(usage = usage)
+        }
+    }
+}
+
+/** 额度区（iOS :337-354 同构）：进度条与百分比只在真实数据在场时渲染（H10）。 */
+@Composable
+private fun UsageSection(usage: CodingPlanUsageInfo?) {
+    val percentRemaining = usage?.percentRemaining
+    if (percentRemaining != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.settings_usage_remaining),
+                fontSize = 11.sp,
+                color = BiuZText3,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(
+                    R.string.settings_usage_percent_fmt,
+                    (percentRemaining * 100).roundToInt(),
+                ),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                color = cn.biuz.android.app.ui.theme.BiuZAccent,
+            )
+        }
+        Spacer(Modifier.height(BiuZSpacing.xs))
+        // 细进度条（iOS ThinProgressBar(5) 同构：track faint + fill accent）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .background(cn.biuz.android.app.ui.theme.BiuZAccent.copy(alpha = BiuZAlpha.faint), RoundedCornerShape(999.dp)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(percentRemaining.toFloat().coerceIn(0f, 1f))
+                    .height(5.dp)
+                    .background(cn.biuz.android.app.ui.theme.BiuZAccent, RoundedCornerShape(999.dp)),
+            )
+        }
+        Spacer(Modifier.height(BiuZSpacing.xs))
+    }
+    Text(
+        text = usageDetailText(usage),
+        fontSize = 10.sp,
+        color = BiuZText3,
+    )
+}
+
+/** 明细行（iOS usageDetailText :284-307 直译：used/limit → 百分比 → 窗口摘要 → 重置）。 */
+@Composable
+private fun usageDetailText(usage: CodingPlanUsageInfo?): String {
+    if (usage == null) {
+        return stringResource(R.string.settings_usage_not_available)
+    }
+    val parts = mutableListOf<String>()
+    val used = usage.used
+    val limit = usage.limit
+    val percentRemaining = usage.percentRemaining
+    if (used != null && limit != null) {
+        parts += stringResource(R.string.settings_usage_used_fmt, used, limit)
+    } else if (percentRemaining != null) {
+        parts += stringResource(
+            R.string.settings_usage_used_percent_fmt,
+            ((1 - percentRemaining) * 100).roundToInt(),
+        )
+    }
+    for (window in usage.windows) {
+        // iOS `where window.level != "TIME_LIMIT"` 同构：5 小时主窗已在首段，避免重复
+        if (window.level == "TIME_LIMIT") continue
+        val percentUsed = window.percentUsed?.roundToInt() ?: continue
+        parts += "${window.label} ${percentUsed}%"
+    }
+    usage.resetsAtText?.takeIf { it.isNotEmpty() }?.let { resetsAt ->
+        parts += stringResource(R.string.settings_usage_reset_fmt, resetsAt)
+    }
+    if (parts.isEmpty()) {
+        parts += stringResource(R.string.settings_usage_detail_empty)
+    }
+    return parts.joinToString(" · ")
 }

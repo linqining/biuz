@@ -14,17 +14,21 @@ object Routes {
     const val PENDING_APPROVALS = "pending_approvals" // R1 待批收件箱（跨会话摘要）
     const val BEHAVIOR_SETTINGS = "settings/behavior" // G41 行为设置（setting 频道五键策展面）
     const val COMMAND_CENTER = "command_center" // G38 命令中心统一搜索（三 scope + 历史）
-    const val MENTION_PICKER = "mention_picker" // G15 @ 文件提及候选面板（点选插草稿）
     const val SETTINGS = "settings"
     const val CHAT = "chat/{sessionId}"
     const val LANGUAGE = "settings/language"
     const val ABOUT = "settings/about"
     const val USAGE = "settings/usage"
     // 文件页（Diff 审查根 + 目录树 + 文件预览；预览携 path/name/size 查询参数，
-    // path 含斜杠经 Uri.encode 过路由）
-    const val FILES = "files"
+    // path 含斜杠经 Uri.encode 过路由。D22 起支持 source/sessionId 查询参数——
+    // 会话页 ⋯「更改」直达会话变更源并显式锚定 sessionId，缺席 = 原行为）
+    const val FILES = "files?source={source}&sessionId={sessionId}"
     const val FILES_TREE = "filesTree"
     const val FILES_PREVIEW = "filesPreview?path={path}&name={name}&size={size}"
+
+    /** D22 会话页 ⋯「更改」直达：默认落会话变更源 + 显式 sessionId（iOS SessionChangesSheet 同位）。 */
+    fun filesWithSession(sessionId: String): String =
+        "files?source=session&sessionId=${android.net.Uri.encode(sessionId)}"
 
     fun chat(sessionId: String): String = "chat/$sessionId"
 
@@ -35,6 +39,12 @@ object Routes {
 
     /** 015 外观设置 */
     const val APPEARANCE = "appearance"
+
+    /** D18 模型设置（连接态 model-selection.getView 只读清单；H12 绑定由桌面端决定） */
+    const val MODEL = "settings/model"
+
+    /** D18 诊断与日志（connect.log 导出；R2 裁决 dev-gate 入口） */
+    const val DIAGNOSTICS = "settings/diagnostics"
 
     /** 019 归档管理 */
     const val ARCHIVES = "archives"

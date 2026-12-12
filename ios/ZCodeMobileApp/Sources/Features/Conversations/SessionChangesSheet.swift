@@ -20,6 +20,9 @@ struct SessionChangesSheet: View {
     @State private var viewModel = DiffViewModel()
     /// 全部批准进行中（spinner + disabled：桌面 stagePaths 往返期间无指示即「点了没反应」）
     @State private var isApprovingAll = false
+    @State private var showPushConfirm = false
+    @State private var isPushing = false
+    @State private var pushNotice: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -62,11 +65,45 @@ struct SessionChangesSheet: View {
                             .lineLimit(1)
                         if viewModel.pendingCount > 0 {
                             Text(String(localized: "\(viewModel.pendingCount) 个文件待批准"))
-                                .font(T.font(10.5))
+                                .font(T.font(11))
                                 .foregroundColor(T.text3)
                         }
                     }
                 }
+                if viewModel.isRemote {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showPushConfirm = true
+                        } label: {
+                            Image(systemName: "arrow.up.circle")
+                                .font(.system(size: 16))
+                                .foregroundColor(isPushing ? T.text3 : T.accentText)
+                        }
+                        .disabled(isPushing)
+                        .accessibilityIdentifier("05-changes-push")
+                    }
+                }
+            }
+            .confirmationDialog(
+                String(localized: "推送当前分支到远端？"),
+                isPresented: $showPushConfirm,
+                titleVisibility: .visible) {
+                Button(String(localized: "推送")) {
+                    Task {
+                        isPushing = true
+                        pushNotice = nil
+                        viewModel.actionError = nil
+                        let outcome = await store.gitPush()
+                        isPushing = false
+                        if let err = outcome.errorMessage {
+                            viewModel.actionError = err
+                        } else {
+                            let target = outcome.target ?? String(localized: "远端")
+                            pushNotice = String(localized: "已推送到 \(target)")
+                        }
+                    }
+                }
+                Button(String(localized: "取消"), role: .cancel) {}
             }
             .safeAreaInset(edge: .bottom) {
                 if !viewModel.files.isEmpty && showsApproveAll {
@@ -94,7 +131,7 @@ struct SessionChangesSheet: View {
 
     /// 「全部批准」可见性：会话源 + 未暂存源（已暂存集已入 index，无「批准」语义）
     private var showsApproveAll: Bool {
-        viewModel.source != .workspaceStaged
+        viewModel.source != .workspaceStaged && viewModel.source != .branch
     }
 
     private var fileList: some View {
@@ -111,13 +148,25 @@ struct SessionChangesSheet: View {
                             }),
                         identifierPrefix: "05-changes-seg")
                 }
+                if viewModel.source == .branch, let label = viewModel.branchComparisonLabel, !label.isEmpty {
+                    Text(label)
+                        .font(T.mono(11))
+                        .foregroundColor(T.text3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let pushNotice {
+                    Text(pushNotice)
+                        .font(T.font(12, .semibold))
+                        .foregroundColor(T.accentText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let error = viewModel.actionError {
                     // 写面失败如实上屏（服务端 reason；点按清除，下次动作亦自动清除）
                     HStack(spacing: T.sp2) {
                         Image(systemName: "exclamationmark.circle")
                             .font(.system(size: 12))
                         Text(error)
-                            .font(T.font(11.5, .semibold))
+                            .font(T.font(12, .semibold))
                             .lineLimit(3)
                         Spacer(minLength: 0)
                     }
@@ -136,7 +185,7 @@ struct SessionChangesSheet: View {
                             .font(.system(size: 12))
                             .foregroundColor(T.text3)
                         Text(String(localized: "仅显示前 20 个文件，更多变更请在桌面端查看"))
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                         Spacer(minLength: 0)
                     }
@@ -161,7 +210,7 @@ struct SessionChangesSheet: View {
         VStack(spacing: T.sp2) {
             if let error = viewModel.actionError {
                 Text(error)
-                    .font(T.font(10.5, .semibold))
+                    .font(T.font(11, .semibold))
                     .foregroundColor(T.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onTapGesture { viewModel.actionError = nil }

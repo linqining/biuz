@@ -5,7 +5,7 @@
 // 条目 kind：reasoning（思考）/ toolCall（工具）/ assistant（正文）。
 
 const ROLE_STYLES = {
-  reasoning: { label: '思考', color: 'var(--color-violet)' },
+  reasoning: { label: '思考', color: 'var(--color-muted)' },
   toolCall: { label: '工具', color: 'var(--color-info)' },
   assistant: { label: '回复', color: 'var(--color-muted)' },
 };

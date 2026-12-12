@@ -29,7 +29,7 @@ object CommandSchemas {
      */
     val commandsRequiringBaseRevision: Set<String> = setOf(
         "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-        "setAssistantFeedback", "sendQueuedNow", "editQueueItem", "reorderQueueItem",
+        "setAssistantFeedback", "sendQueuedNow", "reorderQueueItem",
         "deleteQueueItem", "setAutoDrain", "switchModelConfig",
         "switchCollaborationMode", "setFollowupMode", "pauseGoal", "resumeGoal",
     )
@@ -66,13 +66,15 @@ object CommandSchemas {
      * （词表不完整是常态——上游全集大于移植面），仅告警提示核对。
      */
     val knownTypes: Set<String> = setOf(
-        "sendText", "stop", "createSession", "switchModelConfig",
+        "sendText", "stop", "stopSubagent", "createSession", "createSelectionSideSession",
+        "renameSession", "switchModelConfig",
         "switchCollaborationMode", "setFollowupMode", "setAssistantFeedback",
         "editUserQuery", "resolveInteraction", "pauseGoal", "resumeGoal", "compact",
         "snoozeInteractionAutoResolution", "cancelBackgroundWork",
-        "amendWorkflowRunSettings", "sendQueuedNow", "editQueueItem",
+        "amendWorkflowRunSettings", "sendQueuedNow", "lockQueueItemEdit",
+        "releaseQueueItemEdit", "editQueueItem", "applyQueueItemsConfig",
         "reorderQueueItem", "deleteQueueItem", "setAutoDrain", "retryTurn",
-        "forkAssistant",
+        "forkAssistant", "discardSharedContext",
         // 未移植 payload 但已在发送面的 type（信封层放行）
         "sendGoalCommand", "startSavedWorkflow", "deleteSession",
         "requestWorkspaceHookReview", "respondWorkspaceHookReview",
@@ -117,6 +119,35 @@ object CommandSchemas {
                         ),
                     ),
                 )
+            "stopSubagent" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "taskId" to PField.required(PSchema.nonEmptyString),
+                            "executionId" to PField.required(PSchema.nonEmptyString),
+                        ),
+                        strict = true,
+                        deny = emptySet(),
+                    ),
+                )
+            "createSelectionSideSession" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "firstInput" to PField.required(
+                                PSchema.Obj(
+                                    PObjectShape(
+                                        fields = mapOf(
+                                            "text" to PField.required(PSchema.string),
+                                            "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            "discardSharedContext" -> PSchema.Obj(PObjectShape.empty())
             "createSession" -> PSchema.Obj(createSessionShape())
             "switchModelConfig" ->
                 PSchema.Obj(
@@ -160,7 +191,21 @@ object CommandSchemas {
                         fields = mapOf(
                             "target" to PField.required(rowTarget()),
                             "newText" to PField.required(PSchema.string),
+                            "replacementKind" to PField.optional(
+                                PSchema.enumeration(
+                                    "sendText", "sendGoalCommand", "compact", "resumeGoal",
+                                    "createSelectionSideSession",
+                                ),
+                            ),
+                            "contextAttachmentCount" to PField.optional(PSchema.Integer(min = 0, max = null)),
+                            "genUiContext" to PField.optional(PSchema.AnyJson),
+                            "context_refs" to PField.optional(PSchema.AnyJson),
+                            "source" to PField.optional(PSchema.AnyJson),
+                            "conversationQuotes" to PField.optional(PSchema.AnyJson),
                             "attachments" to attachmentsField(),
+                            "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
+                            "mode" to PField.optional(PSchema.enumeration("build", "edit", "plan", "yolo", "guarded")),
+                            "planEnabled" to PField.optional(PSchema.Bool),
                             "workspaceMode" to PField.optional(PSchema.enumeration("preserve", "rewind")),
                         ),
                     ),
@@ -174,7 +219,15 @@ object CommandSchemas {
                         ),
                     ),
                 )
-            "pauseGoal", "resumeGoal", "compact" -> PSchema.Obj(PObjectShape.empty())
+            "pauseGoal", "resumeGoal" -> PSchema.Obj(PObjectShape.empty())
+            "compact" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
+                        ),
+                    ),
+                )
             "snoozeInteractionAutoResolution" ->
                 PSchema.Obj(
                     PObjectShape(
@@ -202,7 +255,33 @@ object CommandSchemas {
                         ),
                     ),
                 )
-            "sendQueuedNow", "deleteQueueItem" ->
+            "sendQueuedNow" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "queueItemId" to PField.required(PSchema.string),
+                            "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
+                        ),
+                    ),
+                )
+            "deleteQueueItem" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "queueItemId" to PField.required(PSchema.string),
+                        ),
+                    ),
+                )
+            "lockQueueItemEdit" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "queueItemId" to PField.required(PSchema.string),
+                            "editorId" to PField.required(PSchema.nonEmptyString),
+                        ),
+                    ),
+                )
+            "releaseQueueItemEdit" ->
                 PSchema.Obj(
                     PObjectShape(
                         fields = mapOf(
@@ -216,6 +295,22 @@ object CommandSchemas {
                         fields = mapOf(
                             "queueItemId" to PField.required(PSchema.string),
                             "newText" to PField.required(PSchema.string),
+                            "editorId" to PField.optional(PSchema.nonEmptyString),
+                            "attachments" to attachmentsField(),
+                            "conversationQuotes" to PField.optional(PSchema.AnyJson),
+                            "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
+                            "mode" to PField.optional(PSchema.enumeration("build", "edit", "plan", "yolo", "guarded")),
+                            "planEnabled" to PField.optional(PSchema.Bool),
+                        ),
+                    ),
+                )
+            "applyQueueItemsConfig" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "queueItemIds" to PField.required(PSchema.Arr(element = PSchema.string, maxItems = null)),
+                            "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
+                            "mode" to PField.optional(PSchema.enumeration("build", "edit", "plan", "yolo", "guarded")),
                         ),
                     ),
                 )
@@ -236,11 +331,20 @@ object CommandSchemas {
                         ),
                     ),
                 )
-            "retryTurn", "forkAssistant" ->
+            "retryTurn" ->
                 PSchema.Obj(
                     PObjectShape(
                         fields = mapOf(
                             "target" to PField.required(rowTarget()),
+                        ),
+                    ),
+                )
+            "forkAssistant" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "target" to PField.required(rowTarget()),
+                            "targetCwd" to PField.optional(PSchema.AnyJson),
                         ),
                     ),
                 )
@@ -323,6 +427,10 @@ object CommandSchemas {
                     PSchema.enumeration("clearQueueAndSend", "keepQueueAndSend"),
                 ),
                 "expectedHeldQueueItemIds" to PField.optional(PSchema.Arr(element = PSchema.nonEmptyString, maxItems = null)),
+                "source" to PField.optional(PSchema.AnyJson),
+                "conversationQuotes" to PField.optional(PSchema.AnyJson),
+                "context_refs" to PField.optional(PSchema.AnyJson),
+                "genUiContext" to PField.optional(PSchema.AnyJson),
             ),
         )
     }
@@ -331,12 +439,16 @@ object CommandSchemas {
         return PObjectShape(
             fields = mapOf(
                 "workspaceId" to PField.required(PSchema.nonEmptyString),
+                "sessionId" to PField.optional(PSchema.nonEmptyString),
+                "cwd" to PField.optional(PSchema.nonEmptyString),
+                "additionalDirectories" to PField.optional(PSchema.Arr(element = PSchema.nonEmptyString, maxItems = null)),
                 "firstInput" to PField.optional(
                     PSchema.Obj(
                         PObjectShape(
                             fields = mapOf(
                                 "text" to PField.required(PSchema.string),
                                 "attachments" to attachmentsField(),
+                                "source" to PField.optional(PSchema.AnyJson),
                                 "modelSelection" to PField.optional(PSchema.Obj(modelSelectionShape())),
                                 "mode" to PField.optional(PSchema.enumeration("build", "edit", "plan", "yolo", "guarded")),
                                 "planEnabled" to PField.optional(PSchema.Bool),

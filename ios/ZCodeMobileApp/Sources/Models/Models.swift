@@ -24,6 +24,36 @@ struct ToolCall: Identifiable, Codable, Equatable {
     var entityId: String?
     /// G-020：workflow 启动类工具调用关联的 runId（宽容解析；nil = 非启动轮）
     var workflowRunId: String?
+    /// 工具结果携带的图片（2026-11-27，用户「这种读取图片的看 web 怎么实现，应该要允许我
+    /// 点击查看图片」）。
+    ///
+    /// **权威位置 = 行 `output.display.media[]`**（`{mimeType, data(base64), artifactUri?}`，
+    /// ≤4 条；【实证·上游仓 zcode-protocol-v4/toolDisplay.ts:110-120】）。`output.text` 里
+    /// 只有 `[Attached image/jpeg: Read image]` 这种占位串——图片本体从不在文本里
+    /// （上游 read.ts `formatReadImageOutput` 的注释：媒体 block 送 provider，正文只剩占位符）。
+    /// 此前工具卡完全不解析 display，用户看到的永远是一行「[Attached image/...]」文字。
+    /// 空数组 = 无图（不渲染占位死块）。
+    var images: [ToolCallImage] = []
+}
+
+/// 工具结果图片（行 `output.display.media[]` 单项投影）。
+struct ToolCallImage: Codable, Equatable, Identifiable {
+    /// 稳定 id（mimeType + 正文指纹；同一条工具结果内不重复）
+    var id: String
+    var mimeType: String
+    /// base64 正文（wire 单条上限 349528 字符；nil = 只有 artifactUri 引用的形态）
+    var base64: String?
+    /// 桌面 artifact 引用（`zcode-artifact://…` 或本地路径；无 base64 时留档展示）
+    var artifactUri: String?
+
+    /// 可解码的 Data（公差：忽略换行/空白；非法 base64 返回 nil 不崩）
+    var data: Data? {
+        guard let base64 else { return nil }
+        let cleaned = base64.filter { !$0.isWhitespace }
+        return Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters)
+    }
+
+    var isRenderable: Bool { data != nil }
 }
 
 /// todo/plan 步骤状态：done/now/todo 为既有三态；failed 为 朱批 扩展
@@ -407,6 +437,8 @@ struct BackgroundWorkSummary: Identifiable, Equatable {
     var endedAt: Date?
     /// 桌面忙等标记（上游 blocked；缺席 = false）
     var blocked: Bool = false
+    /// 后台子代理 parked（v4.2.0 snapshot.ts:420）：这一轮已结束，在等它自己的后台工作；仍在运行、可停止。
+    var parked: Bool = false
 
     /// 运行中判定（上游官方派生口径：backgroundWorks.some(w => w.status === "running")，
     /// snapshot.ts:136 注释逐字——「运行中的参考价值更大」的协议层依据）
@@ -444,6 +476,8 @@ struct HookExecutionInfo: Identifiable, Equatable {
     var blockReason: String?
     var startedAt: Int?
     var endedAt: Int?
+    /// 后台子代理 parked（v4.2.0 snapshot.ts:438）：在等自身后台工作，仍在运行、可停止。
+    var parked: Bool = false
     var durationMs: Int?
     var displayName: String = ""
     /// user | plugin | project
@@ -495,6 +529,8 @@ struct SubagentRuntimeSummary: Equatable {
     var toolCallId: String?
     var startedAt: Int?
     var endedAt: Int?
+    /// 后台子代理 parked（v4.2.0 snapshot.ts:438）：在等自身后台工作，仍在运行、可停止。
+    var parked: Bool = false
 
     var isDone: Bool { status == "completed" || status == "stopped" || status == "errored" || status == "failed" }
 }
@@ -512,6 +548,7 @@ struct SubagentAvatarItem: Equatable {
     var name: String?
     var status: Status
     var result: Result?
+    var parked: Bool = false
 
     /// 徽标点判定（停止/失败不能回退 Running——web :1218-1224 注释同规）
     var badge: Status {
@@ -535,6 +572,11 @@ struct SubagentSessionSummary: Identifiable, Equatable {
     var agentType: String?
     var name: String?
     var rawStatus: String?
+    /// 后台子代理 parked（v4.2.0 snapshot.ts:438）：显示「等待后台任务」且不画转圈。
+    var parked: Bool = false
+    /// stopControl（v4.2.0 snapshot.ts:439-442）：停止单个子代理的凭据
+    var stopTaskId: String? = nil
+    var stopExecutionId: String? = nil
 
     var status: WorkflowStepStatus {
         switch rawStatus {
@@ -551,6 +593,7 @@ struct SubagentSessionSummary: Identifiable, Equatable {
 struct RemoteInteractionOption: Identifiable, Equatable {
     var id: String
     var label: String
+    var description: String? = nil
 }
 
 /// userInput / AskUserQuestion / MCP elicitation 的单题投影
@@ -728,6 +771,94 @@ struct WorkflowCompletionCard: Equatable {
     var truncated: Bool
 }
 
+/// 回合工时（turnHeader 行 `startedAt`/`endedAt`/`activeMs`/`state` 投影）。
+///
+/// 【实证·上游仓 conversationTurnWorkSegments.ts:11-22 + protocol-spec 4.4.2】
+/// - `state`：`running` / `completed` / `interrupted`（web 三态；
+///   上游 turnHeader.state 是 `running|completedSuccess|completedInterrupted|failed`，
+///   这里按 web `ConversationTurnWorkStatus` 归并成三态）
+/// - `durationMs`：**权威工时**——优先 `activeMs`（排除权限等待/用户输入等待/
+///   verifier 等待），其次 `endedAt - startedAt`（`resolveConversationTurnWorkDurationMs`
+///   同口径）；运行中且两者皆缺时由 UI 用 `startedAt` 对当前时钟求差。
+///
+/// 客户端禁止自己累积计时：web 注释明确「完成态缺少 activeMs/endedAt 时不能继续吃
+/// 当前时钟，否则历史『已工作』会随时间增长」。
+struct TurnWorkStatus: Equatable {
+    enum State: String {
+        case running, completed, interrupted
+    }
+    var state: State
+    /// 服务端权威时长（ms）；nil = 该轮无工时（旧桌面/controlOnly 轮）
+    var durationMs: Int?
+    /// turnHeader.startedAt（ms 时间戳）——运行中无 durationMs 时据此求差
+    var startedAt: Double?
+}
+
+/// 会话投影错误（`state.control.lastError`，web `SessionErrorInfo` 同构）。
+///
+/// 【实证·上游仓 `packages/ui/src/v4/SessionPane.tsx:506-523` `toComposerUiError`
+/// + `packages/ui/src/ChatErrorBanner.tsx:191-215`】——用户报障「执行错误在 app 端
+/// 无显示」（截图：web 有「ⓘ Cannot connect to API: write EPIPE | 展开详情 | 复制 |
+/// 反馈问题 | ✕」整条横幅，App 什么都没有）。
+///
+/// **此前双端从未读 `control.lastError`**：这一键在快照白名单里被整体保存，但没有任何
+/// 消费点，于是 provider/runtime/tool/network 四类错误在移动端全部静默。
+struct SessionErrorInfo: Equatable {
+    /// 故障目录命名空间（`provider.rateLimited` 等；用于图标/回溯，不上屏）
+    var code: String
+    /// 展示文案（**已本地化**由桌面给出；客户端按 code 兜底的场景极少）
+    var message: String
+    /// 详细堆栈/原文（web「展开详情」弹层内容；nil = 无详情不渲染该钮）
+    var detail: String?
+    /// 追踪 ID（web 复制内容的一部分；nil = 无）
+    var traceId: String?
+    /// 是否可恢复（true 时 UI 可给重试入口）
+    var recoverable: Bool
+    /// 归属来源：provider / runtime / tool / network
+    var source: String?
+    /// 发生时间（epoch 毫秒；去重指纹用）
+    var at: Double
+
+    /// 去重指纹（web `createSessionErrorKey` :483-495 逐字段同口径）：
+    /// code + at + message + traceId + detail 五件全等视为同一条错误。
+    /// web 用它做「关掉后不被同一投影立刻顶回来」，移动端同语义。
+    func fingerprint(sessionID: String) -> String {
+        [sessionID, code, String(at), message, traceId ?? "", detail ?? ""]
+            .joined(separator: ":")
+    }
+}
+
+/// provider 请求重试状态（`state.control.apiRetry`，web `ApiRetryState` 同构）。
+/// 【实证·上游仓 `docs/v4-refactor/10-protocol-spec.md:520-525`】
+/// 用于「工作中 N 秒」旁的「第 N/M 次重试」提示；nil = 未在重试。
+struct TurnFileChanges: Equatable {
+    var files: Int
+    var additions: Int
+    var deletions: Int
+    var reverted: Bool = false
+    /// v4.2.0 rows.ts:109：多段不连续修改（「独立修改片段」）
+    var discontinuous: Bool = false
+    /// turnHeader 行游标（rowId + entityId）——`conversationFileChangesV4` 必成对提交
+    var targetRowId: Int? = nil
+    var targetEntityId: String? = nil
+}
+
+struct TurnFileChangeItem: Identifiable, Equatable {
+    var id: String { path }
+    var path: String
+    var additions: Int
+    var deletions: Int
+    var patches: [DiffLine] = []
+}
+
+struct ApiRetryState: Equatable {
+    var attempt: Int
+    var maxAttempts: Int
+    /// 下次重试时间（epoch 毫秒）
+    var nextRetryAt: Double?
+    var reasonCode: String?
+}
+
 struct ChatMessage: Identifiable, Equatable {
     var id: String
     var role: MessageRole
@@ -755,6 +886,15 @@ struct ChatMessage: Identifiable, Equatable {
     /// write-through 字典，重进会话即空白。web 实证 bundle bX(row) 读行上
     /// `feedback: "like"|"dislike"` 渲染——本字段即该回读落点；nil = 无反馈态）
     var feedback: Bool?
+    /// 所属回合序号（store 按 turnHeader 边界递增；-1 = 散行/未分组）。
+    /// 与 Android `ChatMessage.turnIndex` 同义；用于轮尾工作指示行定位。
+    var turnIndex: Int = -1
+    /// 所属回合的工时投影（turnHeader 行；nil = 该轮无工时信息）
+    var turnWork: TurnWorkStatus?
+    /// 所属回合的文件变更摘要（turnHeader.fileChanges；nil = 该轮无文件变更）
+    var turnChanges: TurnFileChanges? = nil
+    /// 时间轴分隔标记（v4 timelineMarker 行）
+    var timelineMarker: TimelineMarkerInfo? = nil
     var timestamp: Date
 
     init(id: String, role: MessageRole, text: String,
@@ -762,7 +902,10 @@ struct ChatMessage: Identifiable, Equatable {
          toolCall: ToolCall? = nil, todos: [TodoItem]? = nil, question: AgentQuestion? = nil,
          thinking: ThinkingContent? = nil, attachments: [String] = [],
          entityId: String? = nil, rowKind: String? = nil, feedback: Bool? = nil,
-         workflowCompletion: WorkflowCompletionCard? = nil) {
+         workflowCompletion: WorkflowCompletionCard? = nil,
+         turnIndex: Int = -1, turnWork: TurnWorkStatus? = nil,
+         turnChanges: TurnFileChanges? = nil,
+         timelineMarker: TimelineMarkerInfo? = nil) {
         self.id = id
         self.role = role
         self.text = text
@@ -777,6 +920,31 @@ struct ChatMessage: Identifiable, Equatable {
         self.rowKind = rowKind
         self.feedback = feedback
         self.workflowCompletion = workflowCompletion
+        self.turnIndex = turnIndex
+        self.turnWork = turnWork
+        self.turnChanges = turnChanges
+        self.timelineMarker = timelineMarker
+    }
+}
+
+/// 时间轴分隔标记（v4 timelineMarker 行；ZCode rows.ts:355-449）
+struct TimelineMarkerInfo: Equatable {
+    var type: String
+    var origin: String? = nil
+    var status: String? = nil
+    var fromProvider: String? = nil
+    var fromModel: String? = nil
+    var toProvider: String? = nil
+    var toModel: String? = nil
+    var iteration: Int? = nil
+    var parentSessionId: String? = nil
+    var parentRowId: Int? = nil
+
+    var isVisible: Bool {
+        switch type {
+        case "compact", "modelChange", "goalVerify", "forkNotice": return true
+        default: return false
+        }
     }
 }
 
@@ -1002,5 +1170,40 @@ struct AppSettings: Equatable, Codable {
         developerMode = try container.decodeIfPresent(Bool.self, forKey: .developerMode) ?? false
         showThinkingProcess = try container.decodeIfPresent(Bool.self, forKey: .showThinkingProcess) ?? true
         showTodosInStream = try container.decodeIfPresent(Bool.self, forKey: .showTodosInStream) ?? false
+    }
+}
+
+extension Conversation {
+    /// 列表/头行展示用标题：将 `[@name](plugin://id)` 等内部链接语法还原为 `@name`，
+    /// 保留底层 `title` 原文（编辑/重命名/搜索不改原始数据）。
+    var displayTitle: String { Self.cleanDisplayTitle(title) }
+
+    static func cleanDisplayTitle(_ raw: String) -> String {
+        guard raw.contains("](") else { return raw }
+        let unescape: (String) -> String = { s in
+            s.replacingOccurrences(of: "\\[", with: "[")
+             .replacingOccurrences(of: "\\]", with: "]")
+             .replacingOccurrences(of: "\\\\", with: "\\")
+        }
+        var result = raw
+        let completePattern = #"\[((?:\\.|[^\]])*)\]\((?:plugin|zcode|https?)://[^)]+\)"#
+        if let regex = try? NSRegularExpression(pattern: completePattern) {
+            let ns = result as NSString
+            let matches = regex.matches(in: result, range: NSRange(location: 0, length: ns.length))
+            for match in matches.reversed() {
+                guard let fullRange = Range(match.range, in: result),
+                      let labelRange = Range(match.range(at: 1), in: result) else { continue }
+                result.replaceSubrange(fullRange, with: unescape(String(result[labelRange])))
+            }
+        }
+        // 处理服务端按长度截断的标题（末尾缺失 `)` 时仍将 `[@name](plugin://...` 还原为 `@name`）
+        let truncatedPattern = #"\[((?:\\.|[^\]])*)\]\((?:plugin|zcode|https?)://[^\s)]*$"#
+        if let regex = try? NSRegularExpression(pattern: truncatedPattern),
+           let match = regex.firstMatch(in: result, range: NSRange(location: 0, length: (result as NSString).length)),
+           let fullRange = Range(match.range, in: result),
+           let labelRange = Range(match.range(at: 1), in: result) {
+            result.replaceSubrange(fullRange, with: unescape(String(result[labelRange])))
+        }
+        return result
     }
 }

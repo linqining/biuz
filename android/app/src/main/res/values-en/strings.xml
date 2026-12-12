@@ -4,14 +4,54 @@
 <resources>
     <!-- 顶栏 -->
     <string name="chat_title">Task chat</string>
-    <string name="sessions_title">Task list</string>
-    <string name="sessions_new_task">New task</string>
+    <!-- Session search row (iOS SearchField slot) + approvals tab states (parity round) -->
+    <string name="sessions_search_hint">Search conversations</string>
+    <string name="pending_tab_title">Approvals</string>
+    <string name="pending_not_connected">Desktop not connected · pending approvals sync after connecting</string>
+    <string name="pending_syncing">Syncing pending approvals…</string>
+    <string name="pending_empty_title">Nothing waiting for your approval</string>
+    <string name="pending_empty_detail">Commands or questions that need your confirmation while the desktop works will appear here</string>
+    <string name="pending_row_subtitle_fmt">%1$d awaiting confirmation · tap to handle</string>
+    <!-- D13/D14 accordion inline decision cards (iOS PendingApprovalsView; round R2) -->
+    <string name="pending_expand_collapse">Collapse details</string>
+    <string name="pending_row_subtitle_open">Tap to handle</string>
+    <string name="pending_loading">Loading approval details…</string>
+    <string name="pending_loading_slow">Loading slowly (desktop is busy)…</string>
+    <string name="pending_open_in_chat">View in conversation</string>
+    <string name="pending_summary_overflow">Awaiting confirmation · handle in conversation</string>
     <string name="chat_back">Back</string>
     <string name="chat_running">Running</string>
     <string name="chat_load_retry">Reload</string>
 
+    <!-- R3 top-bar search + overflow menu (iOS ChatView search/menu parity) -->
+    <string name="chat_search_placeholder">Search loaded messages…</string>
+    <string name="chat_search_hits">%1$d hits</string>
+    <string name="chat_search_no_hits">No matches</string>
+    <string name="chat_menu_changes">Changes</string>
+    <string name="chat_menu_files">Files</string>
+    <string name="chat_menu_command_center">Unified search</string>
+    <string name="chat_menu_rename">Rename</string>
+    <string name="chat_menu_archive">Archive</string>
+    <string name="chat_menu_unavailable">Available only when connected to the desktop</string>
+    <string name="chat_rename_title">Rename session</string>
+    <string name="chat_rename_placeholder">New name</string>
+    <string name="chat_rename_message">The new name syncs to the desktop task list</string>
+    <string name="chat_rename_save">Save</string>
+    <string name="chat_rename_cancel">Cancel</string>
+    <string name="chat_archive_title_fmt">Archive “%1$s”?</string>
+    <string name="chat_archive_message">Archived sessions stay recoverable in the Archived section of the task list</string>
+
+    <!-- R3 approval card "Later" (iOS snoozeFeedback out-of-card hint row) -->
+    <string name="chat_card_later">Later</string>
+    <string name="chat_card_later_ing">Snoozing…</string>
+    <string name="chat_card_later_close">Close</string>
+    <string name="chat_snooze_hint_accepted">Snoozed · the desktop will remind you again later</string>
+    <string name="chat_snooze_hint_failed">Snooze failed · %1$s</string>
+
     <!-- 消息流空态/读面失败 -->
     <string name="chat_empty_hint">No messages yet · send the first one to start</string>
+    <string name="chat_initial_loading">Loading conversation…</string>
+    <string name="chat_load_older">Load earlier messages</string>
 
     <!-- 消息行 -->
     <string name="chat_msg_expand">Expand all (%1$d chars)</string>
@@ -21,8 +61,18 @@
     <string name="chat_fork_action">Fork</string>
     <string name="chat_fork_created_fmt">Forked into a new session: %1$s</string>
     <!-- turn work summary (web conversationAssistantWorkItems wording, 2026-11-23) -->
+    <!-- session projection error banner (web ChatErrorBanner, 2026-11-29) -->
+    <string name="chat_tool_image_unavailable">Image preview unavailable · file may have been cleaned up</string>
+    <string name="chat_error_dismiss">Dismiss error</string>
+    <string name="chat_error_details">Show details</string>
+    <string name="chat_error_copy">Copy</string>
+    <string name="chat_error_copied">Copied</string>
     <string name="chat_turn_working">Working…</string>
-    <string name="chat_turn_worked">Worked</string>
+    <string name="chat_turn_worked">Handled</string>
+    <!-- turn work footer (web chat.history.workingFor / workedFor / stopped, 2026-11-28) -->
+    <string name="chat_turn_working_for">Working %1$s</string>
+    <string name="chat_turn_worked_for">Worked %1$s</string>
+    <string name="chat_turn_stopped">Stopped</string>
     <string name="chat_turn_summary_explore">Explore %1$d items</string>
     <string name="chat_turn_summary_command">Run %1$d commands</string>
     <string name="chat_turn_summary_change">Change %1$d files</string>
@@ -56,6 +106,7 @@
     <string name="chat_tool_done_agent">Completed</string>
     <string name="chat_tool_done_call">Called</string>
     <string name="chat_tool_parameters">Parameters</string>
+    <string name="chat_tool_image_view">View image</string>
     <string name="chat_tool_output">Output</string>
     <string name="chat_tool_fallback_name">Tool call</string>
 
@@ -84,6 +135,33 @@
     <string name="settings_row_font_size_sub">Scales text only; icons and spacing unaffected</string>
     <string name="settings_row_behavior_sub">Approval response / ask auto-continue / stream rendering (desktop-side)</string>
     <string name="settings_row_stream_todos_sub">Expand TodoWrite tool cards in the conversation stream</string>
+    <!-- D18 basic settings rows (iOS SettingsView :433-469 order; consistency round R2) -->
+    <string name="settings_row_model">Model settings</string>
+    <string name="model_section_title">Models</string>
+    <string name="model_page_loading">Loading model list…</string>
+    <string name="model_page_not_connected">Desktop not connected · the model list syncs after connecting</string>
+    <string name="model_page_empty">Desktop returned no model list</string>
+    <string name="model_page_load_failed">Failed to load the model list · reopen this page to retry</string>
+    <string name="model_page_readonly_hint">Binding is controlled by the desktop · switch models from the chat composer</string>
+    <string name="model_page_tap_hint">Bound by the desktop while connected · tap the model chip in the chat composer to switch</string>
+    <string name="settings_row_diagnostics">Diagnostics &amp; logs</string>
+    <string name="settings_row_diagnostics_sub">Export connection logs for issue reports</string>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_section_title">Export diagnostics</string>
+    <string name="diagnostics_desc">Bundles connection logs (connect.log) and the app version for issue reports. Credentials and tokens are never included.</string>
+    <string name="diagnostics_act_export">Generate and share log file</string>
+    <string name="settings_row_thinking">Show thinking process</string>
+    <string name="settings_row_thinking_sub">When off, each turn keeps only the first thinking block</string>
+    <!-- D16 settings user card (iOS userCard :309-368; quota bar hidden without real data) -->
+    <string name="settings_usercard_signed_out">Not signed in</string>
+    <string name="settings_usercard_handle_fmt">@%1$s · %2$s</string>
+    <string name="settings_usage_remaining">Remaining quota</string>
+    <string name="settings_usage_percent_fmt">%1$d%%</string>
+    <string name="settings_usage_used_fmt">5-hour window: %1$d / %2$d used</string>
+    <string name="settings_usage_used_percent_fmt">%1$d%% used</string>
+    <string name="settings_usage_reset_fmt">Resets %1$s</string>
+    <string name="settings_usage_detail_empty">Desktop returned no quota details</string>
+    <string name="settings_usage_not_available">Quota unavailable · refreshes after connecting</string>
     <string name="chat_card_plugin_title">Plugin install request</string>
     <string name="chat_card_plugin_skip">Skip</string>
     <string name="chat_card_plugin_install">Install and enable</string>
@@ -100,6 +178,30 @@
     <string name="chat_card_question_title">Agent question</string>
     <string name="chat_card_question_hint">Type your answer…</string>
     <string name="chat_card_question_send">Send</string>
+    <string name="attach_source_title">Add attachments</string>
+    <string name="add_paste_clipboard">Add from clipboard</string>
+    <string name="add_mention_file">Mention a file…</string>
+    <string name="add_last_input">Last prompt</string>
+    <string name="slash_desc_goal">Set or replace the session goal: /goal &lt;goal&gt;</string>
+    <string name="slash_desc_plan">Switch to plan mode and send: /plan &lt;task&gt;</string>
+    <string name="slash_desc_workflow">Run a workflow: /workflow &lt;task&gt;</string>
+    <string name="slash_desc_compact">Compact the conversation context</string>
+    <string name="trigger_section_skills">Skills</string>
+    <string name="trigger_section_sessions">Sessions</string>
+    <string name="trigger_loading">Searching…</string>
+    <string name="trigger_skills_empty">No skills available</string>
+    <string name="trigger_sessions_hint">Type to search sessions</string>
+    <string name="trigger_sessions_empty">No matching sessions</string>
+    <string name="trigger_skill_scope_fmt">Source: %1$s</string>
+    <string name="mention_scope_files">Files</string>
+    <string name="mention_scope_plugins">Plugins</string>
+    <string name="mention_plugins_empty">No plugins available</string>
+    <string name="gate_drop_generic">Connection dropped — check your network and try again</string>
+    <string name="attach_source_camera">Take photo</string>
+    <string name="attach_source_photos">Photos &amp; videos</string>
+    <string name="attach_source_files">Files</string>
+    <string name="attach_desktop_only">Attachments require a connected desktop</string>
+    <string name="attach_camera_fail">Couldn\'t read the photo, skipped</string>
     <string name="chat_wizard_previous">Previous question</string>
     <string name="chat_wizard_next">Next question</string>
     <string name="chat_card_question_skip">Skip</string>
@@ -144,6 +246,8 @@
 
     <!-- 模型/思考 chips 与面板 -->
     <string name="composer_thought_prefix">Think·%1$s</string>
+    <string name="composer_thought_select">Select effort</string>
+    <string name="change_summary_separate_edits">Separate edits</string>
     <string name="composer_model_panel_title">Model</string>
     <string name="composer_thought_panel_title">Thinking level</string>
     <string name="composer_model_refetch">Refresh model list</string>
@@ -221,8 +325,18 @@
 
     <!-- 设置页 -->
     <string name="settings_title">Settings</string>
-    <string name="settings_group_account">Account</string>
-    <string name="settings_logout">Log out</string>
+    <!-- Computers & Account group (Android-iOS parity round; mirrors iOS SettingsView H1 merge) -->
+    <string name="settings_group_computer_account">Computers &amp; Account</string>
+    <string name="settings_row_pairing">Devices &amp; Pairing</string>
+    <string name="settings_row_pairing_sub">Paired computers and connection status</string>
+    <string name="settings_row_account">Account</string>
+    <string name="settings_row_account_sub_fmt">Coding Plan · %1$s</string>
+    <string name="settings_account_value_in">Signed in</string>
+    <string name="settings_account_value_out">Signed out</string>
+    <string name="settings_account_value_expired">Expired</string>
+    <string name="settings_account_sub_anonymous">No sign-in needed to connect to your desktop</string>
+    <string name="settings_row_add_server">Add a computer</string>
+    <string name="settings_row_add_server_sub">Scan / Clipboard</string>
     <string name="settings_group_data">Data &amp; stats</string>
     <string name="settings_row_usage">Usage stats</string>
     <string name="settings_row_usage_sub">Syncs desktop usage once connected</string>
@@ -392,7 +506,6 @@
     <string name="sessions_connect_failed_fmt">Desktop connection failed · %1$s</string>
     <string name="sessions_not_connected_detail">Sessions and messages sync after connecting</string>
     <string name="sessions_syncing">Syncing sessions…</string>
-    <string name="sessions_open_settings">Settings →</string>
     <string name="sessions_avatar_glyph">S</string>
     <string name="row_waiting_confirm">Awaiting confirmation</string>
     <string name="row_time_earlier_pattern">MMM d</string>
@@ -415,6 +528,7 @@
     <string name="files_loading">Loading changes…</string>
     <string name="files_more_notice">Showing the first 20 files only · view more changes on the desktop</string>
     <string name="files_n_files">%1$d files</string>
+    <string name="files_tab_branch">Branch</string>
     <string name="files_tab_session">This session</string>
     <string name="files_tab_staged">Staged</string>
     <string name="files_tab_unstaged">Unstaged</string>
@@ -442,8 +556,6 @@
     <string name="preview_read_failed_detail">The desktop returned no file content; try again later.</string>
     <string name="preview_seg_preview">Preview</string>
     <string name="preview_seg_source">Source</string>
-    <string name="sessions_tools_group">Tools</string>
-    <string name="sessions_open_files">Files →</string>
     <string name="track_agents_n">%1$d agents working</string>
     <string name="track_agents_one">1 agent working</string>
     <string name="track_default_name">Workflow</string>
@@ -523,11 +635,14 @@
     <string name="works_act_cancel">Cancel</string>
     <string name="works_act_resume">Resume</string>
     <string name="works_act_output">Output</string>
+    <string name="composer_model_other_group">Other</string>
+    <string name="composer_model_group_count">%1$d models</string>
     <string name="composer_model_search">Search models</string>
     <string name="composer_model_recents">Recent</string>
     <string name="composer_model_no_match">No matching model</string>
     <string name="works_output_title">Background output</string>
     <string name="works_blocked">Blocked</string>
+    <string name="subagent_status_parked">Waiting on background work</string>
     <string name="task_output_title">Output</string>
     <string name="task_output_untitled">Current task</string>
     <string name="task_output_model">Model · %1$s</string>
@@ -557,6 +672,26 @@
     <string name="row_action_archive">Archive</string>
     <string name="row_action_mark_unread">Mark as unread</string>
     <string name="row_action_failed">Action failed</string>
+    <!-- R4 consistency round: source chips + row context menu + archived section
+         (iOS ConversationListView :131-140/:1129-1156/:607-690, en from Localizable.xcstrings) -->
+    <string name="sessions_source_all">All</string>
+    <string name="sessions_source_mac">My Mac</string>
+    <string name="sessions_source_filtered_empty">No \"My Mac\" chats · sync after connecting the desktop</string>
+    <string name="row_action_copy_id">Copy conversation ID</string>
+    <string name="row_action_cleanup">Clean up</string>
+    <string name="row_action_cleanup_confirm_title">Will delete failed task \"%1$s\" and its local record; the desktop deletes it too</string>
+    <string name="sessions_archived_title">Archived chats</string>
+    <string name="sessions_archived_collapse">Hide archived</string>
+    <string name="sessions_archived_loading">Loading archived chats…</string>
+    <string name="sessions_archived_empty">No archived chats</string>
+    <string name="sessions_archived_delete_all_fmt">Delete all (%1$d)</string>
+    <string name="sessions_archived_deleting">Deleting…</string>
+    <string name="sessions_archived_delete_confirm_title">Delete all archived chats? This cannot be undone.</string>
+    <string name="sessions_archived_delete_confirm_btn">Delete (%1$d)</string>
+    <string name="sessions_archived_delete_done_fmt">Delete finished: %1$d succeeded, %2$d failed, %3$d skipped</string>
+    <string name="sessions_archived_deleted_fmt">Deleted %1$d</string>
+    <string name="sessions_archived_nothing">Nothing to delete</string>
+    <string name="sessions_archived_unarchive_hint">Tap to unarchive and restore to the list</string>
     <string name="archives_not_connected">Desktop not connected</string>
     <string name="archives_not_connected_hint">The archive list comes from the desktop task index and loads once connected.</string>
     <string name="archives_index_pending">Desktop has not returned the session list yet</string>
@@ -732,6 +867,7 @@
     <string name="subagents_delete_title">Delete subagent "%1$s"?</string>
     <string name="subagents_model_override">Model override</string>
     <string name="subagents_model_override_title">Model override</string>
+    <string name="subagents_model_default_built_in">Default</string>
     <string name="subagents_model_inherit">Inherit default</string>
     <string name="subagents_model_empty">Model catalog unavailable (retry after connecting)</string>
     <string name="subagents_thought_inherit">Use model default</string>
@@ -760,6 +896,12 @@
     <string name="devices_sheet_desc">%1$d ZCode instances are online on this computer. Choose one.</string>
     <string name="devices_sheet_instance">ZCode instance</string>
     <string name="devices_sheet_cancel">Cancel</string>
+    <string name="devices_section_paired">Paired on this device</string>
+    <string name="devices_state_online">Connected</string>
+    <string name="devices_error_not_logged_in">Sign in with Z.ai to discover your paired computers automatically.</string>
+    <string name="devices_error_load_failed">Could not load devices. Check your network and refresh.</string>
+    <string name="devices_connect_failed_fmt">Failed to connect to %1$s</string>
+    <string name="devices_empty_scan">Scan to pair a computer</string>
     <string name="sessions_view_grouped_error">Failed to load groups · %1$s</string>
     <string name="sessions_view_grouped_empty">No groups</string>
     <string name="sessions_section_projects">Projects</string>
@@ -767,6 +909,13 @@
     <string name="gate_failed">Cannot reach the desktop</string>
     <string name="gate_disconnected">Disconnected from desktop</string>
     <string name="gate_reconnect">Reconnect now</string>
+    <string name="gate_login">Sign in to Z.ai</string>
+    <string name="gate_rescan">Scan again to pair</string>
+    <string name="gate_switch_title">Can\'t connect? Try another way</string>
+    <string name="gate_last_connected_fmt">Last connected: %1$s</string>
+    <string name="gate_day_today">Today</string>
+    <string name="gate_day_yesterday">Yesterday</string>
+    <string name="login_scan_pair">Scan to pair</string>
     <string name="gate_offline">View offline cache</string>
     <string name="state_action_retry">Retry</string>
     <string name="sessions_no_device">No device connected</string>
@@ -798,4 +947,13 @@
     <string name="share_untitled">Untitled chat</string>
     <string name="share_retry">Retry</string>
     <string name="share_unsupported">%1$d more rows cannot be previewed yet</string>
+    <string name="chat_api_retry_reconnecting">Reconnecting request</string>
+    <string name="chat_api_retry_in_seconds">in ~%1$ds</string>
+    <string name="chat_api_retry_soon">retrying shortly</string>
+    <string name="changes_files_count_fmt">%1$d files</string>
+    <string name="changes_reverted_badge">Reverted</string>
+    <string name="subagent_stop">Stop</string>
+    <string name="goal_edit">Edit</string>
+    <string name="goal_edit_title">Edit Goal</string>
+    <string name="goal_edit_send">Send Goal</string>
 </resources>

@@ -519,8 +519,9 @@ class RemoteConversationCommandTest {
         assertEquals("q2", payloads[3]["queueItemId"]?.stringValue)
         assertTrue(payloads[3].containsKey("beforeQueueItemId") && payloads[3]["beforeQueueItemId"] is JSONValue.Null)
         assertEquals(true, payloads[4]["autoDrain"]?.boolValue)
-        // 全部信封携 CAS 双字段（队列五件全 CAS 词表）
+        // 非 editQueueItem 四件队列命令携 CAS 双字段（command.ts:418-419 editQueueItem 已移出 CAS 词表）
         for (envelope in f.transport.sendArgs.map { it["envelope"]!!.objectValue!! }) {
+            if (envelope["type"]?.stringValue == "editQueueItem") continue
             assertEquals(8L, envelope["baseRevision"].longOf(), "队列命令必携 baseRevision（${envelope["type"]?.stringValue}）")
             assertEquals("epoch-1", envelope["baseLogEpoch"]?.stringValue)
         }

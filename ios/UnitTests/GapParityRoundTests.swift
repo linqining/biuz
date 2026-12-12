@@ -322,5 +322,443 @@ func testCommandCenterHistoryLimit20() {
     XCTAssertEqual(entries.first?.query, "query-24") // 最新在前
     XCTAssertEqual(entries.last?.query, "query-5")   // 最旧 5 条被挤出
 }
+
+// MARK: 置顶跨区行注入 + 置顶区运行优先（2026-11-26「web 已置顶 App 看不到」根修）
+
+/// membership（listPinnedTasks / host kind=pinned 专查）行此前只收 id 整批丢弃——跨项目
+/// 置顶会话的行在 kind=timeline 里不存在（SQL 排除 pinned），id 在而表无行 → 置顶区
+/// 永不渲染该会话。web 权威口径 taskListMembershipSets.ts:265-271：pinned 行是侧栏
+/// 左表的一部分。本例锁定：行注入 → 表内有行 → isPinned 投影 → 置顶区运行优先排序。
+@MainActor
+func testMembershipRowsInjectCrossWorkspacePinnedSessions() async {
+    let store = await RemoteConversationStore(
+        connection: ZCodeServerConnection(),
+        workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+    await store.setPinnedTaskIdsForTest(["sess-pin-running", "sess-pin-idle"])
+    // host kind=pinned 专查回执行形态（zcodeTaskMetaSchema：taskId/title/workspacePath/
+    // updatedAt/status；sessions-index 行才带 phase——task-index 行无 phase，
+    // running 态由 status 合成，sortedConversations 双源合成既有口径）
+    await store.mergeMembershipIndexRows([
+        .object([
+            "taskId": .string("sess-pin-running"),
+            "title": .string("同步 bpt-web 代码并走查 UIUX"),
+            "workspacePath": .string("/tmp/bpt-web"),
+            "updatedAt": .int(1_768_000_000_000),
+            "status": .string("running"),
+        ]),
+        .object([
+            "taskId": .string("sess-pin-idle"),
+            "title": .string("已完成置顶"),
+            "workspacePath": .string("/tmp/other"),
+            "updatedAt": .int(1_768_100_000_000), // 更新时间更晚，但非运行层 → 排运行行之后
+        ]),
+    ])
+    let stream = await store.observeConversations()
+    var rows: [Conversation] = []
+    for await event in stream {
+        if case .conversationsReplaced(let list) = event { rows = list }
+        break
+    }
+    XCTAssertEqual(rows.map(\.id), ["sess-pin-running", "sess-pin-idle"],
+                   "置顶区内运行优先（web kind=pinned → compareProjectTaskRows 同构）")
+    XCTAssertTrue(rows.allSatisfy { $0.isPinned }, "membership id 集 → isPinned 投影")
+    XCTAssertEqual(rows.first?.directory, "/tmp/bpt-web",
+                   "跨项目行自带归属（行注入真源，非连接区兜底）")
+    XCTAssertEqual(rows.first?.isRunning, true, "task-index 行 status=running → 转圈合成")
+}
 }
 
+// MARK: 跨工作区 sessions-index 订阅（2026-11-26「桌面两会话进行中 App 只有一个转圈」根修）
+//
+// 【上游真值】web 侧栏逐 workspace 订阅 sessions-index（useWorkspaceSessionsIndexItems）、
+// 转圈只认实时 phase（taskListRowActivity.ts:41-44）；task-index 行 status 只写终态
+// （taskIndexRepo rowToMeta：cli_last_outcome ∈ completed/interrupted/error，上游无写
+// running 通路）——跨项目运行中会话的第二圈只有逐区订阅帧能点亮。本组用例锁定：
+// 外区帧字段级刷新（不建行）/ removed 撤活性不删行 / overlay 跨快照重放 / scope 枚举。
+
+extension GapParityRoundTests {
+
+    /// 外区运行中会话的 sessions-index 行形状（sessionSummarySchema 字段面）。
+    private func foreignRunningRow(
+        _ sessionId: String, phase: String = "running", lastActivityAt: Int = 1_768_100_000_000
+    ) -> JSONValue {
+        .object([
+            "sessionId": .string(sessionId),
+            "title": .string("外区运行会话"),
+            "phase": .string(phase),
+            "lastActivityAt": .int(lastActivityAt),
+            "hasBackgroundWork": .bool(false),
+        ])
+    }
+
+    /// task-index 行形状（无 phase；上游 rowToMeta status 只写终态词表）。
+    private func taskIndexRow(_ sessionId: String, path: String) -> JSONValue {
+        .object([
+            "taskId": .string(sessionId),
+            "title": .string("外区会话"),
+            "workspacePath": .string(path),
+            "updatedAt": .int(1_768_000_000_000),
+        ])
+    }
+
+    private func currentProjection(_ store: RemoteConversationStore) async -> [Conversation] {
+        let stream = await store.observeConversations()
+        var rows: [Conversation] = []
+        for await event in stream {
+            if case .conversationsReplaced(let list) = event { rows = list }
+            break
+        }
+        return rows
+    }
+
+    func testForeignSessionsSnapshotUpdatesExistingRowPhaseAndNeverCreatesRows() async {
+        let store = await RemoteConversationStore(
+            connection: ZCodeServerConnection(),
+            workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+        // 跨项目行先经 task-index 回填进表（跨区行的既有到达路径）
+        await store.mergeMembershipIndexRows([taskIndexRow("sess-a", path: "/tmp/other")])
+        await store.applyForeignSessionsSnapshot(.object([
+            "logEpoch": .string("epoch-f"),
+            "sessions": .array([
+                foreignRunningRow("sess-a"),
+                foreignRunningRow("sess-ghost"),
+            ]),
+        ]))
+        let rows = await currentProjection(store)
+        XCTAssertEqual(rows.count, 1, "外区行只刷既有行（web applyProjectTaskActivities 左表纪律）：幽灵行不进表")
+        XCTAssertTrue(rows.first?.isRunning ?? false,
+                      "外区实时 phase=running → 转圈合成（第二个转圈的点亮面）")
+        XCTAssertEqual(rows.first?.directory, "/tmp/other", "归属不被外区行改写")
+    }
+
+    func testForeignSessionsRemovedRevertsLivenessButKeepsPersistentRow() async {
+        let store = await RemoteConversationStore(
+            connection: ZCodeServerConnection(),
+            workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+        await store.mergeMembershipIndexRows([taskIndexRow("sess-a", path: "/tmp/other")])
+        await store.applyForeignSessionsSnapshot(
+            .object(["sessions": .array([foreignRunningRow("sess-a")])]))
+        var rows = await currentProjection(store)
+        XCTAssertTrue(rows.first?.isRunning ?? false)
+        await store.applyForeignSessionsDelta(.object([
+            "op": .string("session.removed"),
+            "sessionId": .string("sess-a"),
+        ]))
+        rows = await currentProjection(store)
+        XCTAssertEqual(rows.count, 1, "持久行删除归 task-index tombstone——removed 不删行")
+        XCTAssertEqual(rows.first?.isRunning, false, "实时 detail 撤除 → 不再转圈（web session.removed 同规）")
+    }
+
+    func testForeignSessionsOverlaySurvivesCurrentWorkspaceSnapshotReplacement() async {
+        let store = await RemoteConversationStore(
+            connection: ZCodeServerConnection(),
+            workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+        await store.mergeMembershipIndexRows([taskIndexRow("sess-foreign", path: "/tmp/other")])
+        await store.applyForeignSessionsSnapshot(
+            .object(["sessions": .array([foreignRunningRow("sess-foreign")])]))
+        // 连接区快照整表替换（只含连接区行——外区行被 clear 清掉）
+        await store.applySessionsSnapshot(.object([
+            "logEpoch": .string("epoch-cur"),
+            "sessions": .array([.object([
+                "sessionId": .string("sess-current"),
+                "title": .string("连接区会话"),
+                "phase": .string("completedSuccess"),
+                "lastActivityAt": .int(1_768_100_000_000),
+            ])]),
+        ]))
+        let rows = await currentProjection(store)
+        XCTAssertEqual(rows.map(\.id).sorted(), ["sess-current", "sess-foreign"],
+                       "外区行经 task-index 留存重放回到表")
+        let foreign = rows.first { $0.id == "sess-foreign" }
+        XCTAssertEqual(foreign?.isRunning, true,
+                       "外区实时 phase 经 overlay 重放——转圈不随连接区快照闪断")
+        let current = rows.first { $0.id == "sess-current" }
+        XCTAssertEqual(current?.isRunning, false, "连接区终态行不受外区 overlay 影响")
+    }
+
+    func testForeignSessionsIndexScopesDedupeAndCarryIdentity() {
+        let all = [
+            ServerWorkspaceInfo(path: "/ws/a", label: nil, workspaceIdentity: "id-a"),
+            ServerWorkspaceInfo(path: "/ws/b", label: nil, workspaceIdentity: "id-b"),
+        ]
+        let bootstrap = [ServerWorkspaceInfo(path: "/ws/b", label: nil, workspaceIdentity: "id-b")]
+        let current = ServerWorkspaceInfo(path: "/ws/cur", label: nil, workspaceIdentity: "cur-i")
+        let scopes = RemoteConversationStore.foreignSessionsIndexScopes(
+            all: all, bootstrap: bootstrap, current: current)
+        XCTAssertEqual(scopes.map(\.path), ["/ws/a", "/ws/b", "/ws/cur"], "路径去重 + 清单∪bootstrap∪current")
+        XCTAssertEqual(scopes.first?.identity, "id-a", "identity 反查随行")
+        let topicKeys = scopes.map { scope in
+            let id = scope.identity?.trimmingCharacters(in: .whitespaces)
+            return (id?.isEmpty == false) ? id! : scope.path
+        }
+        // 连接区 topicKey = identity||path：枚举含连接区 scope 时由 ensure 内 skip（对位断言）
+        XCTAssertTrue(topicKeys.contains("cur-i"), "identity 型工作区 topicKey 用 identity（§11.2）")
+    }
+
+    // MARK: 快照尾窗对象形解析 + firstRowId 精确判定（2026-11-26 长会话首帧根修）
+
+    /// 上游 wire 真值 = 快照 rows 尾窗对象形 `{window,totalCount,firstRowId}`
+    /// 【实证·上游仓 snapshot.ts:511-520 + materialization/index.ts
+    /// conversationWireSnapshot slice(-snapshotTailWindowRows=60)】。旧实现按数组读恒
+    /// nil → 快照行从未上表，每次进会话白等 600ms 再兜底 rowsRange(200) 双拉
+    /// （「长会话加载慢」根因）。本例锁：对象形行上表 + firstRowId 精确判定
+    /// （window 首行 == firstRowId ⇔ 已到顶；window 首行 > firstRowId ⇔ 有更早）。
+    func testConversationSnapshotRowsWindowObjectFormParsesRows() async {
+        let store = await RemoteConversationStore(
+            connection: ZCodeServerConnection(),
+            workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+        func windowRow(_ rowId: Int, text: String) -> JSONValue {
+            .object(["rowId": .int(rowId), "kind": .string("userInput"),
+                     "text": .string(text)])
+        }
+        // 快照（对象形）：window [100..102]、firstRowId=100 ⇔ 已到顶
+        await store.applyConversationFrameForTest("sess-win", frame: V4TopicFrame(
+            topic: "conversation/sess-win", subscriptionId: "", fromSeq: 1, toSeq: 5,
+            sentAt: nil,
+            snapshot: .object([
+                "sessionId": .string("sess-win"),
+                "logEpoch": .string("epoch-1"),
+                "seq": .int(5),
+                "revision": .int(1),
+                "rows": .object([
+                    "window": .array([windowRow(100, text: "a"), windowRow(101, text: "b"),
+                                      windowRow(102, text: "c")]),
+                    "totalCount": .int(3),
+                    "firstRowId": .int(100),
+                ]),
+            ]),
+            deltas: []))
+        let messages = await store.currentMessagesForTest("sess-win")
+        XCTAssertEqual(messages.count, 3, "快照尾窗对象形行应上表（旧实现恒 0）")
+        let hasOlder = await store.hasOlderRows(in: "sess-win")
+        XCTAssertEqual(hasOlder, false, "window 首行 == firstRowId ⇔ 已到顶（web hasOlderRows 同判定）")
+    }
+
+    /// firstRowId < window 首行 ⇔ 有更早；平数组形（替身/旧桌面）⇔ nil 探针语义。
+    func testHasOlderRowsPreciseAndProbeFallback() async {
+        let store = await RemoteConversationStore(
+            connection: ZCodeServerConnection(),
+            workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+        func row(_ rowId: Int) -> JSONValue {
+            .object(["rowId": .int(rowId), "kind": .string("userInput"), "text": .string("x")])
+        }
+        // 对象形：window 首行 100 > firstRowId 90 ⇔ 还有更早
+        await store.applyConversationFrameForTest("sess-deep", frame: V4TopicFrame(
+            topic: "conversation/sess-deep", subscriptionId: "", fromSeq: 1, toSeq: 3,
+            sentAt: nil,
+            snapshot: .object([
+                "sessionId": .string("sess-deep"),
+                "logEpoch": .string("epoch-1"),
+                "seq": .int(3),
+                "rows": .object([
+                    "window": .array([row(100), row(101)]),
+                    "totalCount": .int(12),
+                    "firstRowId": .int(90),
+                ]),
+            ]),
+            deltas: []))
+        let hasOlder = await store.hasOlderRows(in: "sess-deep")
+        XCTAssertEqual(hasOlder, true, "window 首行 100 > firstRowId 90 ⇔ 有更早历史")
+        // 平数组形（另一会话）：firstRowId 不在场 → nil（UI 回退探针语义）
+        await store.applyConversationFrameForTest("sess-flat", frame: V4TopicFrame(
+            topic: "conversation/sess-flat", subscriptionId: "", fromSeq: 1, toSeq: 2,
+            sentAt: nil,
+            snapshot: .object([
+                "sessionId": .string("sess-flat"),
+                "logEpoch": .string("epoch-1"),
+                "seq": .int(2),
+                "rows": .array([row(10), row(11)]),
+            ]),
+            deltas: []))
+        let flatMessages = await store.currentMessagesForTest("sess-flat")
+        XCTAssertEqual(flatMessages.count, 2, "平数组形行照常上表（双形态宽容）")
+        let flatHasOlder = await store.hasOlderRows(in: "sess-flat")
+        XCTAssertEqual(flatHasOlder, nil, "firstRowId 缺席 = 未知 → 探针语义")
+        // 空会话（无行表）：false（无历史可翻）
+        let emptyHasOlder = await store.hasOlderRows(in: "sess-none")
+        XCTAssertEqual(emptyHasOlder, false)
+    }
+
+    // MARK: ⑧ 回合工时投影（turnHeader → TurnWorkStatus；web
+    // conversationTurnWorkSegments.ts:11-48 逐条对齐，2026-11-28）
+
+    func testParseTurnWorkPrefersActiveMsOverWallClock() {
+        // activeMs 是权威工时（排除权限等待）——必须优先于 endedAt-startedAt
+        let row: [String: JSONValue] = [
+            "kind": .string("turnHeader"),
+            "state": .string("completedSuccess"),
+            "startedAt": .double(1_700_000_000_000),
+            "endedAt": .double(1_700_000_100_000),  // 墙钟 100s
+            "activeMs": .int(42_000),                // 真实工时 42s
+        ]
+        let work = RemoteConversationStore.parseTurnWork(row)
+        XCTAssertEqual(work?.state, .completed)
+        XCTAssertEqual(work?.durationMs, 42_000, "activeMs 优先于 endedAt-startedAt")
+    }
+
+    func testParseTurnWorkFallsBackToWallClockSpan() {
+        // 缺 activeMs → endedAt - startedAt（web resolveConversationTurnWorkDurationMs 同口径）
+        let row: [String: JSONValue] = [
+            "kind": .string("turnHeader"),
+            "state": .string("completedSuccess"),
+            "startedAt": .double(1_700_000_000_000),
+            "endedAt": .double(1_700_000_007_500),
+        ]
+        XCTAssertEqual(RemoteConversationStore.parseTurnWork(row)?.durationMs, 7_500)
+    }
+
+    func testParseTurnWorkCompletedNeverUsesCurrentClock() {
+        // 完成态缺 activeMs/endedAt → durationMs 为 nil（文案退化为「已处理」），
+        // 绝不按当前时钟求差——否则历史「已工作」会随时间增长（web 同注释）
+        let row: [String: JSONValue] = [
+            "kind": .string("turnHeader"),
+            "state": .string("completedSuccess"),
+            "startedAt": .double(1_700_000_000_000),
+        ]
+        XCTAssertNil(RemoteConversationStore.parseTurnWork(row)?.durationMs)
+    }
+
+    func testParseTurnWorkRunningKeepsStartedAtForTick() {
+        // 运行中且无 durationMs：保留 startedAt 供 UI 求差，状态 running
+        let row: [String: JSONValue] = [
+            "kind": .string("turnHeader"),
+            "state": .string("running"),
+            "startedAt": .double(1_700_000_000_000),
+        ]
+        let work = RemoteConversationStore.parseTurnWork(row)
+        XCTAssertEqual(work?.state, .running)
+        XCTAssertEqual(work?.startedAt, 1_700_000_000_000)
+        XCTAssertNil(work?.durationMs)
+    }
+
+    func testParseTurnWorkInterruptedAndFailed() {
+        for raw in ["completedInterrupted", "failed"] {
+            let row: [String: JSONValue] = [
+                "kind": .string("turnHeader"), "state": .string(raw),
+                "startedAt": .double(0), "endedAt": .double(3_000),
+            ]
+            XCTAssertEqual(RemoteConversationStore.parseTurnWork(row)?.state, .interrupted,
+                           "\(raw) 应归并为 interrupted（web 三态）")
+        }
+    }
+
+    func testParseTurnWorkControlOnlySuppressed() {
+        // controlOnly（/compact、modelChange 等）不显工时——否则会冒莫名计时
+        let row: [String: JSONValue] = [
+            "kind": .string("turnHeader"),
+            "state": .string("completedSuccess"),
+            "executionKind": .string("controlOnly"),
+            "startedAt": .double(0), "endedAt": .double(9_000),
+        ]
+        XCTAssertNil(RemoteConversationStore.parseTurnWork(row))
+    }
+
+    func testParseTurnWorkNoWorkInfoIsNil() {
+        // 既非运行、也无任何时长 → nil（不画空状态行；web hasWork 同判）
+        XCTAssertNil(RemoteConversationStore.parseTurnWork([
+            "kind": .string("turnHeader"), "state": .string("completedSuccess"),
+        ]))
+    }
+
+    // MARK: ⑨ 工时文案格式（web workDuration.ts 两套逐条对齐）
+
+    func testFormatRunningWorkDurationAlwaysShowsMinutesOncePastAMinute() {
+        // 运行中：向下取整、到分后恒显分钟（省略零段会让宽度每秒跳）
+        XCTAssertEqual(ComposerBar.formatRunningWorkDuration(0), "0 秒")
+        XCTAssertEqual(ComposerBar.formatRunningWorkDuration(9_900), "9 秒")
+        XCTAssertEqual(ComposerBar.formatRunningWorkDuration(60_000), "1 分 0 秒")
+        XCTAssertEqual(ComposerBar.formatRunningWorkDuration(125_000), "2 分 5 秒")
+        XCTAssertEqual(ComposerBar.formatRunningWorkDuration(3_600_000), "1 时 0 分 0 秒")
+    }
+
+    func testFormatWorkedDurationKeepsAtMostTwoUnits() {
+        // 完成态：只写非零段、最多两段、秒向最近取整且至少 1 秒
+        XCTAssertEqual(ComposerBar.formatWorkedDuration(0), "1 秒", "至少 1 秒（不写 0 秒）")
+        XCTAssertEqual(ComposerBar.formatWorkedDuration(400), "1 秒", "向最近取整")
+        XCTAssertEqual(ComposerBar.formatWorkedDuration(42_000), "42 秒")
+        XCTAssertEqual(ComposerBar.formatWorkedDuration(102_000), "1 分 42 秒")
+        XCTAssertEqual(ComposerBar.formatWorkedDuration(3_780_000), "1 时 3 分", "超过两段截断，不写秒")
+        XCTAssertEqual(ComposerBar.formatWorkedDuration(90_061_000), "1 天 1 时")
+    }
+
+    // MARK: ⑩ 会话投影错误（control.lastError → SessionErrorInfo；web
+    // SessionPane.tsx:506-523 + ChatErrorBanner.tsx 同源，2026-11-29）
+
+    func testParseSessionErrorReadsControlLastError() {
+        // 用户实机看到的形状：provider 侧 EPIPE 错误
+        let control: [String: JSONValue] = [
+            "lastError": .object([
+                "code": .string("provider.connectionFailed"),
+                "message": .string("Cannot connect to API: write EPIPE"),
+                "detail": .string("at ProviderClient.send (provider.ts:412)"),
+                "traceId": .string("trace-abc123"),
+                "recoverable": .bool(true),
+                "source": .string("provider"),
+                "at": .double(1_700_000_000_000),
+            ]),
+        ]
+        let error = RemoteConversationStore.parseSessionError(control)
+        XCTAssertEqual(error?.message, "Cannot connect to API: write EPIPE")
+        XCTAssertEqual(error?.code, "provider.connectionFailed")
+        XCTAssertEqual(error?.detail, "at ProviderClient.send (provider.ts:412)")
+        XCTAssertEqual(error?.traceId, "trace-abc123")
+        XCTAssertEqual(error?.recoverable, true)
+        XCTAssertEqual(error?.source, "provider")
+        XCTAssertEqual(error?.at, 1_700_000_000_000)
+    }
+
+    func testParseSessionErrorNilWhenMessageEmpty() {
+        // message 为空 = 无错误（不画空横幅）；空 control / 无 lastError 同样 nil
+        XCTAssertNil(RemoteConversationStore.parseSessionError([
+            "lastError": .object(["code": .string("x"), "message": .string("  ")]),
+        ]))
+        XCTAssertNil(RemoteConversationStore.parseSessionError([:]))
+        XCTAssertNil(RemoteConversationStore.parseSessionError(nil))
+    }
+
+    func testParseSessionErrorBlankDetailAndTraceBecomeNil() {
+        // 空串 detail/traceId → nil（web 据此隐藏「展开详情」钮）
+        let error = RemoteConversationStore.parseSessionError([
+            "lastError": .object([
+                "message": .string("failed"),
+                "detail": .string("   "),
+                "traceId": .string(""),
+            ]),
+        ])
+        XCTAssertEqual(error?.message, "failed")
+        XCTAssertNil(error?.detail, "空白 detail 视为无详情")
+        XCTAssertNil(error?.traceId, "空 traceId 视为无")
+    }
+
+    func testSessionErrorFingerprintMatchesWebFields() {
+        // web createSessionErrorKey（SessionPane.tsx:483-495）：sessionId/code/at/message/traceId/detail
+        let a = SessionErrorInfo(
+            code: "c", message: "m", detail: "d", traceId: "t",
+            recoverable: true, source: "provider", at: 100)
+        let b = SessionErrorInfo(
+            code: "c", message: "m", detail: "d", traceId: "t",
+            recoverable: false, source: "tool", at: 100)
+        XCTAssertEqual(a.fingerprint(sessionID: "s"), b.fingerprint(sessionID: "s"),
+                       "指纹只看 code/at/message/traceId/detail 五件（recoverable/source 不参与）")
+        var c = a
+        c.at = 101
+        XCTAssertNotEqual(a.fingerprint(sessionID: "s"), c.fingerprint(sessionID: "s"),
+                          "at 变化即不同错误（新错误要能重新显示）")
+    }
+
+    func testParseApiRetryRequiresAttempt() {
+        XCTAssertEqual(
+            RemoteConversationStore.parseApiRetry([
+                "apiRetry": .object([
+                    "attempt": .int(2), "maxAttempts": .int(5),
+                    "nextRetryAt": .double(1_700_000_030_000),
+                    "reasonCode": .string("rateLimited"),
+                ]),
+            ])?.attempt,
+            2)
+        XCTAssertNil(RemoteConversationStore.parseApiRetry([
+            "apiRetry": .object(["maxAttempts": .int(5)]),
+        ]), "缺 attempt = 无重试态")
+        XCTAssertNil(RemoteConversationStore.parseApiRetry(nil))
+    }
+}

@@ -121,7 +121,10 @@ internal fun projectSections(
     pinnedTitle: String,
     ungroupedTitle: String,
 ): List<ListSection> {
-    val pinned = rows.filter { it.isPinned }.sortedByDescending { it.updatedAt }
+    // 置顶区内运行优先（web ProjectTaskRows kind=pinned → compareProjectTaskRows →
+    // compareZCodeTaskListItems：运行层恒在非运行之上——2026-11-26 对齐，此前只按
+    // updatedAt 导致运行中的置顶行在移动端不居首）
+    val pinned = conversationRowOrder(rows.filter { it.isPinned })
     val rest = rows.filter { !it.isPinned }
     val out = ArrayList<ListSection>()
     if (pinned.isNotEmpty()) out.add(ListSection(pinnedTitle, pinned))
@@ -154,7 +157,9 @@ internal fun timelineSections(
     title: String,
     pinnedLimit: Int? = PINNED_PAGE_SIZE,
 ): List<ListSection> {
-    val allPinned = rows.filter { it.isPinned }.sortedByDescending { it.updatedAt }
+    // 置顶区内运行优先（web kind=pinned → compareProjectTaskRows →
+    // compareZCodeTaskListItems 同构；此前只按 updatedAt）
+    val allPinned = conversationRowOrder(rows.filter { it.isPinned })
     val pinned = if (pinnedLimit != null) allPinned.take(pinnedLimit) else allPinned
     val rest = rows.filter { !it.isPinned }.sortedByDescending { it.updatedAt }
     val out = ArrayList<ListSection>()
@@ -199,7 +204,8 @@ internal fun unreadSections(
     title: String,
     emptyTitle: String,
 ): List<ListSection> {
-    val pinned = rows.filter { it.isPinned }.sortedByDescending { it.updatedAt }
+    // 置顶区内运行优先（web kind=pinned → compareProjectTaskRows 同构）
+    val pinned = conversationRowOrder(rows.filter { it.isPinned })
     val unread = rows.filter { !it.isPinned && it.unreadCount > 0 }.sortedByDescending { it.updatedAt }
     val out = ArrayList<ListSection>()
     if (pinned.isNotEmpty()) out.add(ListSection(pinnedTitle, pinned))
@@ -212,7 +218,8 @@ internal fun groupConversationsByRecency(
     todayStartMs: Long,
     yesterdayStartMs: Long,
 ): List<ConversationSection> {
-    val pinned = rows.filter { it.isPinned }
+    // 置顶区内运行优先（web kind=pinned → compareProjectTaskRows 同构）
+    val pinned = conversationRowOrder(rows.filter { it.isPinned })
     val rest = rows.filter { !it.isPinned }
     val sections = ArrayList<ConversationSection>(4)
     if (pinned.isNotEmpty()) sections.add(ConversationSection(SectionKind.PINNED, pinned))

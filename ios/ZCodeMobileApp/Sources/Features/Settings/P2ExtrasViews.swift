@@ -56,7 +56,8 @@ struct UsageStatsView: View {
                 list
             }
         }
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle(String(localized: "用量统计"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }
@@ -97,7 +98,7 @@ struct UsageStatsView: View {
             VStack(alignment: .leading, spacing: T.sp3) {
                 if let notice = claimNotice {
                     Text(notice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(T.accentText)
                         .accessibilityIdentifier("12-usage-claim-notice")
                 }
@@ -129,7 +130,7 @@ struct UsageStatsView: View {
                 // 套餐档位角标（quota.level："max" 等）
                 if let level = usage.unitText, !level.isEmpty {
                     Text(String(localized: "套餐档位 \(level)"))
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                 }
                 // 重置卡摘要（可使用明细见下方重置机会卡）。5h/周卡过期时间分开展示
@@ -148,7 +149,7 @@ struct UsageStatsView: View {
                                 Spacer(minLength: 0)
                                 if let earliest = cards.fiveHourEarliestText {
                                     Text(String(localized: "\(earliest) 前有效"))
-                                        .font(T.font(10.5))
+                                        .font(T.font(11))
                                         .foregroundColor(T.text3)
                                 }
                             }
@@ -164,7 +165,7 @@ struct UsageStatsView: View {
                                 Spacer(minLength: 0)
                                 if let earliest = cards.weekEarliestText {
                                     Text(String(localized: "\(earliest) 前有效"))
-                                        .font(T.font(10.5))
+                                        .font(T.font(11))
                                         .foregroundColor(T.text3)
                                 }
                             }
@@ -186,13 +187,13 @@ struct UsageStatsView: View {
                     Spacer()
                     if let resets = usage.resetsAtText {
                         Text(String(localized: "\(resets) 重置"))
-                            .font(T.font(10.5))
+                            .font(T.font(11))
                             .foregroundColor(T.text3)
                     }
                 }
             } else {
                 Text(String(localized: "桌面端未返回 Coding Plan 用量（可能未订阅或版本不支持）"))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
             }
             // 当前套餐权益子块（P3-9：getEntitlementSnapshot）——插在三分支之后，
@@ -213,16 +214,17 @@ struct UsageStatsView: View {
                 Spacer(minLength: 0)
                 if let resets = window.resetsAtText {
                     Text(String(localized: "\(resets) 重置"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
             }
-            if let remaining = window.percentRemaining {
+            let hasFiniteLimit = window.limit.map { $0 > 0 } ?? true
+            if hasFiniteLimit, let remaining = window.percentRemaining {
                 ThinProgressBar(progress: remaining, height: 5,
                                 tint: remaining < 0.15 ? T.orange : T.accent)
             }
             HStack {
-                if let used = window.used, let limit = window.limit {
+                if let used = window.used, let limit = window.limit, limit > 0 {
                     Text("\(used) / \(limit) \(window.unit ?? "")")
                         .font(T.mono(11))
                         .foregroundColor(T.text2)
@@ -232,9 +234,9 @@ struct UsageStatsView: View {
                         .foregroundColor(T.text2)
                 }
                 Spacer()
-                if let remaining = window.percentRemaining {
+                if hasFiniteLimit, let remaining = window.percentRemaining {
                     Text(String(localized: "剩 \(Int((remaining * 100).rounded()))%"))
-                        .font(T.mono(10.5, .semibold))
+                        .font(T.mono(11, .semibold))
                         .foregroundColor(remaining < 0.15 ? T.orange : T.text3)
                 }
             }
@@ -274,11 +276,11 @@ struct UsageStatsView: View {
                     // 顶层 remaining（web 仅做在场判定；单位语义未取证，原样透出不加解释）
                     if let remaining = info.remainingText, !remaining.isEmpty {
                         Text(String(localized: "剩 \(remaining)"))
-                            .font(T.mono(10.5))
+                            .font(T.mono(11))
                             .foregroundColor(T.text3)
                     }
                 }
-                .font(T.font(11.5, .semibold))
+                .font(T.font(12, .semibold))
                 .foregroundColor(T.text3)
                 .accessibilityIdentifier("12-usage-entitlement-header")
                 ForEach(info.entitlements.prefix(8)) { item in
@@ -286,7 +288,7 @@ struct UsageStatsView: View {
                 }
                 if info.entitlements.count > 8 {
                     Text(String(localized: "在桌面端查看全部"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                         .accessibilityIdentifier("12-usage-entitlement-more")
                 }
@@ -318,7 +320,7 @@ struct UsageStatsView: View {
                 .foregroundColor(T.accentText)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name)
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text2)
                     .lineLimit(1)
                 if let detail = item.detail, !detail.isEmpty {
@@ -349,7 +351,7 @@ struct UsageStatsView: View {
                     .font(.system(size: 13))
                     .foregroundColor(T.orange)
                 Text(String(localized: "有可使用的额度重置机会"))
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 Spacer()
             }
@@ -362,12 +364,12 @@ struct UsageStatsView: View {
                     .foregroundColor(T.text2)
                 if let last5h = cards.lastFiveHourUsedText {
                     Text(String(localized: "上次使用（5 小时窗）：\(last5h)"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
                 if let lastWeek = cards.lastWeekUsedText {
                     Text(String(localized: "上次使用（周窗）：\(lastWeek)"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
             }
@@ -475,7 +477,7 @@ struct UsageStatsView: View {
                 if !snapshot.daily.isEmpty {
                     VStack(alignment: .leading, spacing: T.sp2) {
                         Text(String(localized: "每日 Token 趋势（近 30 日）"))
-                            .font(T.font(12.5, .semibold))
+                            .font(T.font(13, .semibold))
                             .foregroundColor(T.text)
                         UsageTrendChart(daily: snapshot.daily)
                             .frame(height: 130)
@@ -491,7 +493,7 @@ struct UsageStatsView: View {
                 if !snapshot.models.isEmpty {
                     VStack(alignment: .leading, spacing: T.sp2) {
                         Text(String(localized: "模型用量"))
-                            .font(T.font(12.5, .semibold))
+                            .font(T.font(13, .semibold))
                             .foregroundColor(T.text)
                         ForEach(snapshot.models.sorted { $0.totalTokens > $1.totalTokens }) { model in
                             modelBar(model, total: snapshot.models.map(\.totalTokens).reduce(0, +))
@@ -507,7 +509,7 @@ struct UsageStatsView: View {
                 if !snapshot.tools.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(String(localized: "工具用量"))
-                            .font(T.font(12.5, .semibold))
+                            .font(T.font(13, .semibold))
                             .foregroundColor(T.text)
                             .padding(.bottom, T.sp1)
                         ForEach(
@@ -566,7 +568,7 @@ struct UsageStatsView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(label)
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
         }
         .frame(maxWidth: .infinity, minHeight: 62)
@@ -576,17 +578,22 @@ struct UsageStatsView: View {
     }
 
     private func seriesLegend(_ snapshot: AppUsageInfo) -> some View {
-        let series = UsageTrendChart.seriesModels(daily: snapshot.daily)
-        return HStack(spacing: T.sp3) {
+        let series = Array(UsageTrendChart.seriesModels(daily: snapshot.daily).prefix(6))
+        let cols = [
+            GridItem(.flexible(), alignment: .leading),
+            GridItem(.flexible(), alignment: .leading),
+        ]
+        return LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
             ForEach(Array(series.enumerated()), id: \.element) { index, model in
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Circle()
                         .fill(UsageTrendChart.seriesColor(index))
                         .frame(width: 7, height: 7)
                     Text(model)
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text2)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
         }
@@ -597,12 +604,12 @@ struct UsageStatsView: View {
         return VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(model.modelId)
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Text(String(format: "%.0f%%", share * 100))
-                    .font(T.mono(10.5, .semibold))
+                    .font(T.mono(11, .semibold))
                     .foregroundColor(T.text2)
             }
             GeometryReader { proxy in
@@ -643,10 +650,10 @@ struct UsageStatsView: View {
 
     private func usageRow(_ title: String, value: String?, id: String) -> some View {
         HStack {
-            Text(title).font(T.font(12.5)).foregroundColor(T.text)
+            Text(title).font(T.font(13)).foregroundColor(T.text)
             Spacer()
             Text(value ?? "--")
-                .font(T.mono(11.5))
+                .font(T.mono(12))
                 .foregroundColor(value == nil ? T.text3 : T.text2)
         }
         .padding(.horizontal, T.sp3)
@@ -711,6 +718,18 @@ struct DevicesPage: View {
     @State private var connectingID: String?
     /// 007 切换账号确认层（web webRemoteControlSwitchAccountDialog.tsx 同文案）
     @State private var showSwitchAccount = false
+    /**
+     本机已配对快照（2026-11-27 根修「扫码添加另一台设备没有添加到设备列表」）。
+
+     `ServerRegistry.servers` 是 Keychain 直读计算属性，SwiftUI 观察不到——此前 body
+     直接读它，页面停留期间扫码新增的设备不会出现（根因之二）。改为 @State 快照 +
+     注册表变更通知刷新；`session.mode` 变化也会连带重算（连接成功回写 upsert）。
+     */
+    @State private var servers: [ServerConfig] = []
+
+    private func reloadServers() {
+        servers = ServerRegistry.servers
+    }
 
     private var connectedServerID: String? {
         switch session.mode {
@@ -753,13 +772,46 @@ struct DevicesPage: View {
                 }
 
                 // 汇总行（G-034 验收②：在线数与实际连接数一致——中继链路同一时刻至多 1 条）
-                Text(String(localized: "\(ServerRegistry.servers.count) 台已配对 · \(onlineCount) 台在线"))
+                Text(String(localized: "\(servers.count) 台已配对 · \(onlineCount) 台在线"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
                     .accessibilityIdentifier("12-devices-summary")
 
-                ForEach(ServerRegistry.servers) { server in
+                ForEach(servers) { server in
                     deviceRow(server)
+                }
+
+                // 空态引导（2026-11-27）：一台都没配对时此前整页只有「0 台已配对」一行，
+                // 无任何下一步动作（2026-11-25 撤「扫码配对新设备」入口后遗留的断头台）。
+                // 给一句说明 + 扫码入口，扫码落地仍走唯一的 L1/S 取景器。
+                if servers.isEmpty {
+                    VStack(alignment: .leading, spacing: T.sp2) {
+                        Text(String(localized: "还没有配对的电脑"))
+                            .font(T.font(14, .semibold))
+                            .foregroundColor(T.text)
+                        Text(String(localized: "在电脑端 ZCode 打开「远程控制」出示二维码，用手机扫一下即可添加。"))
+                            .font(T.font(12))
+                            .foregroundColor(T.text2)
+                            .lineSpacing(3)
+                        Button {
+                            // 直达取景器（initialScan: true）——空态下用户意图就是扫码
+                            session.requestConnectFlow(editTokenOnly: false, initialScan: true)
+                        } label: {
+                            Label(String(localized: "扫码配对新电脑"), systemImage: "qrcode.viewfinder")
+                                .font(T.font(13, .semibold))
+                                .foregroundColor(T.onAccent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(T.accent)
+                                .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                        }
+                        .accessibilityIdentifier("12-devices-act-scan")
+                    }
+                    .padding(T.sp3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(T.bgCard)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
+                    .accessibilityIdentifier("12-devices-empty")
                 }
 
                 // HIDDEN(对齐修复): 设备页「云端沙盒」行隐藏（无移动端执行通道，规划性
@@ -779,7 +831,7 @@ struct DevicesPage: View {
                 //     }
                 //     Spacer()
                 //     Text(String(localized: "未接入"))
-                //         .font(T.font(10.5))
+                //         .font(T.font(11))
                 //         .foregroundColor(T.text3)
                 // }
                 // .padding(T.sp3)
@@ -795,9 +847,20 @@ struct DevicesPage: View {
             .padding(T.sp4)
         }
         .scrollIndicators(.hidden)
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle(String(localized: "设备与配对"))
         .navigationBarTitleDisplayMode(.inline)
+        // 注册表变更即刷新（扫码 upsert / 连接成功回写 / 删除；根因之二）
+        .onReceive(NotificationCenter.default.publisher(for: ServerRegistry.changeNotification)) { _ in
+            reloadServers()
+        }
+        // 模式变化连带重算：连接成功 finishConnected 会 upsert（名称回填 + 时间），
+        // 且「已连接」徽标依赖 mode
+        .onChange(of: String(describing: session.mode)) { _, _ in
+            reloadServers()
+        }
+        .onAppear { reloadServers() }
     }
 
     private func deviceRow(_ server: ServerConfig) -> some View {
@@ -822,7 +885,7 @@ struct DevicesPage: View {
                         .foregroundColor(T.text)
                         .lineLimit(1)
                     Text(server.displayAddress)
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }
@@ -834,7 +897,7 @@ struct DevicesPage: View {
                         Circle().fill(isConnected ? T.accent : T.text3.opacity(0.5))
                             .frame(width: 6, height: 6)
                         Text(isConnected ? String(localized: "在线") : String(localized: "离线"))
-                            .font(T.font(10.5))
+                            .font(T.font(11))
                             .foregroundColor(isConnected ? T.accentText : T.text3)
                     }
                 }
@@ -882,7 +945,7 @@ struct DiagnosticsExportView: View {
                     exportDiagnostics()
                 } label: {
                     Label(String(localized: "生成并分享日志文件"), systemImage: "square.and.arrow.up")
-                        .font(T.font(13.5, .semibold))
+                        .font(T.font(14, .semibold))
                         .foregroundColor(T.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background(T.accent)
@@ -892,14 +955,15 @@ struct DiagnosticsExportView: View {
 
                 if let error = errorText {
                     Text(error)
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.red)
                 }
             }
             .padding(T.sp4)
         }
         .scrollIndicators(.hidden)
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle(String(localized: "诊断"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: Binding(
@@ -1025,6 +1089,10 @@ struct RemoteCapabilityListPage: View {
         // P3-11 卸载面（仅 plugins 行携带）：uninstallPlugin 的 marketplace（web 实证
         // 必填；listPlugins 条目缺该键时 performUninstall 经 getPluginsOverview 兜底）
         var marketplace: String?
+        // M16 工作区 MCP 信任元数据（listMcpServerStatuses 在场时透出，触发 mcp-sync.setWorkspaceMcpTrust）
+        var mcpServerName: String? = nil
+        var mcpTrustDigest: String? = nil
+        var mcpTrusted: Bool? = nil
     }
 
     /// P3-11B 市场目录行（仅 plugins 能力）：zcode-agent.getPluginsOverview 的
@@ -1076,6 +1144,8 @@ struct RemoteCapabilityListPage: View {
     // P2-4 工作流启动：启动 sheet 呈现行 / 已启动 workflowId（badge「运行中」，重拉前）
     @State private var startTarget: Row?
     @State private var startedWorkflowIDs: Set<String> = []
+    @State private var mcpTrustTarget: Row?
+    @State private var mcpTrustBusyID: String?
 
     var body: some View {
         // ZStack 铺满纸底：原来 `.background(T.bg)` 挂在 Group 上——SwiftUI 的 Group
@@ -1091,7 +1161,7 @@ struct RemoteCapabilityListPage: View {
                     VStack(spacing: T.sp2) {
                         if let notice {
                             Text(notice)
-                                .font(T.font(11.5, .semibold))
+                                .font(T.font(12, .semibold))
                                 .foregroundColor(noticeIsError ? T.red : T.accentText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityIdentifier("12-capability-notice")
@@ -1107,7 +1177,8 @@ struct RemoteCapabilityListPage: View {
                     }
                     .padding(T.sp4)
                 }
-                .background(T.bg)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
                 .refreshable { await load() }
             case .notConnected:
                 // U-7 两相区分：未连接 → 引导连接（EmptyStateView + 连接 CTA，
@@ -1148,6 +1219,28 @@ struct RemoteCapabilityListPage: View {
         } message: {
             Text(String(localized: "其提供的工具将从桌面端 Agent 移除；可重新安装恢复。"))
         }
+        .confirmationDialog(
+            (mcpTrustTarget?.mcpTrusted == true)
+                ? String(localized: "撤销信任 \(mcpTrustTarget?.title ?? "")？")
+                : String(localized: "信任 MCP 服务 \(mcpTrustTarget?.title ?? "")？"),
+            isPresented: Binding(
+                get: { mcpTrustTarget != nil },
+                set: { if !$0 { mcpTrustTarget = nil } }),
+            titleVisibility: .visible) {
+            if let target = mcpTrustTarget,
+               let serverName = target.mcpServerName,
+               let digest = target.mcpTrustDigest {
+                let nextTrusted = !(target.mcpTrusted ?? false)
+                Button(nextTrusted ? String(localized: "信任并允许") : String(localized: "撤销信任"),
+                       role: nextTrusted ? nil : .destructive) {
+                    mcpTrustTarget = nil
+                    Task { await performSetMcpTrust(target, serverName: serverName, digest: digest, trusted: nextTrusted) }
+                }
+            }
+            Button(String(localized: "取消"), role: .cancel) { mcpTrustTarget = nil }
+        } message: {
+            Text(String(localized: "工作区 MCP 声明摘要：\((mcpTrustTarget?.mcpTrustDigest ?? "").prefix(16))…"))
+        }
         // HIDDEN(对齐修复): startSavedWorkflow 不在 web 枚举、payload 零取证 · 恢复条件：桌面真机探针 accepted
         // （P2-4 启动工作流 sheet 挂载整体隐藏；StartWorkflowSheet/performStart/interpretStartAck 保留编译）
         /* HIDDEN(对齐修复) 同上
@@ -1173,11 +1266,11 @@ struct RemoteCapabilityListPage: View {
                 .frame(width: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title)
-                    .font(T.font(14.5))
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Text(row.subtitle)
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
@@ -1191,7 +1284,7 @@ struct RemoteCapabilityListPage: View {
                     startTarget = row
                 } label: {
                     Text(String(localized: "启动"))
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.onAccent)
                         .padding(.horizontal, T.sp3)
                         .frame(minHeight: 44)
@@ -1202,11 +1295,28 @@ struct RemoteCapabilityListPage: View {
                 .accessibilityIdentifier("12-capability-act-start-\(row.id)")
             }
             */
-            if uninstallingID == row.id {
+            if uninstallingID == row.id || mcpTrustBusyID == row.id {
                 ProgressView()
                     .scaleEffect(0.7)
-            } else if let badge = row.badge {
-                StatusPill(text: badge, kind: .tag, compact: true)
+            } else {
+                if capability == .mcp, row.mcpTrustDigest != nil {
+                    Button {
+                        mcpTrustTarget = row
+                    } label: {
+                        Text(row.mcpTrusted == true ? String(localized: "已信任") : String(localized: "信任"))
+                            .font(T.font(12, .semibold))
+                            .foregroundColor(row.mcpTrusted == true ? T.text3 : T.onSeal)
+                            .padding(.horizontal, T.sp2)
+                            .padding(.vertical, 5)
+                            .background(row.mcpTrusted == true ? T.bgInput : T.seal)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("12-capability-act-trust-\(row.id)")
+                }
+                if let badge = row.badge {
+                    StatusPill(text: badge, kind: .tag, compact: true)
+                }
             }
             // HIDDEN(对齐修复): 「运行中」badge 回显依赖启动钮写入 startedWorkflowIDs，随启动钮
             // 一起隐藏（隐藏入口 H2）· 恢复条件：startSavedWorkflow 真机探针 accepted 后还原：
@@ -1250,7 +1360,7 @@ struct RemoteCapabilityListPage: View {
                 HStack(spacing: T.sp2) {
                     ProgressView().scaleEffect(0.7)
                     Text(String(localized: "正在读取市场目录…"))
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1258,21 +1368,21 @@ struct RemoteCapabilityListPage: View {
             } else if let marketError {
                 VStack(alignment: .leading, spacing: T.sp1) {
                     Text(String(localized: "市场目录读取失败 · \(marketError)"))
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.red)
                         .lineLimit(2)
                     // 读面失败态给重试入口（不臆造目录）
                     Button(String(localized: "重试")) {
                         Task { await reloadMarket() }
                     }
-                    .font(T.font(11.5, .semibold))
+                    .font(T.font(12, .semibold))
                     .foregroundColor(T.accentText)
                     .accessibilityIdentifier("12-capability-market-retry")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if marketPlugins.isEmpty {
                 Text(String(localized: "市场目录为空 · 暂无可安装插件"))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .accessibilityIdentifier("12-capability-market-empty")
             } else {
@@ -1313,12 +1423,12 @@ struct RemoteCapabilityListPage: View {
                 .frame(width: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(plugin.name)
-                    .font(T.font(14.5))
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Text(plugin.marketplace.map { "\($0) · \(plugin.summary ?? "")" }
                     ?? plugin.summary ?? String(localized: "市场插件"))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
@@ -1347,6 +1457,35 @@ struct RemoteCapabilityListPage: View {
                 }
                 .accessibilityIdentifier("12-capability-act-install-\(plugin.id)")
             }
+        }
+    }
+
+    private func performSetMcpTrust(_ row: Row, serverName: String, digest: String, trusted: Bool) async {
+        guard let connection = tryConnection(), mcpTrustBusyID == nil else { return }
+        mcpTrustBusyID = row.id
+        notice = nil
+        defer { mcpTrustBusyID = nil }
+        do {
+            var builder = JSONObjectBuilder()
+            if let wsPath = connection.workspace?.path, !wsPath.isEmpty {
+                builder.set("workspacePath", wsPath)
+            }
+            if let wsIdent = connection.workspace?.workspaceIdentity, !wsIdent.isEmpty {
+                builder.set("workspaceIdentity", wsIdent)
+            }
+            builder.set("serverName", serverName)
+            builder.set("declarationDigest", digest)
+            builder.set("trusted", trusted)
+            _ = try await connection.call("mcp-sync", "setWorkspaceMcpTrust", .json(.object(builder.fields)))
+            notice = trusted
+                ? String(localized: "已信任 MCP 服务「\(row.title)」")
+                : String(localized: "已撤销 MCP 服务「\(row.title)」信任")
+            noticeIsError = false
+            reloadToken += 1
+        } catch {
+            let reason = (error as? RPCError)?.message ?? error.localizedDescription
+            notice = String(localized: "MCP 信任更新失败 · \(reason)")
+            noticeIsError = true
         }
     }
 
@@ -1703,8 +1842,16 @@ struct RemoteCapabilityListPage: View {
                             default: return raw
                             }
                         }
+                        let trustObj = d?["workspaceTrust"]?.objectValue ?? d?["trust"]?.objectValue
+                        let digest = trustObj?["declarationDigest"]?.stringValue?.isEmpty == false
+                            ? trustObj?["declarationDigest"]?.stringValue : nil
+                        let trusted = trustObj?["trusted"]?.boolValue
+                        let trustNote: String? = digest.map { _ in
+                            trusted == true ? String(localized: "已信任") : String(localized: "待信任审核")
+                        }
                         let subtitleParts = [d?["transport"]?.stringValue,
-                                             (d?["toolCount"]?.intValue).map { String(format: String(localized: "%lld 个工具"), $0) }]
+                                             (d?["toolCount"]?.intValue).map { String(format: String(localized: "%lld 个工具"), $0) },
+                                             trustNote]
                             .compactMap { $0 }
                         return Row(
                             id: rawID,
@@ -1713,7 +1860,10 @@ struct RemoteCapabilityListPage: View {
                             subtitle: subtitleParts.isEmpty
                                 ? String(localized: "MCP 服务器")
                                 : subtitleParts.joined(separator: " · "),
-                            badge: badge)
+                            badge: badge,
+                            mcpServerName: d?["serverName"]?.stringValue ?? rawID,
+                            mcpTrustDigest: digest,
+                            mcpTrusted: trusted)
                     }
                     phase = .loaded
                     return
@@ -1736,6 +1886,9 @@ struct RemoteCapabilityListPage: View {
                         default: return raw
                         }
                     }
+                    let trustObj = d["workspaceTrust"]?.objectValue ?? d["trust"]?.objectValue
+                    let digest = trustObj?["declarationDigest"]?.stringValue?.isEmpty == false
+                        ? trustObj?["declarationDigest"]?.stringValue : nil
                     return Row(
                         id: name,
                         icon: "server.rack",
@@ -1743,7 +1896,10 @@ struct RemoteCapabilityListPage: View {
                         subtitle: d["command"]?.stringValue
                             ?? d["transport"]?.stringValue
                             ?? String(localized: "MCP 服务器"),
-                        badge: badge)
+                        badge: badge,
+                        mcpServerName: d["serverName"]?.stringValue ?? name,
+                        mcpTrustDigest: digest,
+                        mcpTrusted: trustObj?["trusted"]?.boolValue)
                 }
             case .plugins:
                 // listPlugins → plugins[]/items[]；入参 {workspacePath, workspaceIdentity?,
@@ -2010,7 +2166,7 @@ struct StartWorkflowSheet: View {
                             .foregroundColor(T.text3)
                     } else {
                         Text(String(localized: "参数"))
-                            .font(T.font(12.5, .semibold))
+                            .font(T.font(13, .semibold))
                             .foregroundColor(T.text3)
                         ForEach(parsed.fields) { field in
                             fieldRow(field)
@@ -2019,7 +2175,7 @@ struct StartWorkflowSheet: View {
                     startButton
                     if let errorText {
                         Text(errorText)
-                            .font(T.font(11.5, .semibold))
+                            .font(T.font(12, .semibold))
                             .foregroundColor(T.red)
                             .accessibilityIdentifier("12-wfstart-error")
                     }
@@ -2054,12 +2210,12 @@ struct StartWorkflowSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 Text(field.label)
-                    .font(T.font(12.5))
+                    .font(T.font(13))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 if field.required {
                     Text("*")
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.red)
                 }
             }
@@ -2142,7 +2298,7 @@ struct StartWorkflowSheet: View {
                 Text(sending ? String(localized: "启动中…")
                     : (parsed.fields.isEmpty && !schemaUnreadable
                         ? String(localized: "直接启动") : String(localized: "启动")))
-                    .font(T.font(13.5, .semibold))
+                    .font(T.font(14, .semibold))
             }
             .foregroundColor(T.onAccent)
             .frame(maxWidth: .infinity, minHeight: 48)
@@ -2298,7 +2454,7 @@ struct UsageTrendChart: View {
     }
 
     static func seriesColor(_ index: Int) -> Color {
-        let palette: [Color] = [.blue, .green, .orange, .purple, .teal]
+        let palette: [Color] = [T.blue, T.green, T.orange, T.seal, T.accentText, T.text3]
         return palette[index % palette.count]
     }
 
@@ -2549,7 +2705,8 @@ struct DesktopSettingsPage: View {
                 }
             }
         }
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle(String(localized: "桌面设置"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("12-desktop-settings-page")
@@ -2598,7 +2755,7 @@ struct DesktopSettingsPage: View {
             VStack(alignment: .leading, spacing: T.sp2) {
                 if let notice {
                     Text(notice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(noticeIsError ? T.red : T.accentText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("12-desktop-notice")
@@ -2618,7 +2775,7 @@ struct DesktopSettingsPage: View {
                         .stroke(T.border, lineWidth: 0.5)
                 )
                 Text(String(localized: "仅列出可在移动端调整的常用设置；修改即时作用于桌面端。"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .padding(.top, T.sp1)
             }
@@ -2636,7 +2793,7 @@ struct DesktopSettingsPage: View {
             // 没有对应的中文」——副行是 mono 英文键，读作残留）。键名仍留在
             // accessibilityIdentifier（12-desktop-setting-row-<key>）供排障与 E2E 定位。
             Text(Self.displayName(for: entry.key))
-                .font(T.font(14.5))
+                .font(T.font(15))
                 .foregroundColor(T.text)
                 .lineLimit(2)
             Spacer()
@@ -2842,7 +2999,11 @@ struct DesktopSettingsPage: View {
                 raw = object.map { ($0.key, $0.value, false) }
             }
         }
+        let hasLocalePreference = raw.contains { $0.key == "localePreference" }
         return raw.compactMap { item in
+            // locale 为解析后实际语言，localePreference 为用户偏好（IntlProvider.tsx）；
+            // 同屏存在 localePreference 时隐藏派生 locale，避免重复展示两条语言设置。
+            if item.key == "locale", hasLocalePreference { return nil }
             // 白名单过滤：只保留有中文名、移动端可调的设置（其余是桌面内部状态）
             guard isDisplayable(item.key) else { return nil }
             switch item.value {
@@ -2915,7 +3076,7 @@ struct ResetConfirmSheet: View {
             VStack(alignment: .leading, spacing: T.sp2) {
                 Text(UsageStatsView.resetConfirmMessage(
                     isWeek: isWeek, fiveHourCount: fiveHourCount, weekCount: weekCount))
-                    .font(T.font(12.5))
+                    .font(T.font(13))
                     .foregroundColor(T.text2)
                     .lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2936,7 +3097,7 @@ struct ResetConfirmSheet: View {
                 onConfirm()
             } label: {
                 Text(String(localized: "确认使用"))
-                    .font(T.font(14.5, .semibold))
+                    .font(T.font(15, .semibold))
                     .foregroundColor(T.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(T.red)
@@ -2949,7 +3110,7 @@ struct ResetConfirmSheet: View {
                 dismiss()
             } label: {
                 Text(String(localized: "取消"))
-                    .font(T.font(14.5, .medium))
+                    .font(T.font(15, .medium))
                     .foregroundColor(T.text2)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(T.bgInput)
@@ -2970,7 +3131,7 @@ struct ResetConfirmSheet: View {
             Image(systemName: icon)
                 .font(.system(size: 11))
                 .foregroundColor(T.text3)
-            Text(title).font(T.font(11.5)).foregroundColor(T.text3)
+            Text(title).font(T.font(12)).foregroundColor(T.text3)
             Spacer()
             Text("×\(count)")
                 .font(T.mono(12, .semibold))
@@ -3027,7 +3188,7 @@ private func settingsRowDivider() -> some View {
 @ViewBuilder
 private func settingsLabelRow(title: String) -> some View {
     Text(LocalizedStringKey(title))
-        .font(T.font(11.5, .semibold))
+        .font(T.font(12, .semibold))
         .foregroundColor(T.text3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, T.sp3)
@@ -3047,11 +3208,11 @@ private func settingsToggleRow(
     HStack(spacing: T.sp2) {
         VStack(alignment: .leading, spacing: 1) {
             Text(LocalizedStringKey(title))
-                .font(T.font(14.5))
+                .font(T.font(15))
                 .foregroundColor(T.text)
             if let subtitle {
                 Text(LocalizedStringKey(subtitle))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .lineLimit(2)
             }
@@ -3082,11 +3243,11 @@ private func settingsCheckRow(
         HStack(spacing: T.sp2) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(LocalizedStringKey(title))
-                    .font(T.font(14.5))
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                 if let detail {
                     Text(LocalizedStringKey(detail))
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                         .lineLimit(2)
                 }
@@ -3185,12 +3346,12 @@ struct AutoArchiveSettingsPage: View {
                     }
                     if let errorText {
                         Text(errorText)
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Text(String(localized: "该设置写入桌面端，桌面侧同步生效。"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -3198,7 +3359,8 @@ struct AutoArchiveSettingsPage: View {
             .padding(T.sp4)
         }
         .scrollIndicators(.hidden)
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle(String(localized: "自动归档"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -3391,12 +3553,12 @@ struct BehaviorSettingsPage: View {
                     }
                     if let errorText {
                         Text(errorText)
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Text(String(localized: "这些设置写入桌面端并即时生效。"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -3404,7 +3566,8 @@ struct BehaviorSettingsPage: View {
             .padding(T.sp4)
         }
         .scrollIndicators(.hidden)
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle(String(localized: "行为设置"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

@@ -48,9 +48,6 @@ struct FileTreeView: View {
         if case .connected = session.mode, let ws = session.connection.workspace {
             return String(localized: "工作区 \(ws.path)")
         }
-        if AppSession.isDemoDataEnabled {
-            return String(localized: "工作区 ~/work/zcode")
-        }
         return String(localized: "未连接桌面端")
     }
 
@@ -111,7 +108,7 @@ struct FileTreeView: View {
                                 Image(systemName: showChangedOnly ? "checkmark.circle.fill" : "circle")
                                     .font(.system(size: 11))
                                 Text(String(localized: "仅显示变更"))
-                                    .font(T.font(11.5, .semibold))
+                                    .font(T.font(12, .semibold))
                             }
                             .foregroundColor(showChangedOnly ? T.accentText : T.text2)
                             .padding(.horizontal, T.sp2)
@@ -134,14 +131,14 @@ struct FileTreeView: View {
                             Image(systemName: "exclamationmark.triangle")
                                 .font(.system(size: 12))
                             Text(loadError)
-                                .font(T.font(11.5, .semibold))
+                                .font(T.font(12, .semibold))
                                 .lineLimit(2)
                             Spacer(minLength: 0)
                             Button {
                                 Task { await loadTree() }
                             } label: {
                                 Text(String(localized: "重试"))
-                                    .font(T.font(11.5, .semibold))
+                                    .font(T.font(12, .semibold))
                                     .foregroundColor(T.accentText)
                                     .padding(.horizontal, T.sp2)
                                     .frame(minHeight: 32)
@@ -160,7 +157,7 @@ struct FileTreeView: View {
                             Image(systemName: "folder")
                                 .font(.system(size: 13))
                             Text(String(localized: "工作区没有可显示的文件"))
-                                .font(T.font(12.5))
+                                .font(T.font(13))
                             Spacer(minLength: 0)
                         }
                         .foregroundColor(T.text3)
@@ -300,7 +297,7 @@ struct FileTreeView: View {
                     Image(systemName: noticeIsError ? "exclamationmark.circle" : "checkmark.circle")
                         .font(.system(size: 12))
                     Text(notice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .lineLimit(2)
                     Spacer(minLength: 0)
                 }
@@ -416,13 +413,31 @@ struct FileTreeView: View {
                         Spacer()
                         if let size = node.size {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-                                .font(T.mono(10.5))
+                                .font(T.mono(11))
                                 .foregroundColor(T.text3)
                         }
                     }
                     .padding(.vertical, 6)
                 }
                 .accessibilityIdentifier("09-row-file-\(node.id)")
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = "@\"\(node.path)\" "
+                        noticeIsError = false
+                        notice = String(localized: "已复制引用 @\"\(node.name)\"")
+                    } label: {
+                        Label(String(localized: "引用到对话 (@)"), systemImage: "at")
+                    }
+                    .accessibilityIdentifier("09-ctx-quote-\(node.id)")
+                    Button {
+                        UIPasteboard.general.string = node.path
+                        noticeIsError = false
+                        notice = String(localized: "已复制路径")
+                    } label: {
+                        Label(String(localized: "复制路径"), systemImage: "doc.on.doc")
+                    }
+                    .accessibilityIdentifier("09-ctx-copy-path-\(node.id)")
+                }
             }
         }
         .listRowBackground(T.bgCard)
@@ -565,7 +580,7 @@ struct FilePreviewView: View {
                 VStack(spacing: 0) {
                     Text(node.name).font(T.font(13, .semibold)).foregroundColor(T.text).lineLimit(1)
                     Text(sizeText)
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                 }
             }
@@ -636,11 +651,11 @@ struct FilePreviewView: View {
                     .font(.system(size: 18))
                     .foregroundColor(T.orangeBright)
                 Text(String(localized: "文件内容读取失败"))
-                    .font(T.font(13.5, .semibold))
+                    .font(T.font(14, .semibold))
                     .foregroundColor(T.text)
             }
             Text(readFailureMessage ?? String(localized: "桌面端未返回文件内容，可稍后重试。"))
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(T.text3)
                 .lineSpacing(4)
             TextActionButton(
@@ -685,7 +700,7 @@ struct FilePreviewView: View {
                         .font(.system(size: 18))
                         .foregroundColor(T.text3)
                     Text(kind == .image ? String(localized: "图片") : "PDF")
-                        .font(T.font(13.5, .semibold))
+                        .font(T.font(14, .semibold))
                         .foregroundColor(T.text)
                 }
                 Text(binaryFailed
@@ -769,7 +784,7 @@ struct FilePreviewView: View {
                     HStack(alignment: .firstTextBaseline, spacing: T.sp3) {
                         if previewSettings.showLineNumbers {
                             Text("\(index + 1)")
-                                .font(T.mono(10.5))
+                                .font(T.mono(11))
                                 .foregroundColor(T.text3)
                                 .frame(width: 32, alignment: .trailing)
                         }
@@ -910,7 +925,7 @@ struct CommitSheet: View {
                                 Image(systemName: "exclamationmark.circle")
                                     .font(.system(size: 12))
                                 Text(errorMessage)
-                                    .font(T.font(11.5, .semibold))
+                                    .font(T.font(12, .semibold))
                                 Spacer(minLength: 0)
                             }
                             .foregroundColor(T.orangeBright)
@@ -968,15 +983,15 @@ struct CommitSheet: View {
                 ForEach(Array(stagedFiles.enumerated()), id: \.element.id) { index, file in
                     HStack(spacing: T.sp2) {
                         Text(file.path)
-                            .font(T.mono(11.5))
+                            .font(T.mono(12))
                             .foregroundColor(T.text)
                             .lineLimit(1)
                         Spacer(minLength: T.sp2)
                         Text("+\(file.added)")
-                            .font(T.mono(10.5))
+                            .font(T.mono(11))
                             .foregroundColor(T.add)
                         Text("-\(file.removed)")
-                            .font(T.mono(10.5))
+                            .font(T.mono(11))
                             .foregroundColor(T.del)
                     }
                     .padding(.horizontal, T.sp3)
@@ -1010,7 +1025,7 @@ struct CommitSheet: View {
                              ? String(localized: "AI 生成中…")
                              : (message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 ? String(localized: "AI 生成提交信息") : String(localized: "重新生成")))
-                            .font(T.font(11.5, .medium))
+                            .font(T.font(12, .medium))
                     }
                     .foregroundColor(T.accentText)
                     .padding(.horizontal, T.sp3)
@@ -1113,7 +1128,7 @@ struct CommitSheet: View {
                 .font(.system(size: 11))
                 .foregroundColor(identityWarning ? T.orangeBright : T.text3)
             Text(identityText)
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(identityWarning ? T.orangeBright : T.text3)
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -1248,7 +1263,7 @@ struct CheckpointSheet: View {
                                 Image(systemName: "checkmark.circle")
                                     .font(.system(size: 12))
                                 Text(notice)
-                                    .font(T.font(11.5, .semibold))
+                                    .font(T.font(12, .semibold))
                                 Spacer(minLength: 0)
                             }
                             .foregroundColor(T.accentText)
@@ -1259,7 +1274,7 @@ struct CheckpointSheet: View {
                                 Image(systemName: "exclamationmark.circle")
                                     .font(.system(size: 12))
                                 Text(errorMessage)
-                                    .font(T.font(11.5, .semibold))
+                                    .font(T.font(12, .semibold))
                                 Spacer(minLength: 0)
                             }
                             .foregroundColor(T.orangeBright)
@@ -1354,7 +1369,7 @@ struct CheckpointSheet: View {
                 .font(T.font(13, .semibold))
                 .foregroundColor(T.text)
             Text(String(localized: "当前桌面端未返回检查点清单，可稍后重试。"))
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(T.text3)
                 .multilineTextAlignment(.center)
             TextActionButton(

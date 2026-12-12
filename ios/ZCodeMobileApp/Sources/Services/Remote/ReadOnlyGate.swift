@@ -76,7 +76,7 @@ enum ReadOnlyGate {
     /// 二进制预览读。白名单之外的任何 file 命令（含未知写命令 writeTextFile/
     /// writeWorkspaceFile/mkdir/delete/rename/applyPatch/编辑器保存类）一律拦截。
     private static let fileReadCommands: Set<String> = [
-        "readdir", "readTextFile", "stat", "searchWorkspaceFiles", "readBinaryPreview",
+        "readdir", "readTextFile", "stat", "searchWorkspaceFiles", "readBinaryPreview", "readMediaPreview",
     ]
 
     /// zcode-agent 频道直写命令黑名单（sendConversationCommandV4 之外的直发命令）。

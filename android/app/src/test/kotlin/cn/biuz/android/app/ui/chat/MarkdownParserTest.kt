@@ -120,4 +120,14 @@ class InlineItalicRegressionTest {
         assertEquals("前 加粗 后 斜体 尾", annotated.text)
         assertEquals(2, annotated.spanStyles.size)
     }
+
+    @Test
+    fun searchHighlightMarksCaseInsensitiveHitsAcrossSpans() {
+        val annotated = inlineAnnotated("Check **Batch4** and `batch4_api`", highlightQuery = "batch4")
+        assertEquals("Check Batch4 and batch4_api", annotated.text)
+        val highlighted = annotated.spanStyles.filter { it.item.background != androidx.compose.ui.graphics.Color.Unspecified }
+        assertTrue(highlighted.size >= 2, "命中加粗与代码片段都应高亮")
+        val plain = plainHighlightedAnnotated("Alpha beta alpha", highlightQuery = "ALPHA")
+        assertEquals(2, plain.spanStyles.size)
+    }
 }

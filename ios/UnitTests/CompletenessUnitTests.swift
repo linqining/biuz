@@ -168,9 +168,10 @@ final class SlashIntentParseTests: XCTestCase {
         XCTAssertEqual(ChatViewModel.parseSlashIntent("/goal 完成自测纪律"), .goal(objective: "完成自测纪律"))
         XCTAssertEqual(ChatViewModel.parseSlashIntent("/target 完成自测纪律"), .goal(objective: "完成自测纪律"), "/target 为 /goal 别名（web 同构）")
         XCTAssertEqual(ChatViewModel.parseSlashIntent("/goal replace 新目标"), .goal(objective: "新目标"), "replace 首词整词匹配后剥离")
-        XCTAssertNil(ChatViewModel.parseSlashIntent("/goal"), "空目标不拦截（web emptyGoal 特例面 → 原文直发）")
-        XCTAssertNil(ChatViewModel.parseSlashIntent("/goal pause"), "pause/clear/show/resume 子命令不拦截")
-        XCTAssertNil(ChatViewModel.parseSlashIntent("/goal replace"), "replace 无正文 → nil 原文直发")
+        XCTAssertEqual(ChatViewModel.parseSlashIntent("/goal"), .emptyGoal, "空目标 → emptyGoal（v4.2.0 submission.ts:42）")
+        XCTAssertEqual(ChatViewModel.parseSlashIntent("/goal resume"), .resumeGoal, "resume → resumeGoal（submission.ts:44）")
+        XCTAssertEqual(ChatViewModel.parseSlashIntent("/goal pause"), .unsupportedGoal(action: "pause"), "pause/clear/show → unsupportedGoal（submission.ts:45-47）")
+        XCTAssertEqual(ChatViewModel.parseSlashIntent("/goal replace"), .emptyGoal, "replace 无正文 → emptyGoal（submission.ts:49）")
     }
 
     func testPlanAndCompact() {

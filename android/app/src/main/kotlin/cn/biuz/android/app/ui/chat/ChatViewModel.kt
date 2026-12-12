@@ -26,6 +26,7 @@ package cn.biuz.android.app.ui.chat
 // 本类零 Android 依赖，:app 的 testDebugUnitTest 直测。
 
 import cn.biuz.android.protocol.BackgroundWorkSummary
+import cn.biuz.android.protocol.ApiRetryState
 import cn.biuz.android.protocol.ChatMessage
 import cn.biuz.android.protocol.CommandAck
 import cn.biuz.android.protocol.Conversation
@@ -33,6 +34,8 @@ import cn.biuz.android.protocol.JSONValue
 import cn.biuz.android.protocol.PlanPanelSummary
 import cn.biuz.android.protocol.RemoteGoalSummary
 import cn.biuz.android.protocol.RemotePendingInteraction
+import cn.biuz.android.protocol.SessionErrorInfo
+import cn.biuz.android.protocol.TurnFileChanges
 import cn.biuz.android.protocol.SubagentSessionSummary
 import cn.biuz.android.protocol.SubagentProjectionState
 import cn.biuz.android.protocol.ActivitySummaryDismissed
@@ -42,13 +45,16 @@ import cn.biuz.android.protocol.WorkflowRunSaveOutcome
 import cn.biuz.android.protocol.BackgroundBashOutputInfo
 import cn.biuz.android.protocol.WorkspaceMcpAdmissionState
 import cn.biuz.android.store.AttachmentUploadService
+import cn.biuz.android.store.ContextUsageInfo
 import cn.biuz.android.store.ConversationEvent
 import cn.biuz.android.store.ConversationQueueInfo
 import cn.biuz.android.store.ConversationStore
 import cn.biuz.android.store.ModelSelectionInfo
 import cn.biuz.android.store.NewSessionModelSelection
 import cn.biuz.android.store.OptionalArg
+import cn.biuz.android.store.OutgoingAttachment
 import cn.biuz.android.store.PendingAttachment
+import cn.biuz.android.store.RemoteQueueItem
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -77,6 +83,55 @@ class ChatViewModel(
         /** 撤焦→呈现延迟（iOS ChatView.swift:2187：120_000_000 ns）。 */
         const val PANEL_DELAY_MS = 120L
 
+        /**
+         * composer 触发候选解析（纯函数，单测锁定；web promptInputTriggers.ts:38
+         * ACTIVE_TRIGGER_RE 移动子集）：draft 首符 ∈ {/,$,#} 且余下全为 token 字符
+         * （字母数字 `.` `_` `-`，无空格 = 仍在候选段）→ (触发符, 小写 query)；裸触发符
+         * 返回空 query（web 空查询呈现全量候选同构）。含空格即退出候选段（进入参数/正文）。
+         * `@` 不在此列——Android @ 走 TextWatcher 自动弹提及面板（chat.z.ai web 心智同构）。
+         */
+        fun parseComposerTrigger(draft: String): Pair<Char, String>? {
+            if (draft.isEmpty()) return null
+            // 2026-11-28 根修「slash command 只有会话一开始才生效」（iOS ChatViewModel
+            // 同修）：原实现只看 draft.first()，句中 `/` 永不触发；web 是**文本任意
+            // 位置**（触发符前须行首或空白，后接 token 字符直到空格）。
+            // 尾随空白 = 已选完，菜单收起。
+            val last = draft.last()
+            if (last == ' ' || last == '\n' || last == '\t') return null
+            // 反向扫描取当前 token 起点
+            var start = draft.length
+            while (start > 0) {
+                val ch = draft[start - 1]
+                if (ch == ' ' || ch == '\n' || ch == '\t') break
+                start -= 1
+            }
+            val token = draft.substring(start)
+            if (token.isEmpty()) return null
+            val symbol = token.first()
+            if (symbol != '/' && symbol != '$' && symbol != '#') return null
+            val query = token.drop(1)
+            if (query.isNotEmpty() &&
+                !query.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }
+            ) {
+                return null
+            }
+            return symbol to query.lowercase()
+        }
+
+        /**
+         * 印向推导纯函数（motion-spec：批准=朱印「照办」，拒绝=墨印「不准」）：
+         * reject 前缀 optionId（权限四族）/ action=decline（计划驳回）→ false；其余
+         * （提交型回答、原生 optionId 单选即决、hook 信任）→ true。companion 承载：
+         * D13 待批手风琴决议（ApprovalSessionHolder）与 ChatViewModel 同源共用。
+         */
+        fun stampAnswerApproved(answer: JSONValue): Boolean {
+            val fields = (answer as? JSONValue.Obj)?.fields ?: return true
+            val optionId = fields["optionId"]?.stringValue
+            if (optionId?.startsWith("reject") == true) return false
+            if (fields["action"]?.stringValue == "decline") return false
+            return true
+        }
+
         /** 输入预测防抖窗（spec 手机端建议② 600–800ms 中值；iOS ChatViewModel :1355 700ms 同值）。 */
         const val INPUT_PREDICTION_DEBOUNCE_MS = 700L
 
@@ -92,6 +147,8 @@ class ChatViewModel(
          */
         val COLLABORATION_MODES = listOf("build", "edit", "plan", "yolo", "guarded")
         const val DEFAULT_COLLABORATION_MODE = "build"
+        val DELIVERY_MODES = listOf("now", "queue", "guide")
+        const val DEFAULT_DELIVERY_MODE = "now"
 
         /** 模型切换本地收敛护栏：与协作模式同窗 3s（iOS ChatViewModel lastLocalModelSwitch 同值）。 */
         const val MODEL_SWITCH_GUARD_MS = 3_000L
@@ -144,6 +201,36 @@ class ChatViewModel(
                 ?: ""
             return NewSessionModelSelection(providerId = provider, modelId = model, reasoningLevel = thought)
         }
+
+        /** 斜杠意图解析（纯函数；submission.ts:41-50 同构，供 SessionsScreen 新建会话复用）。 */
+        fun parseSlashIntent(raw: String): SlashIntent? {
+            val trimmed = raw.trim()
+            if (!trimmed.startsWith("/")) return null
+            val body = trimmed.drop(1)
+            val parts = body.split(" ", limit = 2)
+            val name = (parts.firstOrNull() ?: "").lowercase()
+            val arg = parts.getOrNull(1)?.trim() ?: ""
+            return when (name) {
+                "plan" -> SlashIntent.Plan(task = arg)
+                "compact", "compress" -> SlashIntent.Compact
+                "goal", "target" -> {
+                    if (arg.isEmpty()) return SlashIntent.EmptyGoal
+                    val goalWords = arg.split(" ", limit = 2)
+                    val firstWord = (goalWords.firstOrNull() ?: "").lowercase()
+                    if (firstWord == "resume") return SlashIntent.ResumeGoal
+                    if (firstWord in setOf("pause", "clear", "show")) {
+                        return SlashIntent.UnsupportedGoal(action = firstWord)
+                    }
+                    if (firstWord == "replace") {
+                        val replaced = goalWords.getOrNull(1)?.trim() ?: return SlashIntent.EmptyGoal
+                        if (replaced.isEmpty()) return SlashIntent.EmptyGoal
+                        return SlashIntent.Goal(objective = replaced)
+                    }
+                    SlashIntent.Goal(objective = arg)
+                }
+                else -> null
+            }
+        }
     }
 
     // MARK: 斜杠意图（iOS parseSlashIntent :1127-1159 直译；web sX 解析器同构的客户端拦截子集）
@@ -151,50 +238,128 @@ class ChatViewModel(
     sealed class SlashIntent {
         data class Goal(val objective: String) : SlashIntent()
 
+        data object ResumeGoal : SlashIntent()
+
+        data object EmptyGoal : SlashIntent()
+
+        data class UnsupportedGoal(val action: String) : SlashIntent()
+
         data class Plan(val task: String) : SlashIntent()
 
         data object Compact : SlashIntent()
     }
 
-    /** 斜杠意图解析（纯函数；未命中返回 null = 原文直发由桌面解释）。 */
-    fun parseSlashIntent(raw: String): SlashIntent? {
-        val trimmed = raw.trim()
-        if (!trimmed.startsWith("/")) return null
-        val body = trimmed.drop(1)
-        val parts = body.split(" ", limit = 2)
-        val name = (parts.firstOrNull() ?: "").lowercase()
-        val arg = parts.getOrNull(1)?.trim() ?: ""
-        return when (name) {
-            "plan" -> SlashIntent.Plan(task = arg) // 空任务 = 仅切模式（web planShortcut !task → sent）
-            "compact", "compress" -> SlashIntent.Compact
-            "goal", "target" -> {
-                // 空目标与 pause/clear/show/resume 子命令不拦截（原文直发由桌面解释）
-                if (arg.isEmpty()) return null
-                val goalWords = arg.split(" ", limit = 2)
-                val firstWord = (goalWords.firstOrNull() ?: "").lowercase()
-                if (firstWord in setOf("pause", "clear", "show", "resume")) return null
-                // /goal replace <文本> → 替换 = 直接下发新目标（首词整词匹配，
-                // "replaces" 等前缀撞词不得误剥；裸 replace 无正文不拦截）
-                if (firstWord == "replace") {
-                    val replaced = goalWords.getOrNull(1)?.trim() ?: return null
-                    if (replaced.isEmpty()) return null
-                    return SlashIntent.Goal(objective = replaced)
-                }
-                SlashIntent.Goal(objective = arg)
-            }
-            else -> null
-        }
-    }
+    /** 斜杠意图解析（纯函数；submission.ts:41-50 同构）。 */
+    fun parseSlashIntent(raw: String): SlashIntent? = Companion.parseSlashIntent(raw)
 
     // MARK: 投影 StateFlow（会话流绑定 :store 的唯一 UI 面）
 
     /** 消息流投影（store 事件经 reduceMessages 差分应用；换源重绑时整体重置）。 */
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+
+    /**
+     * 首屏装载中（真机反馈 2026-11-26「会话加载慢」：此前空消息+零失败误显「还没有消息」
+     * 空态——用户无从区分「正在等桌面」与「会话真空」）。attach 置位、store.messages
+     * 返回（缓存命中=纯内存瞬时；未命中=订阅+快照/历史到达）即清。
+     */
+    private val _initialLoading = MutableStateFlow(true)
+    val initialLoading: StateFlow<Boolean> get() = _initialLoading
     val messages: StateFlow<List<ChatMessage>> get() = _messages
 
     /** 会话加载失败文本（读面失败与 last-good 共存 §5-12；null = 正常空会话）。 */
     private val _loadFailure = MutableStateFlow<String?>(null)
     val loadFailure: StateFlow<String?> get() = _loadFailure
+
+    // MARK: 会话投影错误（control.lastError；web ChatErrorBanner 数据源）
+
+    /**
+     * 会话投影错误。用户报障「执行错误在 app 端无显示」——web 有
+     * 「ⓘ Cannot connect to API: write EPIPE | 展开详情 | 复制 | 反馈问题 | ✕」，
+     * 双端此前从未读 `control.lastError`，provider/runtime/tool/network 四类错误全静默。
+     */
+    private val _sessionError = MutableStateFlow<SessionErrorInfo?>(null)
+
+    /** 当前应展示的错误（剔除已被用户关掉的指纹）。 */
+    val visibleSessionError: StateFlow<SessionErrorInfo?> get() = _visibleSessionError
+    private val _visibleSessionError = MutableStateFlow<SessionErrorInfo?>(null)
+
+    /** 已关闭错误的指纹（web `dismissedErrorKeys` SessionPane.tsx:5794-5800 同语义：
+     *  `control.lastError` 是投影事实，关横幅不改投影，只记指纹防同一条立刻顶回来）。 */
+    private val dismissedErrorFingerprints = ArrayList<String>()
+
+    /** provider 重试态（`control.apiRetry`）。 */
+    private val _apiRetry = MutableStateFlow<ApiRetryState?>(null)
+    val apiRetry: StateFlow<ApiRetryState?> get() = _apiRetry
+
+    /** 关闭错误横幅（只记指纹，不动投影）。 */
+    fun dismissSessionError() {
+        val error = _sessionError.value ?: return
+        val key = error.fingerprint(conversationId)
+        if (key in dismissedErrorFingerprints) return
+        if (dismissedErrorFingerprints.size >= 20) dismissedErrorFingerprints.removeAt(0)
+        dismissedErrorFingerprints.add(key)
+        _visibleSessionError.value = null
+    }
+
+    /** 从 store 重读投影错误与重试态（快照 / state.updated 后调用）。 */
+    private suspend fun refreshSessionError(store: ConversationStore?) {
+        if (store == null) {
+            _sessionError.value = null
+            _visibleSessionError.value = null
+            _apiRetry.value = null
+            return
+        }
+        val error = store.sessionError(conversationId)
+        _sessionError.value = error
+        _visibleSessionError.value = error?.takeIf {
+            it.fingerprint(conversationId) !in dismissedErrorFingerprints
+        }
+        _apiRetry.value = store.apiRetryState(conversationId)
+    }
+
+    // MARK: 向上翻页（2026-11-26「最近 ~200 条先行，往上翻再加载旧数据」用户裁决）
+
+    /**
+     * 还有更早历史（顶部「加载更早消息」行显隐）。初值 = store 精确判定
+     * （快照尾窗 firstRowId 驱动【实证·上游仓 snapshot.ts:511-520】）；未知（null）
+     * 回退探针语义 = 已有消息即可能还有（loadOlder 探测回收，iOS ChatViewModel
+     * canLoadOlder 同口径）。loadOlder 结果权威回写（hasMore=false 且无失败 → 收起）。
+     */
+    private val _canLoadOlder = MutableStateFlow(false)
+    val canLoadOlder: StateFlow<Boolean> get() = _canLoadOlder
+
+    /** 翻页在途（单飞防重入；顶部行转圈）。 */
+    private val _isLoadingOlder = MutableStateFlow(false)
+    val isLoadingOlder: StateFlow<Boolean> get() = _isLoadingOlder
+
+    /** 翻页失败原文（失败 ≠ 没有更早：入口保留供再试，iOS olderLoadFailureText 同口径）。 */
+    private val _olderLoadFailure = MutableStateFlow<String?>(null)
+    val olderLoadFailure: StateFlow<String?> get() = _olderLoadFailure
+
+    /**
+     * 向上翻页一页（UI 顶部行点击 / 滚顶自动触发共用）。单飞：在途重复调用 no-op。
+     * 结果经 store 事件流（MessagesReplaced）回灌 UI；无更早且无失败才收起入口。
+     */
+    suspend fun loadOlder(): Boolean {
+        val store = attachedStore ?: return false
+        if (_isLoadingOlder.value) return false
+        _isLoadingOlder.value = true
+        try {
+            val hasMore = store.loadOlder(conversationId)
+            if (hasMore) {
+                _olderLoadFailure.value = null
+                _canLoadOlder.value = true
+            } else {
+                val failure = store.conversationLoadFailure(conversationId)
+                _olderLoadFailure.value = failure
+                // 失败 ≠ 没有更早：入口保留供再试（iOS :1453-1456 同口径）
+                _canLoadOlder.value = failure != null
+            }
+            return hasMore
+        } finally {
+            _isLoadingOlder.value = false
+        }
+    }
 
     /** 待处理交互投影（审批/提问/计划三卡 + hook 审核数据源；composer 上方常驻）。 */
     private val _pendingInteractions = MutableStateFlow<List<RemotePendingInteraction>>(emptyList())
@@ -273,6 +438,35 @@ class ChatViewModel(
     private val _stampHolds = MutableStateFlow<Map<String, StampHold>>(emptyMap())
     val stampHolds: StateFlow<Map<String, StampHold>> get() = _stampHolds
 
+    // MARK: D13a 审批卡「稍后处理」（P2-7B；iOS ChatViewModel :621-684 同构）
+
+    /**
+     * 「稍后处理」本地遮罩的交互 id 集：桌面 pendingInteractions 回流 >1s 未至的 UI
+     * 兜底——仅过滤投影，不改 store state 合并纪律；降级路径「关闭」纯本地收起同用。
+     */
+    private val _snoozedInteractionIds = MutableStateFlow<Set<String>>(emptySet())
+    val snoozedInteractionIds: StateFlow<Set<String>> get() = _snoozedInteractionIds
+
+    /** 「稍后处理」反馈行（composer 上方卡片区间一行 hint，3s 自动清除——卡片外存活）。 */
+    sealed class SnoozeHint {
+        /** 权威成功：桌面端稍后会再次提醒。 */
+        data object Accepted : SnoozeHint()
+
+        /** 失败/未知态：拒因原文透传（Failed）或未送达。 */
+        data class Failed(val failure: InteractionFailure) : SnoozeHint()
+    }
+
+    private val _snoozeHint = MutableStateFlow<SnoozeHint?>(null)
+    val snoozeHint: StateFlow<SnoozeHint?> get() = _snoozeHint
+    private var snoozeHintJob: Job? = null
+
+    /**
+     * 旧桌面端无 snooze 命令（回执 unknown 宽容匹配【未取证降级判定】）→ 卡上按钮
+     * 降级纯关闭（仅本地收起，不下发命令）。
+     */
+    private val _snoozeUnsupported = MutableStateFlow(false)
+    val snoozeUnsupported: StateFlow<Boolean> get() = _snoozeUnsupported
+
     /**
      * Store 能力标志（远端 Store 为 true）。**不再用于 UI 门禁**：2026-11-23 对齐
      * iOS `canSend`/web composer——远端会话可正常发送（只读边界由桌面端 ReadOnlyGate
@@ -321,8 +515,10 @@ class ChatViewModel(
         data object UnknownState : InteractionFailure()
     }
 
-    /** composer 面板种类（协作模式 / 模型 / 思考档；呈现统一走撤焦先行 + 延迟）。 */
-    enum class ComposerPanelKind { Collaboration, Model, Thought }
+    /** composer 面板种类（协作模式 / 投递模式 / 模型 / 思考档；呈现统一走撤焦先行 + 延迟）。 */
+    enum class ComposerPanelKind { Collaboration, Delivery, Model, Thought }
+
+    enum class QueueEditLockOwner { Mine, Other }
 
     // MARK: 模型面板（chips + getView 词表 + 乐观落 chip 护栏；iOS ChatViewModel v1.36/37 直译）
 
@@ -382,6 +578,26 @@ class ChatViewModel(
     private val _queueActionFailure = MutableStateFlow<QueueActionFailure?>(null)
     val queueActionFailure: StateFlow<QueueActionFailure?> get() = _queueActionFailure
 
+    val queueEditorId: String = UUID.randomUUID().toString()
+    private val _activeEditQueueItemId = MutableStateFlow<String?>(null)
+    val activeEditQueueItemId: StateFlow<String?> get() = _activeEditQueueItemId
+
+    /** 投递模式（now|queue|guide；A-2 口径同 iOS）。 */
+    private val _deliveryMode = MutableStateFlow(DEFAULT_DELIVERY_MODE)
+    val deliveryMode: StateFlow<String> get() = _deliveryMode
+
+    /** 上下文用量 + /compact 进行中。 */
+    private val _contextUsage = MutableStateFlow<ContextUsageInfo?>(null)
+    val contextUsage: StateFlow<ContextUsageInfo?> get() = _contextUsage
+    private val _isCompacting = MutableStateFlow(false)
+    val isCompacting: StateFlow<Boolean> get() = _isCompacting
+
+    /** 暂停队列下发拦下后的确认弹窗态（heldQueueDisposition）。 */
+    private val _heldConfirmVisible = MutableStateFlow(false)
+    val heldConfirmVisible: StateFlow<Boolean> get() = _heldConfirmVisible
+    private var pendingHeldText: String? = null
+    private var pendingHeldAttachments: List<OutgoingAttachment> = emptyList()
+
     // MARK: 会话面板投影（goal/plan/工作流/btw 后台/side 子代理；iOS ChatViewModel :73-97 直译）
 
     /**
@@ -416,9 +632,17 @@ class ChatViewModel(
     private val _activitySummaryDismissed = MutableStateFlow<ActivitySummaryDismissed?>(null)
     val activitySummaryDismissed: StateFlow<ActivitySummaryDismissed?> get() = _activitySummaryDismissed
 
+    /** v4.2.0 活动计数与头像组边界（服务端写入）。 */
+    private val _activityAvatarDismissed = MutableStateFlow<ActivitySummaryDismissed?>(null)
+    val activityAvatarDismissed: StateFlow<ActivitySummaryDismissed?> get() = _activityAvatarDismissed
+
     /** v4.0.0 活动摘要：完整历史成功 child+Workflow 数（null = 缺席或读取失败 → 不显示计数）。 */
     private val _completedActivityCount = MutableStateFlow<Int?>(null)
     val completedActivityCount: StateFlow<Int?> get() = _completedActivityCount
+
+    /** v4.2.0 最近一轮文件变更摘要（`state.latestFileChanges`；null = 无变更/旧桌面）。 */
+    private val _latestFileChanges = MutableStateFlow<TurnFileChanges?>(null)
+    val latestFileChanges: StateFlow<TurnFileChanges?> get() = _latestFileChanges
 
     /** 子代理历史目录（`session/subagents` 按需拉取；null = 未拉/失败 → 不出目录入口）。 */
     private val _subagentDirectory = MutableStateFlow<cn.biuz.android.protocol.SessionSubagentDirectory?>(null)
@@ -552,6 +776,23 @@ class ChatViewModel(
     }
 
     /** 取消后台工作 / run（btw 面板与 workflow 卡控制面；workId 由调用方取活 run 卡自带值）。 */
+    suspend fun stopTurn(): ControlFailure? =
+        controlAction(resync = false) { store -> store.stopTurn(conversationId) }
+
+    suspend fun stopSubagent(sub: SubagentSessionSummary): ControlFailure? {
+        val taskId = sub.stopTaskId?.takeIf { it.isNotEmpty() }
+            ?: return ControlFailure.Rejected("当前子代理缺少停止凭据").also { _controlFailure.value = it }
+        val executionId = sub.stopExecutionId?.takeIf { it.isNotEmpty() }
+            ?: return ControlFailure.Rejected("当前子代理缺少停止凭据").also { _controlFailure.value = it }
+        return controlAction { store -> store.stopSubagent(conversationId, taskId, executionId) }
+    }
+
+    suspend fun sendGoal(text: String): ControlFailure? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        return controlAction { store -> store.sendGoalCommand(conversationId, trimmed) }
+    }
+
     suspend fun cancelWork(workId: String): ControlFailure? =
         controlAction { store -> store.cancelWork(conversationId, workId) }
 
@@ -692,6 +933,9 @@ class ChatViewModel(
      * mime 缺席（contentResolver.getType 空的少数来源）按文件名后缀走 service 内置表兜底；
      * add 成功即建上传事务（选定即上传，不等发送——iOS startUploadIfNeeded 同口径）。
      */
+    /** ＋ 入队可用门（未连接/演示态 uploadsService 缺席——UI 侧如实 hint 不静默）。 */
+    val canAttach: Boolean get() = uploadsService != null
+
     fun enqueueAttachment(name: String, mediaType: String, data: ByteArray): Boolean {
         val uploads = uploadsService ?: return false
         val resolvedMime = mediaType.ifEmpty {
@@ -713,7 +957,18 @@ class ChatViewModel(
 
     /** UI 侧读取失败写提示（iOS「照片读取失败，已跳过」通道；service 4s 自动清除）。 */
     fun setUploadHint(text: String) {
-        uploadsService?.setHint(text)
+        val service = uploadsService
+        if (service == null) {
+            // service 缺席（未连接/演示态）兜底：直写投影 + 同窗自动清除（§5-12 不静默）
+            _uploadHint.value = text
+            uploadHintSyncJob?.cancel()
+            uploadHintSyncJob = scope.launch {
+                delay(uploadHintSyncMs)
+                _uploadHint.value = null
+            }
+            return
+        }
+        service.setHint(text)
         syncUploadHint()
     }
 
@@ -753,22 +1008,39 @@ class ChatViewModel(
         isReadOnly = store.isReadOnly
         // 换源即重置投影（防旧 Store 残影混入新源）
         _messages.value = emptyList()
+        _initialLoading.value = true
         // 新建会话交接消费（iOS ChatViewModel.swift:803-818 同构）：sheet 的会话前
         // 模型/思考选择 + 待补发草稿。take 即清（一次性），按 sessionId 键控。
-        NewSessionHandoffBox.take(conversationId)?.let { handoff ->
-            if (handoff.draftText.isNotEmpty()) _draft.value = handoff.draftText
-            pendingNewSessionSelection = handoff.modelSelection
+        val handoff = NewSessionHandoffBox.take(conversationId)?.also { taken ->
+            if (taken.draftText.isNotEmpty()) _draft.value = taken.draftText
+            pendingNewSessionSelection = taken.modelSelection
         }
         // 切会话：作废在途预测并清 hint（iOS send/attach 同口径——requestId 自增失配）
         invalidateInputHint()
         _loadFailure.value = null
+        // 向上翻页三态随重绑全量重置（新投影 = 新窗口，无翻页历史可言）
+        _canLoadOlder.value = false
+        _isLoadingOlder.value = false
+        _olderLoadFailure.value = null
         _pendingInteractions.value = emptyList()
         _decidedInteractionIds.value = emptySet()
+        // D13a snooze 态随重绑全量重置（重进会话 = 新投影，无历史遮罩可言）
+        snoozeHintJob?.cancel()
+        snoozeHintJob = null
+        _snoozeHint.value = null
+        _snoozeUnsupported.value = false
+        _snoozedInteractionIds.value = emptySet()
         _modelSelection.value = null
         _thoughtLevels.value = emptyList()
         _modelSwitchFailure.value = null
         _queueInfo.value = null
         _queueActionFailure.value = null
+        _activeEditQueueItemId.value = null
+        _contextUsage.value = null
+        _isCompacting.value = false
+        _heldConfirmVisible.value = false
+        pendingHeldText = null
+        pendingHeldAttachments = emptyList()
         _workflowRuns.value = emptyList()
         _goalSummary.value = null
         _planPanel.value = null
@@ -776,7 +1048,13 @@ class ChatViewModel(
         _subagentSessions.value = emptyList()
         _subagentProjection.value = null
         _activitySummaryDismissed.value = null
+        _activityAvatarDismissed.value = null
         _completedActivityCount.value = null
+        _latestFileChanges.value = null
+        _contextUsage.value = null
+        _isCompacting.value = false
+        _heldConfirmVisible.value = false
+        _activeEditQueueItemId.value = null
         _subagentDirectory.value = null
         _subagentDirectoryFailure.value = false
         _subagentDirectorySupported.value = null
@@ -792,6 +1070,17 @@ class ChatViewModel(
             // 进度回调挂 bump（逐块进度/committed 短路即达 UI；失败终态经收尾 bump 兜底）
             it.onProgress = { bumpUploads() }
         }
+        val handoffAttachments = handoff?.attachments.orEmpty()
+        if (handoffAttachments.isNotEmpty()) {
+            handoffAttachments.forEach { att ->
+                uploadsService?.add(name = att.name, mediaType = att.mediaType, data = att.data)
+            }
+            scope.launch {
+                uploadsService?.ensureAllCommitted()
+                bumpUploads()
+                syncUploadHint()
+            }
+        }
         bumpUploads()
         syncUploadHint()
         collectJob = scope.launch { observe(store) }
@@ -801,9 +1090,25 @@ class ChatViewModel(
     fun detach() {
         collectJob?.cancel()
         collectJob = null
+        val closingStore = attachedStore
+        val closingId = conversationId
         attachedStore = null
+        // 挂 keep-warm 租约（iOS deinit→closeConversation 同语义；真机反馈 2026-11-26
+        // 「Android 进入会话没有追加的消息，iOS 正常」根修）：此前 chat 页从不退订，
+        // 重进依赖「订阅仍活」的本地簿记——连接/桥重建后簿记残留会让桌面帧永不抵达，
+        // messages() 见缓存行非空也不再拉增量。挂租约后重进必走重新订阅 + 快照对账
+        // （租约期内重开 = 热获取，缓存照常即时渲染）。
+        if (closingStore != null) {
+            scope.launch { runCatching { closingStore.closeConversation(closingId) } }
+        }
         _composerPanel.value = null
         _slashHint.value = null
+        // D13a snooze 反馈行/降级位随会话离场出账（遮罩集同出——重进走 attach 全量重读）
+        snoozeHintJob?.cancel()
+        snoozeHintJob = null
+        _snoozeHint.value = null
+        _snoozeUnsupported.value = false
+        _snoozedInteractionIds.value = emptySet()
         _controlFailure.value = null
         _controlSuccess.value = false
         _actorTranscriptSheet.value = null
@@ -815,7 +1120,13 @@ class ChatViewModel(
         _subagentSessions.value = emptyList()
         _subagentProjection.value = null
         _activitySummaryDismissed.value = null
+        _activityAvatarDismissed.value = null
         _completedActivityCount.value = null
+        _latestFileChanges.value = null
+        _contextUsage.value = null
+        _isCompacting.value = false
+        _heldConfirmVisible.value = false
+        _activeEditQueueItemId.value = null
         _subagentDirectory.value = null
         _subagentDirectoryFailure.value = false
         _subagentDirectorySupported.value = null
@@ -833,36 +1144,61 @@ class ChatViewModel(
                 if (info != null) applyModelSelectionInfo(info)
             }
         }
+        // 初载 + 事件流挂载次序（真机反馈 2026-11-26「重进会话缺追加消息」根修之二）：
+        // store 事件流是 SharedFlow（无 replay + DROP_OLDEST）——重新订阅的快照合并事件
+        // 若落在 collect 挂载前会被静默丢弃。先挂收集器、再全量重读：挂载前合并的快照
+        // 由重读兜住，挂载后的事件照常增量应用（iOS observeConversations 新观察者
+        // 立即收到当前全量同语义）。
+        val eventsJob = launch {
+            store.observeConversations().collect { event ->
+                val current = _messages.value
+                val reduced = reduceMessages(current, event, conversationId)
+                if (reduced !== current) _messages.value = reduced
+                if (event is ConversationEvent.MessageAppended && event.conversationId == conversationId) {
+                    // 新行 = revision 前进：仅清已显示 hint，不取消在途预测/防抖——取消会让
+                    // 有活动期间永远不出 hint（iOS :831-838 v1.39 E2E 实测同口径）；在途结果
+                    // 仍受 requestId + 草稿快照双重校验（spec「不是最新的就丢弃」由这两道守卫承担）
+                    clearInputHintDisplay()
+                }
+                applyConversationRowProjection(event)
+                // 面板/模式/模型 chip/队列投影逐事件覆盖（iOS refreshPendingInteractions /
+                // refreshCollaborationModeProjection / refreshSessionModelOverlay 同挂点——
+                // 快照与每条增量都重读，多为内存读；面板投影随事件轻量刷新 iOS :834-836 同口径）
+                refreshInteractionProjection(store)
+                refreshCollaborationModeProjection(store)
+                refreshSessionModelOverlay(store)
+                // 投影错误（control.lastError）与 provider 重试态逐事件覆盖——
+                // 用户报障「执行错误在 app 端无显示」的直接接线点
+                refreshSessionError(store)
+                refreshQueueProjection(store)
+                refreshPanelProjections(store)
+                _contextUsage.value = store.sessionContextUsage(conversationId)
+            }
+        }
         // 初载：订阅/历史拉取的帧序（handler 先注册）由 Store 内部保证；这里只吃投影
         _messages.value = store.messages(conversationId)
+        _initialLoading.value = false
+        // 「最近 ~200 条先行」初值判定（用户裁决 2026-11-26）：首帧 = 订阅快照尾窗
+        // （上游 wire 恒 ≤60 行【实证·上游仓 snapshotTailWindowRows=60 + wire 快照
+        // conversationWireSnapshot slice】），立即可上屏；首帧后的补页由 ChatScreen
+        // 走 loadOlderAnchored 单路径触发（锚定保位）。目标/计划/workflow/子代理/
+        // 后台任务面板数据源 = 快照 state 投影（A 区顶层字段，snapshot.ts:560-592），
+        // 与 rows 尾窗独立——行窗口化不影响它们（refreshPanelProjections 全走 store
+        // state 表直读）；行派生组件（待办胶囊/回合分组/待办卡）只消费已加载窗口。
+        val hasOlder = store.conversationHasOlder(conversationId)
+        _canLoadOlder.value = hasOlder ?: _messages.value.isNotEmpty()
         _loadFailure.value = store.conversationLoadFailure(conversationId)
         refreshInteractionProjection(store)
         refreshCollaborationModeProjection(store)
         refreshSessionModelOverlay(store)
+        // 投影错误首屏取一次（冷启进会话时 observe 晚于初载，不取则首帧无错误横幅）
+        refreshSessionError(store)
         refreshQueueProjection(store)
         refreshPanelProjections(store)
+        _contextUsage.value = store.sessionContextUsage(conversationId)
         _currentConversation.value = store.cachedConversation(conversationId)
             ?: store.conversations().firstOrNull { it.id == conversationId }
-        store.observeConversations().collect { event ->
-            val current = _messages.value
-            val reduced = reduceMessages(current, event, conversationId)
-            if (reduced !== current) _messages.value = reduced
-            if (event is ConversationEvent.MessageAppended && event.conversationId == conversationId) {
-                // 新行 = revision 前进：仅清已显示 hint，不取消在途预测/防抖——取消会让
-                // 有活动期间永远不出 hint（iOS :831-838 v1.39 E2E 实测同口径）；在途结果
-                // 仍受 requestId + 草稿快照双重校验（spec「不是最新的就丢弃」由这两道守卫承担）
-                clearInputHintDisplay()
-            }
-            applyConversationRowProjection(event)
-            // 面板/模式/模型 chip/队列投影逐事件覆盖（iOS refreshPendingInteractions /
-            // refreshCollaborationModeProjection / refreshSessionModelOverlay 同挂点——
-            // 快照与每条增量都重读，多为内存读；面板投影随事件轻量刷新 iOS :834-836 同口径）
-            refreshInteractionProjection(store)
-            refreshCollaborationModeProjection(store)
-            refreshSessionModelOverlay(store)
-            refreshQueueProjection(store)
-            refreshPanelProjections(store)
-        }
+        eventsJob.join()
     }
 
     /**
@@ -897,7 +1233,9 @@ class ChatViewModel(
         _subagentSessions.value = store.subagentSessions(conversationId)
         _subagentProjection.value = store.subagentProjection(conversationId)
         _activitySummaryDismissed.value = store.activitySummaryDismissed(conversationId)
+        _activityAvatarDismissed.value = store.activityAvatarDismissed(conversationId)
         _completedActivityCount.value = store.completedActivityCount(conversationId)
+        _latestFileChanges.value = store.latestFileChanges(conversationId)
     }
 
     /**
@@ -956,6 +1294,27 @@ class ChatViewModel(
         return next
     }
 
+    /**
+     * 把 draft 末尾的触发 token 替换为选中的候选（保留前面已写正文）。
+     *
+     * 2026-11-28：触发符可出现在**任意位置**（web 同语义，iOS `replaceTrailingTrigger`
+     * 同构），点选候选时不能整体覆盖（会抹掉前面正文），必须只换掉尾部 token。
+     */
+    fun replaceTrailingTrigger(with: String) {
+        val draft = _draft.value
+        if (draft.isEmpty()) {
+            updateDraft(with)
+            return
+        }
+        var start = draft.length
+        while (start > 0) {
+            val ch = draft[start - 1]
+            if (ch == ' ' || ch == '\n' || ch == '\t') break
+            start -= 1
+        }
+        updateDraft(draft.substring(0, start) + with)
+    }
+
     fun updateDraft(text: String) {
         _draft.value = text
         // G50 草稿持久化（web composerDraftStore 同构；空白即删键）
@@ -978,14 +1337,53 @@ class ChatViewModel(
      * 返回新会话 id（null = 失败/未连接，失败原因落常驻错误行）。
      * 行级入口门：assistantText + entityId 在场 + 非流式（web 同口径）。
      */
-    suspend fun forkConversation(): String? {
+    suspend fun forkConversation(rowId: Int? = null, entityId: String? = null): String? {
         val store = attachedStore ?: return null
         return try {
-            store.forkConversation(conversationId)
+            if (rowId != null && !entityId.isNullOrEmpty()) {
+                store.forkConversation(conversationId, rowId, entityId)
+            } else {
+                store.forkConversation(conversationId)
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             _sendFailureReason.value = "Fork 失败：${e.message ?: e::class.simpleName}"
+            null
+        }
+    }
+
+    /** 构造划词 userselect 尾块（与 iOS buildPromptWithConversationSelections 同口径）。 */
+    fun buildSelectionPrompt(visibleContent: String, selectedText: String, path: String? = null): String {
+        val trimmedPath = path?.trim()?.takeIf { it.isNotEmpty() }
+        val itemFields = LinkedHashMap<String, JSONValue>()
+        if (trimmedPath != null) itemFields["path"] = JSONValue.Str(trimmedPath)
+        itemFields["text"] = JSONValue.Str(selectedText)
+        val json = JSONValue.Arr(listOf(JSONValue.Obj(itemFields))).data?.decodeToString() ?: "[]"
+        val block = "# userselect:\n```userselect\n$json\n```"
+        return if (visibleContent.isEmpty()) block else "$visibleContent\n\n$block"
+    }
+
+    fun quoteToComposer(message: ChatMessage) {
+        val block = buildSelectionPrompt(visibleContent = "", selectedText = message.text)
+        val current = _draft.value
+        val joined = if (current.isEmpty()) block else "$current\n\n$block"
+        updateDraft(joined)
+    }
+
+    suspend fun createSelectionSideSession(message: ChatMessage, question: String): String? {
+        val store = attachedStore ?: return null
+        val prompt = buildSelectionPrompt(visibleContent = question.trim(), selectedText = message.text)
+        return try {
+            val newId = store.createSelectionSideSession(conversationId, prompt)
+            if (newId == null) {
+                _sendFailureReason.value = "派生会话创建失败（桌面端版本或连接状态）"
+            }
+            newId
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _sendFailureReason.value = "派生会话创建失败：${e.message ?: e::class.simpleName}"
             null
         }
     }
@@ -1052,10 +1450,57 @@ class ChatViewModel(
         if (text.isEmpty()) return false
         invalidateInputHint()
         val intent = parseSlashIntent(text)
-        if (intent is SlashIntent.Plan) {
-            return sendPlanBranch(intent, originalText = text)
+        when (intent) {
+            is SlashIntent.Plan -> return sendPlanBranch(intent, originalText = text)
+            SlashIntent.EmptyGoal -> {
+                showSlashHint(SlashHint.Raw("请在 /goal 后输入目标内容。"))
+                return false
+            }
+            is SlashIntent.UnsupportedGoal -> {
+                showSlashHint(SlashHint.Raw("此处不支持该 Goal 命令，请使用 /goal <目标> 或 /goal resume。"))
+                return false
+            }
+            is SlashIntent.Goal -> {
+                if (_collaborationMode.value == "plan") {
+                    showSlashHint(SlashHint.Raw("Goal 无法在 Plan 模式下使用，请切换模式。"))
+                    return false
+                }
+            }
+            SlashIntent.ResumeGoal -> {
+                if (_collaborationMode.value == "plan") {
+                    showSlashHint(SlashHint.Raw("Goal 无法在 Plan 模式下使用，请切换模式。"))
+                    return false
+                }
+                if (attachedStore == null) return false
+                _draft.value = ""
+                ComposerDraftStore.persist(conversationId, "")
+                _sending.value = true
+                val failure = controlAction { s ->
+                    s.setGoalPaused(paused = false, conversationId = conversationId)
+                }
+                _sending.value = false
+                if (failure != null) {
+                    val reason = when (failure) {
+                        is ControlFailure.Rejected -> failure.text
+                        ControlFailure.Undelivered -> "命令未送达，请检查连接"
+                        ControlFailure.UnknownState -> "结果未知 · 等待桌面同步"
+                    }
+                    showSlashHint(SlashHint.Raw(reason))
+                    if (_draft.value.isEmpty()) _draft.value = text
+                    return false
+                }
+                showSlashHint(SlashHint.Raw("已继续目标"))
+                return true
+            }
+            SlashIntent.Compact -> {
+                _draft.value = ""
+                ComposerDraftStore.persist(conversationId, "")
+                val ok = compactContext()
+                if (!ok && _draft.value.isEmpty()) _draft.value = text
+                return ok
+            }
+            else -> Unit
         }
-        // 其余斜杠（/goal /compact）本批不拦截：原文直发由桌面解释（头部注释口径）
         return performSend(text)
     }
 
@@ -1152,11 +1597,16 @@ class ChatViewModel(
         _draft.value = ""
         ComposerDraftStore.persist(conversationId, "")
         _sending.value = true
+        val requestedDelivery = when (_deliveryMode.value) {
+            "queue" -> "queue"
+            "guide" -> "guide"
+            else -> "startNow"
+        }
         val delivered = try {
             store?.sendWithAttachments(
                 text = text,
                 attachments = attachments,
-                requestedDelivery = null,
+                requestedDelivery = requestedDelivery,
                 // 会话前模型选择（新建 sheet 的交接，见 NewSessionHandoff）：随**首条**
                 // sendText 下发是上游唯一可用通道（empty firstInput 会让桌面开空轮，
                 // 所以 createSession 那条路只在有文本时才带）。发送成功即清（见下），
@@ -1184,7 +1634,104 @@ class ChatViewModel(
         if (_draft.value.isEmpty()) _draft.value = text
         _sendFailureReason.value =
             store?.sendRejectionText(conversationId) // null = 无在案拒因（未送达泛因），UI 用通用文案
+        if (store != null && store.heldQueueConfirmationPending(conversationId)) {
+            pendingHeldText = text
+            pendingHeldAttachments = attachments
+            _heldConfirmVisible.value = true
+        }
         return false
+    }
+
+    fun dismissHeldConfirm() {
+        _heldConfirmVisible.value = false
+    }
+
+    suspend fun confirmHeldSend(clearQueue: Boolean): Boolean {
+        val text = pendingHeldText ?: return false
+        val store = attachedStore ?: return false
+        _heldConfirmVisible.value = false
+        val expectedIds = store.queueHeldItemIds(conversationId)
+        val requestedDelivery = when (_deliveryMode.value) {
+            "queue" -> "queue"
+            "guide" -> "guide"
+            else -> "startNow"
+        }
+        _sending.value = true
+        val delivered = try {
+            store.sendHeldConfirmed(
+                text = text,
+                attachments = pendingHeldAttachments,
+                disposition = if (clearQueue) "clearQueueAndSend" else "keepQueueAndSend",
+                expectedHeldQueueItemIds = expectedIds,
+                requestedDelivery = requestedDelivery,
+                modelSelection = pendingNewSessionSelection,
+                conversationId = conversationId,
+            )
+        } finally {
+            _sending.value = false
+        }
+        if (delivered) {
+            uploadsService?.clearCommitted(pendingHeldAttachments)
+            bumpUploads()
+            pendingNewSessionSelection = null
+            pendingHeldText = null
+            pendingHeldAttachments = emptyList()
+            _sendFailureReason.value = null
+            _draft.value = ""
+            ComposerDraftStore.persist(conversationId, "")
+        } else {
+            _sendFailureReason.value = store.sendRejectionText(conversationId)
+            if (store.heldQueueConfirmationPending(conversationId)) {
+                _heldConfirmVisible.value = true
+            }
+        }
+        return delivered
+    }
+
+    suspend fun setDeliveryMode(mode: String): String? {
+        if (mode !in DELIVERY_MODES) return null
+        if (mode == "now") {
+            _deliveryMode.value = mode
+            return null
+        }
+        val store = attachedStore ?: return "未连接到桌面端"
+        val ack = store.setFollowupMode(mode, conversationId)
+        val cmdAck = CommandAck(ack)
+        if (ack == null) return "命令未送达，请检查连接"
+        if (cmdAck.isFailure) return cmdAck.failureText ?: "桌面端拒绝"
+        _deliveryMode.value = mode
+        return null
+    }
+
+    suspend fun compactContext(): Boolean {
+        if (_isCompacting.value) return false
+        val store = attachedStore ?: return false
+        _isCompacting.value = true
+        return try {
+            val ack = store.compact(conversationId)
+            val cmdAck = CommandAck(ack)
+            if (ack == null) {
+                showSlashHint(SlashHint.Raw("压缩失败：命令未送达"))
+                false
+            } else if (cmdAck.isFailure) {
+                showSlashHint(SlashHint.Raw("压缩失败：${cmdAck.failureText ?: "桌面端拒绝"}"))
+                false
+            } else {
+                val before = _contextUsage.value?.used
+                if (before != null) {
+                    repeat(5) {
+                        delay(1_000)
+                        val updated = store.sessionContextUsage(conversationId)
+                        _contextUsage.value = updated
+                        if (updated != null && updated.used < before) return@repeat
+                    }
+                }
+                showSlashHint(SlashHint.Raw("压缩完成 · 上下文已释放"))
+                true
+            }
+        } finally {
+            _isCompacting.value = false
+        }
     }
 
     /** 失败重试（错误行「重试」钮）：直接重发当前草稿。 */
@@ -1439,9 +1986,49 @@ class ChatViewModel(
     suspend fun deleteQueueItem(queueItemId: String): QueueActionFailure? =
         queueAction { it.deleteQueueItem(conversationId, queueItemId) }
 
-    /** 队列条目文本编辑（CAS；空文本由 UI 禁用保存钮拦截，不下发）。 */
-    suspend fun editQueueItem(queueItemId: String, newText: String): QueueActionFailure? =
-        queueAction { it.editQueueItem(conversationId, queueItemId, newText) }
+    /** 编辑锁归属三态（与 iOS editLockOwner 同口径）。 */
+    fun editLockOwner(item: RemoteQueueItem): QueueEditLockOwner? {
+        val editingHere = _activeEditQueueItemId.value == item.id
+        val lock = item.editLock ?: return if (editingHere) QueueEditLockOwner.Mine else null
+        return if (editingHere && lock.editorId == queueEditorId) {
+            QueueEditLockOwner.Mine
+        } else {
+            QueueEditLockOwner.Other
+        }
+    }
+
+    suspend fun beginQueueItemEdit(queueItemId: String): QueueActionFailure? {
+        val failure = queueAction { it.lockQueueItemEdit(conversationId, queueItemId, queueEditorId) }
+        if (failure == null) {
+            _activeEditQueueItemId.value = queueItemId
+        }
+        return failure
+    }
+
+    suspend fun cancelQueueItemEdit(queueItemId: String) {
+        _activeEditQueueItemId.value = null
+        queueAction { it.releaseQueueItemEdit(conversationId, queueItemId) }
+    }
+
+    /** 队列条目文本编辑（goal 前缀守卫 + editorId 锁释放）。 */
+    suspend fun editQueueItem(queueItemId: String, newText: String): QueueActionFailure? {
+        val item = _queueInfo.value?.items?.firstOrNull { it.id == queueItemId }
+        val trimmed = newText.trim()
+        if (item != null && item.text.startsWith("/goal") && !trimmed.startsWith("/goal")) {
+            val fail = QueueActionFailure.Rejected("goal 队列项需保留 /goal 前缀")
+            _queueActionFailure.value = fail
+            return fail
+        }
+        val editorId = if (item?.editLock != null) queueEditorId else null
+        val failure = queueAction { it.editQueueItem(conversationId, queueItemId, newText, editorId) }
+        if (failure == null) {
+            _activeEditQueueItemId.value = null
+        }
+        return failure
+    }
+
+    suspend fun releaseExternalEditLock(queueItemId: String): QueueActionFailure? =
+        queueAction { it.releaseQueueItemEdit(conversationId, queueItemId) }
 
     /**
      * 队列条目上移（与前一位置交换 = reorder 到前一项之前；iOS moveQueueItemUp :522-530
@@ -1543,14 +2130,24 @@ class ChatViewModel(
     // MARK: 待处理交互投影 + 决议（审批/提问/计划三卡 + hook 审核）
 
     private suspend fun refreshInteractionProjection(store: ConversationStore) {
-        val list = store.pendingInteractionList(conversationId)
+        val all = store.pendingInteractionList(conversationId)
+        // D13a「稍后处理」本地遮罩（iOS snoozedInteractionIds 同构）：桌面投影回流
+        // >1s 未至时 UI 兜底撤卡——仅过滤呈现，不改 store 合并纪律
+        val masked = _snoozedInteractionIds.value
+        val list = if (masked.isEmpty()) all else all.filter { it.id !in masked }
         _pendingInteractions.value = list
-        // 本地遮罩回收：桌面投影已移除的决议 id 随之出账
+        // 本地遮罩回收：桌面投影已移除的决议 id 随之出账（决议/snooze 两套遮罩同口径）
         val pruned = _decidedInteractionIds.value.filterTo(HashSet()) { id ->
             list.any { it.id == id }
         }
         if (pruned.size != _decidedInteractionIds.value.size) {
             _decidedInteractionIds.value = pruned
+        }
+        val prunedSnoozed = masked.filterTo(HashSet()) { id ->
+            all.any { it.id == id } // 回流判定以桌面全集为准（遮罩不该让 id 永久滞留）
+        }
+        if (prunedSnoozed.size != masked.size) {
+            _snoozedInteractionIds.value = prunedSnoozed
         }
     }
 
@@ -1642,18 +2239,78 @@ class ChatViewModel(
         }
     }
 
+    // MARK: D13a 审批卡「稍后处理」（P2-7B；iOS snoozeInteraction :642-668 同构）
+
+    /**
+     * 「稍后处理」下发（snoozeInteractionAutoResolution {interactionId}；命令本体/
+     * 回执/桌面重提醒行为全部未取证，payload 键名照 resolveInteraction 实证先例）。
+     * 成功：优先依赖桌面回流撤卡，>1s 未至本地遮罩兜底。返回失败（nil = 成功），
+     * 成功/失败 hint 由本方法经 [snoozeHint] 通道给出（3s 自动清除）。
+     */
+    suspend fun snoozeInteraction(interaction: RemotePendingInteraction): InteractionFailure? {
+        val ack = attachedStore?.snoozeInteractionAutoResolution(
+            conversationId = conversationId,
+            interactionId = interaction.id,
+        )
+        val commandAck = CommandAck(ack)
+        val failure = when {
+            ack == null -> InteractionFailure.Undelivered
+            commandAck.isFailure -> {
+                // 旧桌面端无 snooze 命令 → 回执 reasonCode/message 宽容匹配 unknown
+                // 【未取证降级判定】置降级位，卡上按钮退化为纯关闭
+                val reason = (commandAck.reasonCode ?: "") + " " + (commandAck.failureText ?: "")
+                if (reason.lowercase().contains("unknown")) _snoozeUnsupported.value = true
+                InteractionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            }
+            commandAck.isAuthoritativeSuccess -> null
+            else -> InteractionFailure.UnknownState
+        }
+        showSnoozeHint(
+            if (failure == null) SnoozeHint.Accepted else SnoozeHint.Failed(failure),
+        )
+        if (failure != null) return failure
+        // 回流撤卡优先：立即刷新仍在场 → 1s 后再刷一次 → 仍未至本地遮罩兜底
+        val store = attachedStore ?: return null
+        refreshInteractionProjection(store)
+        if (_pendingInteractions.value.any { it.id == interaction.id }) {
+            scope.launch {
+                kotlinx.coroutines.delay(1_000)
+                val current = attachedStore ?: return@launch
+                refreshInteractionProjection(current)
+                if (_pendingInteractions.value.any { it.id == interaction.id }) {
+                    _snoozedInteractionIds.value = _snoozedInteractionIds.value + interaction.id
+                    refreshInteractionProjection(current)
+                }
+            }
+        }
+        return null
+    }
+
+    /** 纯本地收起（降级路径「关闭」：仅 UI 遮罩，不下发命令、不改桌面挂起态）。 */
+    fun dismissInteractionLocally(interaction: RemotePendingInteraction) {
+        _snoozedInteractionIds.value = _snoozedInteractionIds.value + interaction.id
+        val store = attachedStore ?: return
+        scope.launch { refreshInteractionProjection(store) }
+    }
+
+    /** 「稍后处理」反馈行呈现：成功 3s 自动清除，失败常驻（§5-12 写面禁静默口径）。 */
+    private fun showSnoozeHint(hint: SnoozeHint) {
+        snoozeHintJob?.cancel()
+        snoozeHintJob = null
+        _snoozeHint.value = hint
+        if (hint !is SnoozeHint.Accepted) return
+        snoozeHintJob = scope.launch {
+            kotlinx.coroutines.delay(3_000)
+            if (_snoozeHint.value === hint) _snoozeHint.value = null
+        }
+    }
+
     /**
      * 印向推导（motion-spec：批准=朱印「照办」，拒绝=墨印「不准」，提交型一律照办）：
      * reject 前缀 optionId（权限四族）/ action=decline（计划驳回）→ 不准；其余（提交
      * 型回答、原生 optionId 单选即决、hook 信任）→ 照办。
      */
-    private fun stampApprovedFor(answer: JSONValue): Boolean {
-        val fields = (answer as? JSONValue.Obj)?.fields ?: return true
-        val optionId = fields["optionId"]?.stringValue
-        if (optionId?.startsWith("reject") == true) return false
-        if (fields["action"]?.stringValue == "decline") return false
-        return true
-    }
+    private fun stampApprovedFor(answer: JSONValue): Boolean = stampAnswerApproved(answer)
 
     /** 落印 + 停驻 700ms → 入账 decidedIds 收卡（去重：首印定案，duplicate 不重置）。 */
     private fun beginStampHold(interaction: RemotePendingInteraction, approved: Boolean) {

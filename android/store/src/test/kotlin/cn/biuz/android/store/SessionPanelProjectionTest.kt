@@ -159,6 +159,52 @@ class SessionPanelProjectionTest {
         assertEquals(9, store.completedActivityCount("sess-1"))
     }
 
+    @Test
+    fun activityAvatarDismissedAndParkedFlags() = runTest {
+        val store = storeWith(
+            "activityAvatarDismissed" to testObj(
+                "at" to testNum(1_700_000_400_000L),
+                "workIds" to JSONValue.Arr(listOf(JSONValue.Str("w2"))),
+                "subagentIds" to JSONValue.Arr(listOf(JSONValue.Str("s2"))),
+                "workflowRunIds" to JSONValue.Arr(listOf(JSONValue.Str("r2"))),
+            ),
+            "backgroundWorks" to JSONValue.Arr(
+                listOf(
+                    testObj(
+                        "workId" to JSONValue.Str("bw-1"),
+                        "kind" to JSONValue.Str("subagent"),
+                        "status" to JSONValue.Str("running"),
+                        "parked" to JSONValue.Bool(true),
+                    ),
+                ),
+            ),
+            "subagents" to testObj(
+                "revision" to testNum(1),
+                "childSessionIds" to JSONValue.Arr(listOf(JSONValue.Str("c-parked"))),
+                "running" to JSONValue.Arr(
+                    listOf(
+                        testObj(
+                            "childSessionId" to JSONValue.Str("c-parked"),
+                            "subagentType" to JSONValue.Str("explore"),
+                            "title" to JSONValue.Str("waiting bg"),
+                            "status" to JSONValue.Str("running"),
+                            "parked" to JSONValue.Bool(true),
+                        ),
+                    ),
+                ),
+                "endedTotal" to testNum(0),
+            ),
+        )
+        val avatar = store.activityAvatarDismissed("sess-1")!!
+        assertEquals(1_700_000_400_000L, avatar.at)
+        assertEquals(listOf("w2"), avatar.workIds)
+        assertEquals(listOf("s2"), avatar.subagentIds)
+        assertEquals(listOf("r2"), avatar.workflowRunIds)
+        assertTrue(store.backgroundWorks("sess-1").single().parked)
+        assertTrue(store.subagentProjection("sess-1")!!.running.single().parked)
+        assertTrue(store.subagentSessions("sess-1").single().parked)
+    }
+
     // MARK: goal / plan / subagents 读面（v4.0.0 权威形状 + 旧桌面宽容键）
 
     @Test
@@ -274,5 +320,35 @@ class SessionPanelProjectionTest {
         // 完整历史读取失败 → 上游给 null，等价于「不显示」
         val nulled = storeWith("completedActivityCount" to JSONValue.Null)
         assertNull(nulled.completedActivityCount("sess-1"))
+    }
+
+    @Test
+    fun latestFileChangesReadsTurnHeaderWrapperAndClearsWhenNull() = runTest {
+        val store = storeWith(
+            "latestFileChanges" to testObj(
+                "rowId" to testNum(21),
+                "entityId" to JSONValue.Str("ent-latest-21"),
+                "fileChanges" to testObj(
+                    "files" to testNum(3),
+                    "additions" to testNum(42),
+                    "deletions" to testNum(9),
+                    "discontinuous" to JSONValue.Bool(true),
+                ),
+            ),
+        )
+        assertEquals(
+            cn.biuz.android.protocol.TurnFileChanges(
+                files = 3,
+                additions = 42,
+                deletions = 9,
+                reverted = false,
+                discontinuous = true,
+                targetRowId = 21,
+                targetEntityId = "ent-latest-21",
+            ),
+            store.latestFileChanges("sess-1"),
+        )
+        val cleared = storeWith("latestFileChanges" to JSONValue.Null)
+        assertNull(cleared.latestFileChanges("sess-1"))
     }
 }

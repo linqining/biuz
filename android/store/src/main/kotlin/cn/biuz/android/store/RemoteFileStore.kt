@@ -33,6 +33,7 @@ import cn.biuz.android.protocol.RPCError
 import cn.biuz.android.protocol.RPCValue
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,9 @@ interface FileConversationAnchor {
 
     /** 会话归属 workspace 寻址（A7：path, identity?；null identity = 不携键）。 */
     suspend fun conversationWorkspaceTarget(sessionId: String): Pair<String, String?>
+
+    /** 会话最近一次 turn 的行游标 `{rowId, entityId}`（strict conversationFileChangesV4 用）。 */
+    suspend fun conversationLatestTurnTarget(sessionId: String): Pair<Int, String>? = null
 }
 
 /** file.stat 只读投影（RemoteFileStore.swift FileStat :231-234）。 */
@@ -321,6 +325,44 @@ class RemoteFileStore(
         }
     }
 
+    // MARK: 图片预览（file.readMediaPreview：Read 工具图片的唯一可取通道）
+
+    /**
+     * 按绝对路径读图片字节（iOS `mediaPreview(path:)` 同构）。
+     *
+     * 【实证·上游仓 `packages/services/src/file/file.ts:36` + `fileService.ts:622-637`】
+     * `{path, maxBytes?}` → `{path, mediaType, dataBase64, totalBytes}`；默认上限 4MiB、
+     * 最大 8MiB（超限服务端抛 `File is too large to preview`）。手机白名单已放行 File
+     * 通道（`windowHostAttachmentRpcPolicy.ts:22`），中继/局域网都可直调。
+     *
+     * 为什么需要：Read 工具读图时行里只有占位文本（CLI 把 image block 拍平，字节落
+     * artifact 但 v4 投影不带进 toolCall 行）——这是那条路径唯一能拿到图片本体的办法。
+     */
+    override suspend fun mediaPreview(path: String): FileMediaPreview? {
+        val fields = LinkedHashMap<String, JSONValue>()
+        fields["path"] = JSONValue.Str(path)
+        return try {
+            val result = transport.call("file", "readMediaPreview", RPCValue.json(JSONValue.Obj(fields)))
+            val dict = result.jsonValue?.objectValue ?: return null
+            val mediaType = dict["mediaType"]?.stringValue ?: return null
+            val dataBase64 = dict["dataBase64"]?.stringValue?.takeIf { it.isNotEmpty() } ?: return null
+            FileMediaPreview(
+                path = dict["path"]?.stringValue ?: path,
+                mediaType = mediaType,
+                dataBase64 = dataBase64,
+                totalBytes = dict["totalBytes"]?.intValue ?: 0,
+            )
+        } catch (e: Exception) {
+            // §5-12 + §11：静默失败已让「不能点击预览图片」连续两轮不可取证
+            //（2026-11-30 用户二次报障）。失败细节落 diag 键（真机 logcat/诊断页可查），
+            // 返回 null 的调用方行为不变。
+            // :store 是纯 JVM 模块（无 android.util.Log）——失败文本进 stderr 供单测/
+            // 联调抓取；真机取证由调用层（:app ToolCallCard）catch 后 Toast/占位行承载。
+            System.err.println("[diag.mediapreview] readMediaPreview failed: ${e.message}")
+            null
+        }
+    }
+
     // MARK: 文件内容（readTextFile 有界读：offset/length + totalBytes 截断判定）
 
     override suspend fun content(path: String): String {
@@ -436,6 +478,65 @@ class RemoteFileStore(
      * （loadFailure(sourceId:)），列表不得因瞬时失败无提示清空。
      */
     private suspend fun fetchChanges(sourceId: String): List<DiffFile> {
+        if (sourceId == "branch") {
+            val branchArg = RPCValue.json(JSONValue.Obj(mapOf("workspacePath" to JSONValue.Str(workspace.path))))
+            for (attempt in 0..1) {
+                try {
+                    refreshGit()
+                    val result = transport.call("git", "getBranchComparison", branchArg)
+                    val dict = result.jsonValue?.objectValue
+                        ?: throw RPCError(message = "getBranchComparison 回执非对象", name = "badReply")
+                    val baseRef = dict["baseRef"]?.stringValue.orEmpty()
+                    val headRef = dict["headRef"]?.stringValue.orEmpty()
+                    val label = dict["comparisonLabel"]?.stringValue
+                        ?: if (baseRef.isNotEmpty() && headRef.isNotEmpty()) "$baseRef → $headRef" else null
+                    mutex.withLock { branchComparisonLabelCache = label }
+                    val changes = dict["changes"]?.arrayValue.orEmpty()
+                    val files = ArrayList<DiffFile>()
+                    for (change in changes.take(20)) {
+                        val item = change.objectValue ?: continue
+                        val path = item["path"]?.stringValue ?: continue
+                        val displayPath = item["repoRelativePath"]?.stringValue ?: path
+                        var lines: List<DiffLine> = emptyList()
+                        var added = item["added"].longValue()?.toInt() ?: 0
+                        var removed = item["removed"].longValue()?.toInt() ?: 0
+                        val patch = fetchPatch(path = path, sourceId = "branch")
+                        if (patch != null) {
+                            lines = parsePatch(patch)
+                            added = maxOf(added, lines.count { it.kind == DiffLineKind.add })
+                            removed = maxOf(removed, lines.count { it.kind == DiffLineKind.del })
+                        }
+                        files.add(
+                            DiffFile(
+                                id = displayPath,
+                                path = displayPath,
+                                language = languageFor(displayPath),
+                                added = added,
+                                removed = removed,
+                                lines = lines,
+                                stagePath = path,
+                            ),
+                        )
+                    }
+                    mutex.withLock {
+                        lastGoodChanges["branch"] = files
+                        changesFailure["branch"] = null
+                    }
+                    return files
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (attempt > 0) {
+                        mutex.withLock {
+                            changesFailure["branch"] = readFailureText(command = "git.getBranchComparison", error = e)
+                        }
+                        return mutex.withLock { lastGoodChanges["branch"] } ?: emptyList()
+                    }
+                    delay(RETRY_BACKOFF_MS)
+                }
+            }
+            return mutex.withLock { lastGoodChanges["branch"] } ?: emptyList()
+        }
         val arg = RPCValue.json(
             JSONValue.Obj(
                 mapOf(
@@ -509,11 +610,15 @@ class RemoteFileStore(
         return mutex.withLock { lastGoodChanges[sourceId] } ?: emptyList()
     }
 
+    private var branchComparisonLabelCache: String? = null
+
     /**
-     * 最近一次变更拉取失败文案（键：unstaged/staged/session；null = 该源最近一次拉取成功；
+     * 最近一次变更拉取失败文案（键：unstaged/staged/session/branch；null = 该源最近一次拉取成功；
      * DiffViewModel 三态判定用——空结果 + 本信号在场 = 瞬时失败而非「工作区干净」）
      */
     suspend fun loadFailure(sourceId: String): String? = mutex.withLock { changesFailure[sourceId] }
+
+    override suspend fun branchComparisonLabel(): String? = mutex.withLock { branchComparisonLabelCache }
 
     /** 是否有超出有界展示的更多变更（fetchChanges 截断到 20 条的「更多」提示判定） */
     override suspend fun hasMoreChanges(sourceId: String): Boolean {
@@ -547,13 +652,20 @@ class RemoteFileStore(
      * 回执 items[].patches 为 hunk 结构（oldStart/lines），非 unified 文本，单独转换。
      */
     override suspend fun sessionDiffFiles(sessionId: String): List<DiffFile> {
-        val base = conversationAnchor?.conversationBaseWatermark(sessionId) ?: (0L to "0")
+        val turnTarget = conversationAnchor?.conversationLatestTurnTarget(sessionId)
+            ?: return mutex.withLock { lastGoodChanges["session:$sessionId"] ?: emptyList() }
+        val base = conversationAnchor.conversationBaseWatermark(sessionId)
         val fields = LinkedHashMap<String, JSONValue>()
         fields["sessionId"] = JSONValue.Str(sessionId)
-        fields["target"] = JSONValue.Obj(mapOf("sessionId" to JSONValue.Str(sessionId)))
+        fields["target"] = JSONValue.Obj(
+            mapOf(
+                "rowId" to JSONValue.Int(turnTarget.first),
+                "entityId" to JSONValue.Str(turnTarget.second),
+            ),
+        )
         fields["baseRevision"] = JSONValue.fromAny(base.first) ?: JSONValue.Int(base.first.toInt())
         fields["baseLogEpoch"] = JSONValue.Str(base.second)
-        conversationAnchor?.conversationWorkspaceTarget(sessionId)?.let { target ->
+        conversationAnchor.conversationWorkspaceTarget(sessionId).let { target ->
             fields["workspacePath"] = JSONValue.Str(target.first)
             target.second?.let { fields["workspaceIdentity"] = JSONValue.Str(it) }
         }
@@ -900,6 +1012,94 @@ class RemoteFileStore(
         } catch (e: Exception) {
             gitWriteDiag(command = "commit", detail = "msg=${message.take(40)}", error = e)
             GitCommitOutcome(hash = null, errorMessage = writeFailureText(command = "commit", error = e))
+        }
+    }
+
+    override suspend fun gitPush(): GitPushOutcome {
+        val arg = RPCValue.json(JSONValue.Obj(mapOf("workspacePath" to JSONValue.Str(workspace.path))))
+        return try {
+            val result = transport.call("git", "push", arg)
+            val dict = result.jsonValue?.objectValue
+            val target = dict?.get("trackingBranchName")?.stringValue
+                ?: dict?.get("branchName")?.stringValue
+                ?: dict?.get("remoteName")?.stringValue
+            GitPushOutcome(target = target, errorMessage = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            gitWriteDiag(command = "push", detail = "workspace", error = e)
+            GitPushOutcome(target = null, errorMessage = writeFailureText(command = "push", error = e))
+        }
+    }
+
+    override suspend fun commitGraph(): CommitGraphSnapshot? {
+        val fields = LinkedHashMap<String, JSONValue>()
+        fields["workspacePath"] = JSONValue.Str(workspace.path)
+        val graphFields = LinkedHashMap(fields).apply {
+            put("maxCount", JSONValue.Int(50))
+            put("skip", JSONValue.Int(0))
+        }
+        val commits = ArrayList<CommitGraphItem>()
+        var hasMore = false
+        try {
+            val res = transport.call("git", "getCommitGraph", RPCValue.json(JSONValue.Obj(graphFields)))
+            val root = res.jsonValue
+            hasMore = root?.get("hasMore")?.boolValue ?: false
+            val items = root?.get("commits")?.arrayValue
+                ?: root?.get("graph")?.arrayValue
+                ?: root?.arrayValue
+                ?: emptyList()
+            for (item in items) {
+                val d = item.objectValue ?: continue
+                val hash = d["hash"]?.stringValue ?: d["id"]?.stringValue ?: d["oid"]?.stringValue ?: continue
+                val ms = d["authoredAtMs"].longValue() ?: d["timestamp"].longValue() ?: d["authorDate"].longValue()
+                val whenLabel = ms?.let { formatRelativeTime(it) }.orEmpty()
+                commits.add(
+                    CommitGraphItem(
+                        id = hash.take(8),
+                        subject = d["subject"]?.stringValue ?: d["message"]?.stringValue ?: "（无提交说明）",
+                        author = d["author"]?.stringValue ?: d["authorName"]?.stringValue.orEmpty(),
+                        whenLabel = whenLabel,
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 退化空表再尝试 branchComparison
+        }
+        var comparisonText: String? = null
+        try {
+            val cmp = transport.call("git", "getBranchComparison", RPCValue.json(JSONValue.Obj(fields)))
+            val dict = cmp.jsonValue?.objectValue
+            if (dict != null) {
+                val ahead = dict["ahead"].longValue() ?: dict["aheadCount"].longValue()
+                val behind = dict["behind"].longValue() ?: dict["behindCount"].longValue()
+                comparisonText = when {
+                    ahead != null || behind != null -> {
+                        val base = dict["baseRef"]?.stringValue ?: dict["base"]?.stringValue ?: dict["baseBranch"]?.stringValue.orEmpty()
+                        "对比 $base · 领先 ${ahead ?: 0} / 落后 ${behind ?: 0}"
+                    }
+                    !dict["comparisonLabel"]?.stringValue.isNullOrEmpty() -> dict["comparisonLabel"]?.stringValue
+                    !dict["summary"]?.stringValue.isNullOrEmpty() -> dict["summary"]?.stringValue
+                    else -> null
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+        if (commits.isEmpty() && comparisonText == null) return null
+        return CommitGraphSnapshot(commits = commits, comparisonText = comparisonText, hasMore = hasMore)
+    }
+
+    private fun formatRelativeTime(ms: Long): String {
+        val diffSec = ((System.currentTimeMillis() - ms) / 1000).coerceAtLeast(0)
+        return when {
+            diffSec < 60 -> "刚刚"
+            diffSec < 3600 -> "${diffSec / 60} 分钟前"
+            diffSec < 86_400 -> "${diffSec / 3600} 小时前"
+            else -> "${diffSec / 86_400} 天前"
         }
     }
 

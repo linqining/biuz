@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,6 +101,7 @@ fun LoginScreen(
     session: AppSession,
     onClose: () -> Unit,
     onLoggedIn: () -> Unit,
+    onScanPair: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -208,6 +210,24 @@ fun LoginScreen(
                 },
                 menuExpanded = menuExpanded,
                 onMenuExpandedChange = { menuExpanded = it },
+            )
+
+            Spacer(Modifier.height(BiuZSpacing.sm))
+            // 2026-11-26 用户裁决「登录页改成 登录 Z.ai 账号 和 扫码配对 两个选项」
+            // （与 iOS O1 双入口同构）：描边次钮 = 扫码配对第二入口，不走账号授权
+            Text(
+                text = stringResource(R.string.login_scan_pair),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                    .clickable { onScanPair() }
+                    .padding(top = BiuZSpacing.md)
+                    .testTag("01-login-scan-pair"),
             )
 
             errorText?.let { message ->

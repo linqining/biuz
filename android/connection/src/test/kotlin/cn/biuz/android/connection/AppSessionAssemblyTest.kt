@@ -61,9 +61,110 @@ class AppSessionAssemblyTest {
         assertEquals(emptyList(), registry.servers)
     }
 
-    // MARK: ② bootstrap.tasks → 工作区派生（iOS deriveBootstrapWorkspaces :1264-1286 直译面）
-
+    /**
+     * 注册表变更代数（2026-11-27 用户报「扫码添加另一台设备没有添加到设备列表」根因之二）。
+     *
+     * `servers` 是持久化直读计算属性，Compose 观察不到；页面以 revision 作重组键，
+     * 故每次写面动作都必须 bump——少一处就少一次刷新。
+     */
     @Test
+    fun serverRegistry_revisionBumpsOnEveryWrite() {
+        val registry = ServerRegistry(InMemoryServerRegistryPersistence())
+        val base = registry.revision.value
+        val a = ServerConfig(id = "a", name = null, host = "192.168.1.5", port = 3030, useTLS = false, token = "t")
+        val b = ServerConfig(id = "b", name = null, host = "192.168.1.6", port = 3030, useTLS = false, token = "t")
+
+        registry.upsert(a)
+        assertEquals(base + 1, registry.revision.value, "upsert 新增应 bump（扫码落册 → 设备页须刷新）")
+        registry.upsert(a.copy(token = "t2"))
+        assertEquals(base + 2, registry.revision.value, "upsert 原位更新也应 bump（名称回填/令牌更新）")
+        registry.selectedServerId = "a"
+        assertEquals(base + 3, registry.revision.value, "选中台变化 bump（身份行设备名跟随）")
+        registry.remove("b")
+        assertEquals(base + 4, registry.revision.value, "remove 应 bump（删除后列表即时消失）")
+        registry.clear()
+        assertEquals(base + 5, registry.revision.value, "clear 应 bump（E2E 复位）")
+    }
+
+    /**
+     * 连接前置写入注册表（2026-11-27 用户报「扫码添加另一台设备没有添加到设备列表」根因之一）。
+     *
+     * iOS 在各连接入口「先 upsert 再连」（ScanView:239 / ConnectFlowView:752 /
+     * connectRelayLink:569）；Android 此前只在连接成功分支回写，扫码得到的局域网设备
+     * 一旦连接失败就彻底不落册——设备页自然看不到它。本用例锁死「失败也保留」。
+     */
+    @Test
+    fun connect_upsertsBeforeAttempt_deviceKeptWhenConnectFails(): Unit = runBlocking {
+        val persistence = InMemoryServerRegistryPersistence()
+        val session = AppSession(registryPersistence = persistence)
+        // 回环死端口：必然连接失败，且非中继（不走 2s+4s 退避，用例够快）
+        val dead = ServerConfig(
+            id = "scanned-lan", name = null, host = "127.0.0.1", port = 1, useTLS = false, token = "",
+        )
+        try {
+            session.connect(dead)
+            assertTrue(
+                session.mode.value is AppSession.Mode.ConnectFailed,
+                "死端口应如实失败，实际：${session.mode.value}",
+            )
+            // 关键断言：失败设备仍在册（设备页「本机已配对」据此渲染）
+            assertNotNull(
+                persistence.loadServers().firstOrNull { it.id == "scanned-lan" },
+                "连接失败也必须保留设备记录（iOS 先 upsert 再连同口径），实际在册：${persistence.loadServers()}",
+            )
+            assertEquals("scanned-lan", session.savedServer?.id, "savedServer 应指向刚扫入的设备")
+        } finally {
+            session.connection.disconnect()
+        }
+    }
+
+    /**
+     * 删除闲置设备不得掐断当前连接（2026-11-27 复现缺陷）。
+     *
+     * 设备页「本机已配对」列出多台后：删掉一台**没在用**的记录，正在连的那台也被
+     * 断开（原 deleteServer 无条件 disconnect + teardown + 落 Demo）。iOS 同缺陷，
+     * 双端同修——本用例锁住「删别的只清册，mode/Store 不动」。
+     */
+    @Test
+    fun deleteServer_idleRecord_keepsActiveConnection(): Unit = runBlocking {
+        val server = E2EStubServer()
+        val port = server.start()
+        val persistence = InMemoryServerRegistryPersistence()
+        val active = ServerConfig("active", null, "127.0.0.1", port, false, "")
+        val idle = ServerConfig("idle", null, "192.168.1.9", 3030, false, "tok")
+        persistence.saveServers(listOf(active, idle))
+        persistence.saveSelectedId(active.id)
+        val session = AppSession(registryPersistence = persistence)
+        try {
+            session.bootstrap()
+            assertTrue(session.mode.value is AppSession.Mode.Connected, "前置：应已连上替身")
+            val surfaceBefore = session.storeSurface.value
+
+            session.deleteServer(idle)
+            // ① 记录清掉；② 连接态与 Store 快照原样保留
+            // （断言只比 id：连接成功会回填 name/lastConnectedAt，那部分是正确行为）
+            assertEquals(
+                listOf(active.id),
+                persistence.loadServers().map { it.id },
+                "只应删掉闲置记录",
+            )
+            assertTrue(
+                session.mode.value is AppSession.Mode.Connected,
+                "删闲置记录不得断开当前连接，实际：${session.mode.value}",
+            )
+            assertEquals(surfaceBefore, session.storeSurface.value, "Store 快照不得 teardown")
+
+            // 对照：删当前连接那台才断连落 Demo
+            session.deleteServer(active)
+            assertEquals(emptyList<ServerConfig>(), persistence.loadServers())
+            assertEquals(AppSession.Mode.Demo, session.mode.value, "删当前连接应落 Demo")
+        } finally {
+            session.connection.disconnect()
+            server.stop()
+        }
+    }
+
+    // MARK: ② bootstrap.tasks → 工作区派生（iOS deriveBootstrapWorkspaces :1264-1286 直译面）    @Test
     fun deriveBootstrapWorkspaces_identityTrimBackfillAndOrder() {
         val tasks = JSONValue.parse(
             """

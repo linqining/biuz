@@ -14,7 +14,14 @@ struct ConversationListView: View {
     @State private var conversations: [Conversation] = []
     @State private var archivedConversations: [Conversation] = []
     @State private var query = ""
-    @State private var isLoading = true
+    /// 首屏加载态（**只有真正没数据可看时才是 true**）。
+    ///
+    /// 用户 2026-11-29「左右切换 tab 不应该重新加载会话（返回也是，不要出现重新加载会话），
+    /// 就算我切换 tab 也应该在后台更新」：
+    /// 此前初值恒 true + `.onAppear` 每次返场都 reload → 切回会话 tab 或从会话详情
+    /// 返回时页面被重建，`isLoading` 复位成 true，必闪一次「正在同步会话」。
+    /// 现口径：进程内 [ListProjectionCache] 有上次投影就直出，spinner 只留给真空首屏。
+    @State private var isLoading = !ListProjectionCache.shared.hasLoadedOnce
     @State private var showNewSheet = false
     @State private var showArchived = false
     /// G43 批量删除已归档：确认弹层呈现态 + 结果行（写面禁静默 §5-12）
@@ -62,6 +69,12 @@ struct ConversationListView: View {
     @State private var taskGroups: RelayTaskGroupStructure?
     @State private var taskGroupsLoading = false
     @State private var taskGroupsError: String?
+    @State private var collapsedTaskGroupIds: Set<String> = []
+    @State private var showCreateGroupAlert = false
+    @State private var createGroupTitle = ""
+    @State private var renameGroupTarget: (id: String, title: String)?
+    @State private var renameGroupText = ""
+    @State private var ungroupTarget: (id: String, title: String)?
 
     /// 来源过滤口径（项 5）：all=全部（默认）；mac=已配对桌面端（局域网/云中继，source=="mac"）；
     /// cloud=云端沙盒（source=="cloud"，朱批 尚无云端会话数据源，选中显示对应空态提示）
@@ -107,9 +120,32 @@ struct ConversationListView: View {
     private var pinnedOverflow: Int { filtered.filter(\.isPinned).count - pinned.count }
     private var timeline: [Conversation] { filtered.filter { !$0.isPinned } }
 
-    /// 「最近更新」视图：非置顶按更新时间倒序单列（web `ProjectTaskRows kind=timeline`，不分桶）
+    /// 「最近更新」视图：非置顶按今天/昨天/更早分桶（与桌面/Android 同口径）
     private var timelineItems: [Conversation] {
         timeline.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private var timelineSections: [(title: String, items: [Conversation])] {
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: Date())
+        let yesterdayStart = cal.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart
+        var today: [Conversation] = []
+        var yesterday: [Conversation] = []
+        var earlier: [Conversation] = []
+        for item in timelineItems {
+            if item.updatedAt >= todayStart {
+                today.append(item)
+            } else if item.updatedAt >= yesterdayStart {
+                yesterday.append(item)
+            } else {
+                earlier.append(item)
+            }
+        }
+        var out: [(title: String, items: [Conversation])] = []
+        if !today.isEmpty { out.append((String(localized: "今天"), today)) }
+        if !yesterday.isEmpty { out.append((String(localized: "昨天"), yesterday)) }
+        if !earlier.isEmpty { out.append((String(localized: "更早"), earlier)) }
+        return out
     }
 
     /// 「按未读」视图：仅未读会话（置顶已在独立分区）
@@ -207,23 +243,63 @@ struct ConversationListView: View {
     /// 连接态（远端 store）才提供已归档分区入口（演示态归档行即刻消失，行为不变）
     private var supportsArchiveSection: Bool { store.isReadOnly }
 
+    /// 本页是否已经成功读过一次（进程内，跨页面重建存活）。
+    /// 决定返场是「静默刷新」还是「首屏加载」。
+    private var hasLoadedOnce: Bool { ListProjectionCache.shared.hasLoadedOnce }
+
+    /// 初始加载态：进程内已有投影 = 不需要 spinner。
+    private var initialIsLoading: Bool { !ListProjectionCache.shared.hasLoadedOnce }
+
     var body: some View {
         Group {
             if isLoading {
-                CenterLoadingView(text: "正在同步会话…").accessibilityIdentifier("04-loading-center")
+                // 全屏铺满（用户 2026-11-29「这个正在同步会话改成全屏吧，一个白色色块
+                // 一个纸色色块很难看」）：`CenterLoadingView` 自带 `minHeight: 240` 且
+                // 无背景——直接放只会把纸色画中间一条、上下露出系统白底（截图实证）。
+                // 改为撑满可用区 + 纸底，与列表态同色。
+                ZStack {
+                    T.bg
+                    CenterLoadingView(text: "正在同步会话…", minHeight: nil)
+                        .accessibilityIdentifier("04-loading-center")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if conversations.isEmpty {
-                EmptyStateView(
-                    icon: "bubble.left.and.text.bubble.right",
-                    title: "还没有会话",
-                    detail: "从任务看板下发任务，或直接新建一个会话",
-                    cta: "新建会话", ctaAction: { showNewSheet = true },
-                    ctaIdentifier: "04-act-new-empty")
-                .accessibilityIdentifier("04-empty")
+                // 同步失败/超时优先于「空列表」呈现（2026-11-28：此前失败态与真空态
+                // 共用同一屏，用户无法区分「没会话」与「没同步上」）
+                if let failure = syncFailure {
+                    EmptyStateView(
+                        icon: "exclamationmark.arrow.triangle.2.circlepath",
+                        title: "同步会话失败",
+                        detail: failure,
+                        cta: "重试", ctaAction: { Task { await reload(showSpinner: true) } },
+                        ctaIdentifier: "04-act-resync")
+                    .accessibilityIdentifier("04-sync-failure")
+                } else if !session.isConnected {
+                    EmptyStateView(
+                        icon: "wifi.slash",
+                        title: "尚未连接桌面端",
+                        detail: "连接桌面端后将自动同步你的会话列表",
+                        cta: "连接桌面端",
+                        ctaAction: {
+                            session.requestConnectFlow(editTokenOnly: false, initialScan: false)
+                        },
+                        ctaIdentifier: "04-act-connect-empty")
+                    .accessibilityIdentifier("04-empty")
+                } else {
+                    EmptyStateView(
+                        icon: "bubble.left.and.text.bubble.right",
+                        title: "还没有会话",
+                        detail: "新建一个会话开始与桌面端协作",
+                        cta: "新建会话", ctaAction: { showNewSheet = true },
+                        ctaIdentifier: "04-act-new-empty")
+                    .accessibilityIdentifier("04-empty")
+                }
             } else {
                 list
             }
         }
-        .background(T.bg)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(T.bg.ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         // 2026-11-25 UIUX 审查（用户「会话排序为什么要和新建会话放一起，不是应该和
@@ -253,7 +329,7 @@ struct ConversationListView: View {
                 taskGroups = try await session.connection.readTaskGroups(
                     workspacePath: wsPath, workspaceIdentity: wsIdentity)
             } catch {
-                taskGroupsError = error.localizedDescription
+                taskGroupsError = (error as? RPCError)?.message ?? error.localizedDescription
             }
             taskGroupsLoading = false
         }
@@ -330,12 +406,79 @@ struct ConversationListView: View {
         } message: {
             Text("将断开当前工作区的会话与文件面板并重连；桌面端连接保持，进行中的桌面任务不受影响。")
         }
+        .alert(String(localized: "新建分组"), isPresented: $showCreateGroupAlert) {
+            TextField(String(localized: "分组名称"), text: $createGroupTitle)
+            Button(String(localized: "取消"), role: .cancel) { showCreateGroupAlert = false }
+            Button(String(localized: "创建")) {
+                let name = createGroupTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                createGroupTitle = ""
+                showCreateGroupAlert = false
+                guard !name.isEmpty else { return }
+                Task {
+                    let failure = await store.createTaskGroup(title: name)
+                    showGroupHint(failure ?? String(localized: "已创建分组「\(name)」"), isError: failure != nil)
+                    if failure == nil { taskGroups = nil }
+                }
+            }
+        } message: {
+            Text("输入新分组名称，创建后可长按会话移入该分组")
+        }
+        .alert(String(localized: "重命名分组"), isPresented: Binding(
+            get: { renameGroupTarget != nil },
+            set: { if !$0 { renameGroupTarget = nil } })) {
+            TextField(String(localized: "分组名称"), text: $renameGroupText)
+            Button(String(localized: "取消"), role: .cancel) { renameGroupTarget = nil }
+            Button(String(localized: "保存")) {
+                guard let target = renameGroupTarget else { return }
+                let nextTitle = renameGroupText.trimmingCharacters(in: .whitespacesAndNewlines)
+                renameGroupTarget = nil
+                guard !nextTitle.isEmpty else { return }
+                Task {
+                    let failure = await store.renameTaskGroup(groupId: target.id, title: nextTitle)
+                    showGroupHint(failure ?? String(localized: "已重命名分组"), isError: failure != nil)
+                    if failure == nil { taskGroups = nil }
+                }
+            }
+        }
+        .confirmationDialog(
+            String(localized: "解散分组「\(ungroupTarget?.title ?? "")」？"),
+            isPresented: Binding(
+                get: { ungroupTarget != nil },
+                set: { if !$0 { ungroupTarget = nil } }),
+            titleVisibility: .visible) {
+            Button(String(localized: "解散分组"), role: .destructive) {
+                guard let target = ungroupTarget else { return }
+                ungroupTarget = nil
+                Task {
+                    let failure = await store.deleteTaskGroup(groupId: target.id)
+                    showGroupHint(failure ?? String(localized: "已解散分组"), isError: failure != nil)
+                    if failure == nil { taskGroups = nil }
+                }
+            }
+            Button(String(localized: "取消"), role: .cancel) { ungroupTarget = nil }
+        } message: {
+            Text("组内会话将移出分组并保留在会话列表中")
+        }
         .task { await reload() }
         .refreshable { await reload(showSpinner: true) }
-        // 返场重拉（2026-10-08 报障「新会话标题不回填」第二半因）：列表常驻栈内，
-        // 进出会话不触发 .task——返场即 reload 一次（conversations() 内合并/兜底刷新
-        // 全部 TTL/到期节流，成本一次本地投影；增量丢失时标题在此补齐）
-        .onAppear { Task { await reload() } }
+        // 返场/切 tab 刷新（用户 2026-11-29「左右切换 tab 不应该重新加载会话（返回也是，
+        // 不要出现重新加载会话），就算我切换 tab 也应该在后台更新」）。
+        //
+        // 历史：2026-10-08 加 `.onAppear { reload() }` 是为了返场补齐标题（列表常驻栈内
+        // 时 `.task` 不重跑）。但 `reload()` 语义是「首屏加载」——它摘 `isLoading`，
+        // 而页面被 tab 切换/返回**重建**时 `isLoading` 复位成 true，于是每次切回都会
+        // 闪一整屏「正在同步会话」。现在返场走 [refreshInBackground]：对齐投影但
+        // **不碰 isLoading**，已有数据时无任何加载态。
+        .onAppear {
+            // 进程内上次投影直出（tab 切换/返回重建时 `@State` 复位，但缓存还在）——
+            // 有数据就绝不进 spinner 分支
+            if !hasLoadedOnce, !ListProjectionCache.shared.isEmpty {
+                conversations = ListProjectionCache.shared.conversations
+            }
+            if hasLoadedOnce {
+                Task { await refreshInBackground() }
+            }
+        }
         // id 绑定 store 实例：连接成功后数据源 mock→远端 切换时重订阅（id 为常量会一直挂在旧流上）。
         // 切换时必须主动 reload 一次：远端订阅（subscribeSessionsIndexV4）只在 conversations() 内建立，
         // 而首个 .task { reload() } 仅在首次挂载（当时还是 mock）执行——若只 observe 不拉取，
@@ -344,6 +487,11 @@ struct ConversationListView: View {
             // ⑥（2026-10-06）随 store 换绑复位归档行：归档行是 store 作用域（按工作区），
             // 切换器跨工作区换 Store 后旧行不得残留——isEmpty 门只挡首展开，不覆盖换源
             archivedConversations = []
+            // 换源（跨工作区/重连）= 上一条投影作废：清进程内缓存，避免把 A 工作区
+            // 的列表直出到 B（`isLoading` 也回到首屏口径）
+            ListProjectionCache.shared.clear()
+            conversations = []
+            isLoading = true
             if showArchived {
                 archivedConversations = await store.archivedConversations()
             }
@@ -440,7 +588,7 @@ struct ConversationListView: View {
             if let groupHint {
                 // G-017 移入分组结果行（成功灰/失败红，3s 自动清除）
                 Text(groupHint)
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(groupHintIsError ? T.red : T.text3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, T.sp4)
@@ -457,7 +605,7 @@ struct ConversationListView: View {
                             .font(.system(size: 13))
                             .foregroundColor(T.text3)
                         Text("暂无「我的 Mac」会话 · 连接桌面端后同步")
-                            .font(T.font(12.5))
+                            .font(T.font(13))
                             .foregroundColor(T.text3)
                         Spacer()
                     }
@@ -496,16 +644,29 @@ struct ConversationListView: View {
             }
             switch viewMode {
             case .timeline:
-                Section {
-                    ForEach(timelineItems) { item in row(item) }
-                } header: {
-                    sectionHeader(String(localized: "最近更新"))
+                if timelineSections.isEmpty {
+                    Section {
+                        Text("暂无会话")
+                            .font(T.font(13))
+                            .foregroundColor(T.text3)
+                            .accessibilityIdentifier("04-view-timeline-empty")
+                    } header: {
+                        sectionHeader(String(localized: "最近更新"))
+                    }
+                } else {
+                    ForEach(timelineSections, id: \.title) { bucket in
+                        Section {
+                            ForEach(bucket.items) { item in row(item) }
+                        } header: {
+                            sectionHeader(bucket.title)
+                        }
+                    }
                 }
             case .unread:
                 Section {
                     if unreadItems.isEmpty {
                         Text("暂无未读会话")
-                            .font(T.font(12.5))
+                            .font(T.font(13))
                             .foregroundColor(T.text3)
                             .accessibilityIdentifier("04-view-unread-empty")
                     } else {
@@ -531,7 +692,7 @@ struct ConversationListView: View {
                 } else if let error = taskGroupsError {
                     Section {
                         Text(String(localized: "按分组加载失败 · \(error)"))
-                            .font(T.font(12.5))
+                            .font(T.font(13))
                             .foregroundColor(T.text3)
                             .accessibilityIdentifier("04-view-grouped-error")
                     }
@@ -544,10 +705,32 @@ struct ConversationListView: View {
                         conversations: convTuples,
                         groups: tg.groups, members: tg.members,
                         fallbackTitle: String(localized: "未分组"))
+                    Section {
+                        Button {
+                            createGroupTitle = ""
+                            showCreateGroupAlert = true
+                        } label: {
+                            HStack(spacing: T.sp2) {
+                                Image(systemName: "plus.circle")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(T.seal)
+                                Text(String(localized: "新建分组"))
+                                    .font(T.font(13, .medium))
+                                    .foregroundColor(T.seal)
+                                Spacer()
+                            }
+                            .frame(minHeight: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 2, leading: T.sp4, bottom: 2, trailing: T.sp4))
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("04-group-create")
+                    }
                     if sections.isEmpty {
                         Section {
                             Text(String(localized: "暂无分组"))
-                                .font(T.font(12.5))
+                                .font(T.font(13))
                                 .foregroundColor(T.text3)
                                 .accessibilityIdentifier("04-view-grouped-empty")
                         }
@@ -556,28 +739,34 @@ struct ConversationListView: View {
                             // G36 组色（web TaskGroupedView.tsx:244-245 updateColor →
                             // organization.save({id,color}) 移动端同构；色点 = 组头前缀、
                             // 点头弹 7 档色 Menu → updateTaskGroupColor → 重拉 read）
-                            let groupColor = tg.groups.first(where: { $0.title == section.title })?.color
+                            let groupEntry = tg.groups.first(where: { $0.title == section.title })
+                            let groupColor = groupEntry?.color
+                            let groupId = groupEntry?.id
+                            let isGroupCollapsed = groupId.map { collapsedTaskGroupIds.contains($0) } ?? false
                             Section {
-                                ForEach(section.items, id: \.id) { item in
-                                    // 复用 row() 渲染（需要 Conversation 对象——从 allConversations 找）
-                                    if let conv = filtered.first(where: { $0.id == item.id }) {
-                                        row(conv)
+                                if !isGroupCollapsed {
+                                    ForEach(section.items, id: \.id) { item in
+                                        // 复用 row() 渲染（需要 Conversation 对象——从 allConversations 找）
+                                        if let conv = filtered.first(where: { $0.id == item.id }) {
+                                            row(conv)
+                                        }
                                     }
                                 }
                             } header: {
                                 groupedSectionHeader(
                                     title: section.title,
                                     color: groupColor,
-                                    groupId: tg.groups.first(where: { $0.title == section.title })?.id,
+                                    groupId: groupId,
+                                    isCollapsed: isGroupCollapsed,
                                     previousGroupKey: tg.order.groupPredecessorKey(
-                                        of: tg.groups.first(where: { $0.title == section.title })?.id ?? ""))
+                                        of: groupId ?? ""))
                             }
                         }
                     }
                 } else {
                     Section {
                         Text(String(localized: "暂无分组"))
-                            .font(T.font(12.5))
+                            .font(T.font(13))
                             .foregroundColor(T.text3)
                             .accessibilityIdentifier("04-view-grouped-empty")
                     }
@@ -612,7 +801,7 @@ struct ConversationListView: View {
                             HStack(spacing: T.sp2) {
                                 SpinnerView(size: 12)
                                 Text("正在读取已归档会话…")
-                                    .font(T.font(12.5))
+                                    .font(T.font(13))
                                     .foregroundColor(T.text3)
                                 Spacer()
                             }
@@ -622,7 +811,7 @@ struct ConversationListView: View {
                             .accessibilityIdentifier("04-archived-loading")
                         } else if archived.isEmpty {
                             Text("暂无已归档会话")
-                                .font(T.font(12.5))
+                                .font(T.font(13))
                                 .foregroundColor(T.text3)
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
@@ -640,11 +829,11 @@ struct ConversationListView: View {
                                     Text(deletingAll
                                          ? String(localized: "删除中…")
                                          : String(localized: "全部删除（\(archived.count)）"))
-                                        .font(T.font(12.5, .semibold))
+                                        .font(T.font(13, .semibold))
                                     Spacer()
                                     if let result = deleteAllResult {
                                         Text(result)
-                                            .font(T.font(10.5))
+                                            .font(T.font(11))
                                             .foregroundColor(T.red)
                                             .lineLimit(2)
                                     }
@@ -809,6 +998,7 @@ struct ConversationListView: View {
         let switchable = workspaceEntries.count > 1
             && session.connection.supportsWorkspaceSwitching
             && !isSwitching
+        let labelText = workspacePillLabel(current)
         if isSwitching {
             switcherPillLabel(
                 String(localized: "切换中…"), chevron: false, spinner: true)
@@ -821,15 +1011,34 @@ struct ConversationListView: View {
                         .font(T.font(11))
                 }
             } label: {
-                switcherPillLabel(
-                    String(localized: "工作区 \(current?.label ?? current?.path ?? "--")"), chevron: true, spinner: false)
+                switcherPillLabel(labelText, chevron: true, spinner: false)
             }
             .accessibilityIdentifier("04-switcher-workspace")
         } else {
-            switcherPillLabel(
-                String(localized: "工作区 \(current?.label ?? current?.path ?? "--")"), chevron: false, spinner: false)
+            switcherPillLabel(labelText, chevron: false, spinner: false)
                 .accessibilityIdentifier("04-switcher-workspace-readonly")
         }
+    }
+
+    private func workspacePillLabel(_ current: ServerWorkspaceInfo?) -> String {
+        let serverNames = Set([
+            session.savedServer?.displayName,
+            session.connection.serverInfo?.name,
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+
+        if let rawLabel = current?.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawLabel.isEmpty,
+           !serverNames.contains(rawLabel) {
+            return rawLabel
+        }
+        if let rawPath = current?.path.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawPath.isEmpty {
+            let base = (rawPath as NSString).lastPathComponent
+            if !base.isEmpty, base != "/", !serverNames.contains(base) {
+                return base
+            }
+        }
+        return String(localized: "工作区")
     }
 
     /// 胶囊样式（executionTargetMenu ChatView 同款：bgInput 底 + Capsule）
@@ -838,7 +1047,7 @@ struct ConversationListView: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 11))
             Text(text)
-                .font(T.font(11.5, .medium))
+                .font(T.font(12, .medium))
                 .lineLimit(1)
             if spinner {
                 ProgressView()
@@ -939,6 +1148,8 @@ struct ConversationListView: View {
                 }
             }
         } label: {
+            let hasRunning = group.items.contains(where: \.isRunning)
+            let hasUnread = group.items.contains(where: { $0.unreadCount > 0 })
             HStack(spacing: T.sp2) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 12))
@@ -947,8 +1158,13 @@ struct ConversationListView: View {
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                     .lineLimit(1)
+                if hasRunning {
+                    Circle().fill(T.seal).frame(width: 6, height: 6)
+                } else if hasUnread {
+                    Circle().fill(T.blue).frame(width: 6, height: 6)
+                }
                 Text("\(group.items.count)")
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                 Spacer()
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
@@ -970,21 +1186,61 @@ struct ConversationListView: View {
     /// 写后置空 taskGroups 触发重拉）。置顶排序（组节点 move 到顶）上游 wire 的
     /// group-node 形状未取证——写面禁裸发纪律下不实现，待取证轮。
     private func groupedSectionHeader(
-        title: String, color: String?, groupId: String?, previousGroupKey: String? = nil
+        title: String,
+        color: String?,
+        groupId: String?,
+        isCollapsed: Bool = false,
+        previousGroupKey: String? = nil
     ) -> some View {
         HStack(spacing: T.sp1) {
-            if let color, !color.isEmpty {
-                Circle()
-                    .fill(Self.groupColorValue(color))
-                    .frame(width: 8, height: 8)
-                    .accessibilityIdentifier("04-group-color-dot")
+            Button {
+                guard let groupId else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    if collapsedTaskGroupIds.contains(groupId) {
+                        collapsedTaskGroupIds.remove(groupId)
+                    } else {
+                        collapsedTaskGroupIds.insert(groupId)
+                    }
+                }
+            } label: {
+                HStack(spacing: T.sp1) {
+                    if let color, !color.isEmpty {
+                        Circle()
+                            .fill(Self.groupColorValue(color))
+                            .frame(width: 8, height: 8)
+                            .accessibilityIdentifier("04-group-color-dot")
+                    }
+                    Text(title)
+                        .font(T.font(14, .medium))
+                        .foregroundColor(T.text3)
+                    if groupId != nil {
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(T.text3)
+                    }
+                }
             }
-            Text(title)
-                .font(T.font(14, .medium))
-                .foregroundColor(T.text3)
+            .buttonStyle(.plain)
             Spacer()
-            Menu {
-                ForEach(Self.groupPalette, id: \.self) { option in
+            if groupId != nil {
+                Menu {
+                    Button {
+                        guard let groupId, !groupId.isEmpty else { return }
+                        renameGroupText = title
+                        renameGroupTarget = (groupId, title)
+                    } label: {
+                        Label(String(localized: "重命名分组"), systemImage: "pencil")
+                    }
+                    .accessibilityIdentifier("04-group-rename")
+                    Button(role: .destructive) {
+                        guard let groupId, !groupId.isEmpty else { return }
+                        ungroupTarget = (groupId, title)
+                    } label: {
+                        Label(String(localized: "解散分组"), systemImage: "trash")
+                    }
+                    .accessibilityIdentifier("04-group-ungroup")
+                    Divider()
+                    ForEach(Self.groupPalette, id: \.self) { option in
                     Button {
                         guard let groupId, !groupId.isEmpty else { return }
                         Task {
@@ -1050,12 +1306,13 @@ struct ConversationListView: View {
                     .accessibilityIdentifier("04-group-move-up")
                 }
             } label: {
-                Image(systemName: "paintpalette")
-                    .font(.system(size: 10))
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 12))
                     .foregroundColor(T.text3)
                     .padding(6)
             }
             .accessibilityIdentifier("04-group-color-menu")
+            }
         }
         .frame(minHeight: 32)
     }
@@ -1235,7 +1492,7 @@ struct ConversationListView: View {
                     .foregroundColor(T.text3)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(conversation.title)
+                    Text(conversation.displayTitle)
                         .font(T.font(14, .semibold))
                         .foregroundColor(T.text2)
                         .lineLimit(1)
@@ -1284,16 +1541,100 @@ struct ConversationListView: View {
         }
     }
 
+    /// 列表同步失败文本（有界 deadline 超时或 store 读面失败；nil = 正常）
+    @State private var syncFailure: String?
+
     private func reload(showSpinner: Bool = false) async {
         if showSpinner == false, (try? await Task.sleep(nanoseconds: 350_000_000)) != nil { }
-        conversations = await store.conversations()
+        // 有界 deadline（2026-11-28 根修「后台回来卡正在同步会话」）：`conversations()`
+        // 是一条**逐 workspace 串行、每环默认 30s 超时**的链（跨区订阅 26×30s ≈ 13
+        // 分钟），而 `isLoading` 唯一摘除点就在它返回之后 → spinner 可长期驻留。
+        // 这里给整条链 10s 上限：超时立刻摘 spinner 并出「同步失败 · 重试」行，
+        // 底层慢链路继续跑（它的结果由 store 投影驱动，下次 reload 自然吃到）。
+        let deadline: UInt64 = 10_000_000_000
+        let work = Task { await store.conversations() }
+        let timeout = Task {
+            try? await Task.sleep(nanoseconds: deadline)
+            return true
+        }
+        let finished = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { _ = await work.value; return true }
+            group.addTask { await timeout.value }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        if finished {
+            conversations = await work.value
+            syncFailure = store.conversationsLoadFailure()
+        } else {
+            work.cancel()
+            // 已有列表帧就保留（不把好数据换成错误页）；没有才显示失败行
+            if conversations.isEmpty {
+                syncFailure = String(localized: "同步超时 · 下拉重试")
+            } else {
+                syncFailure = nil
+            }
+        }
+        // 落进程内投影（tab 切换/返回重建时直出，不再走 spinner）
+        ListProjectionCache.shared.record(conversations)
         isLoading = false
+    }
+
+    /// 返场/切 tab 的**静默**刷新（用户 2026-11-29「就算我切换 tab 也应该在后台更新」）。
+    ///
+    /// 与 [reload] 的唯一区别：**不碰 `isLoading`**——页面重建时 `isLoading` 的初值由
+    /// `hasLoadedOnce` 决定（见 `init`/`onAppear`），已有数据时恒为 false，
+    /// 于是返场只是后台把投影对齐，UI 上不出现「正在同步会话」。
+    private func refreshInBackground() async {
+        // 给 store 投影一个对齐机会（内部全部有 TTL 节流，命中即纯内存读）
+        let list = await store.conversations()
+        if !list.isEmpty {
+            conversations = list
+            ListProjectionCache.shared.record(list)
+        }
+        if let failure = store.conversationsLoadFailure(), conversations.isEmpty {
+            syncFailure = failure
+        }
     }
 
     static func groupName(of date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "今天" }
         if Calendar.current.isDateInYesterday(date) { return "昨天" }
         return "更早"
+    }
+}
+
+/// 会话列表投影的**进程内缓存**（跨页面重建存活）。
+///
+/// 为什么需要：用户 2026-11-29「左右切换 tab 不应该重新加载会话（返回也是，不要出现
+/// 重新加载会话），就算我切换 tab 也应该在后台更新」——
+/// SwiftUI 的 tab 切换 / 详情返回会**重建** `ConversationListView`，`@State` 全部复位
+/// （`conversations = []`、`isLoading = true`），于是即使 store 里投影完好，UI 也必然
+/// 先闪一屏「正在同步会话」。`@State` 无法跨重建存活，只能用进程内单例兜住。
+///
+/// 纪律：**只做展示层加速，不是数据源**——`reload()` 仍以 store 投影为准并覆盖本缓存；
+/// 缓存为空（首次冷启/登出后清空）时一切行为与旧版一致。
+@MainActor
+final class ListProjectionCache {
+    static let shared = ListProjectionCache()
+    private(set) var conversations: [Conversation] = []
+    /// 是否成功读过一次（决定返场是「静默刷新」还是「首屏加载」）
+    private(set) var hasLoadedOnce = false
+
+    private init() {}
+
+    var isEmpty: Bool { conversations.isEmpty && !hasLoadedOnce }
+
+    func record(_ list: [Conversation]) {
+        conversations = list
+        hasLoadedOnce = true
+    }
+
+    /// 断连/换工作区时清空（旧工作区的列表不得跨区残留）
+    func clear() {
+        conversations = []
+        hasLoadedOnce = false
     }
 }
 
@@ -1320,6 +1661,22 @@ struct ConversationRowView: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: T.sp2) {
+                    // 行前置指示槽（web deriveTaskLeadingIndicator：error 红点 > unread 蓝点 > running 转圈，三态互斥）
+                    if conversation.isFailed {
+                        Circle()
+                            .fill(T.red)
+                            .frame(width: 8, height: 8)
+                            .frame(width: 16, height: 16)
+                    } else if conversation.unreadCount > 0 {
+                        Circle()
+                            .fill(T.blue)
+                            .frame(width: 8, height: 8)
+                            .frame(width: 16, height: 16)
+                    } else if conversation.isRunning {
+                        ProgressView()
+                            .scaleEffect(0.7)
+                            .frame(width: 16, height: 16)
+                    }
                     titleText
                     // G33 行内待批徽标（web TaskInteractionBadge 移动端同构；D007 行
                     // 密度裁决不覆盖它——web 行本身就有该徽标，属对齐而非新增）
@@ -1344,14 +1701,14 @@ struct ConversationRowView: View {
                     // serverDisplayName，UUID 片段禁上屏——web taskSourceAttribution 同规）
                     if let worktree = conversation.worktreeLabel {
                         Text(worktree)
-                            .font(T.mono(9.5))
+                            .font(T.mono(10))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
                     if let device = conversation.serverDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !device.isEmpty {
                         Text(device)
-                            .font(T.font(9.5))
+                            .font(T.font(10))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
@@ -1377,7 +1734,7 @@ struct ConversationRowView: View {
     /// 以维持 MatrixAcceptance test25 的行级状态断言）。
     @ViewBuilder
     private var titleText: some View {
-        let label = Text(conversation.title)
+        let label = Text(conversation.displayTitle)
             .font(T.font(14, .medium))
             .foregroundColor(T.text)
             .lineLimit(1)
@@ -1480,7 +1837,7 @@ struct WorkflowRunRailRow: View {
                 }
                 if hidden > 0 {
                     Text("+\(hidden)")
-                        .font(T.mono(9, .semibold))
+                        .font(T.mono(10, .semibold))
                         .foregroundColor(T.text3)
                         .padding(.leading, 3)
                 }
@@ -1488,14 +1845,14 @@ struct WorkflowRunRailRow: View {
             // 当前阶段名（run 名缺席时桌面画隐含站「Workflow」，此处以 run 状态胶囊词替代，
             // 阶段名优先）
             Text(run.currentPhase ?? run.name ?? String(localized: "工作流"))
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
                 .lineLimit(1)
             if run.agentsWorking > 0 {
                 Text(run.agentsWorking == 1
                     ? String(localized: "1 agent working")
                     : String(localized: "\(run.agentsWorking) agents working"))
-                    .font(T.mono(9.5, .medium))
+                    .font(T.mono(10, .medium))
                     .foregroundColor(T.blue)
                     .lineLimit(1)
             }
@@ -1556,7 +1913,7 @@ struct SessionWorkflowTrackView: View {
             }
             if overflowCount > 0 {
                 Text(String(format: String(localized: "+%lld 条工作流"), overflowCount))
-                    .font(T.mono(9.5))
+                    .font(T.mono(10))
                     .foregroundColor(T.text3)
             }
         }
@@ -1613,7 +1970,7 @@ struct PendingInteractionBadge: View {
                     .frame(width: 11, height: 11)
                 }
                 Text(label)
-                    .font(T.font(9.5, .semibold))
+                    .font(T.font(10, .semibold))
             }
             .foregroundColor(kind == "permission" ? T.orange : T.seal)
             .padding(.horizontal, 6)

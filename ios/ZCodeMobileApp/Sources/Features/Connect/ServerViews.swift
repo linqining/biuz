@@ -27,7 +27,7 @@ struct ServerAccountConfigView: View {
                 testSection
                 Spacer(minLength: 12)
                 Text(String(localized: "退出登录仅清除账户层凭据（tokenSet），不影响已保存的服务器与令牌\n删除服务器请前往服务器详情"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
@@ -41,6 +41,11 @@ struct ServerAccountConfigView: View {
         .navigationTitle(String(localized: "服务器与账户"))
         .navigationBarTitleDisplayMode(.inline)
         .background(T.bg)
+        .task {
+            if session.codingPlanUsage == nil, session.isConnected {
+                await session.refreshCodingPlanUsage()
+            }
+        }
         .sheet(isPresented: $showLogoutConfirm) {
             ConfirmSheet(
                 title: String(localized: "退出登录「\(session.oauthUserInfo?.displayName ?? "")」？"),
@@ -64,7 +69,7 @@ struct ServerAccountConfigView: View {
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
                 Text(String(localized: "OAuth · tokenSet 仅存 Keychain"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
             if session.oauthUserInfo != nil, let tokenSet = session.oauthTokenSet {
@@ -91,12 +96,12 @@ struct ServerAccountConfigView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
                             Text(userInfo.displayName)
-                                .font(T.font(15.5, .heavy))
+                                .font(T.font(15, .heavy))
                                 .foregroundColor(T.text)
                             StatusPill(text: "ZAI", kind: .done, compact: true)
                         }
-                        Text(String(localized: "@\(userInfo.username) · Coding Plan · 剩余额度（演示）"))
-                            .font(T.font(11.5))
+                        Text(loggedInSubtitle(for: userInfo))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                     }
                 }
@@ -104,7 +109,7 @@ struct ServerAccountConfigView: View {
             }
             if let expiresAt = tokenSet.expiresAt {
                 Text(String(localized: "有效期至 \(OAuthSuccessView.formatter.string(from: expiresAt))"))
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
             }
             HStack(spacing: 10) {
@@ -112,7 +117,7 @@ struct ServerAccountConfigView: View {
                     showLogoutConfirm = true
                 } label: {
                     Label(String(localized: "退出登录"), systemImage: "xmark")
-                        .font(T.font(13.5, .semibold))
+                        .font(T.font(14, .semibold))
                         .foregroundColor(T.red)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.redLine, lineWidth: 1))
@@ -122,7 +127,7 @@ struct ServerAccountConfigView: View {
                     Task { await refreshQuota() }
                 } label: {
                     Label(isRefreshingQuota ? String(localized: "刷新中…") : String(localized: "刷新额度"), systemImage: isRefreshingQuota ? "hourglass" : "arrow.clockwise")
-                        .font(T.font(13.5, .semibold))
+                        .font(T.font(14, .semibold))
                         .foregroundColor(T.text)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
@@ -139,7 +144,7 @@ struct ServerAccountConfigView: View {
                     .accessibilityIdentifier("l4-b-quota-notice")
             } else if let at = quotaRefreshedAt {
                 Text(String(localized: "已更新 · \(Self.quotaFormatter.string(from: at))"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -147,14 +152,34 @@ struct ServerAccountConfigView: View {
         .card(padding: 14)
     }
 
-    /// G-028：真实刷新——refreshDesktopReadonlyInfo 重拉 getCodingPlanUsageSnapshot /
-    /// getCodingPlanResetStatus（桌面 usage-stats 两读），成功/失败均给反馈
+    private func loggedInSubtitle(for userInfo: OAuthUserInfo) -> String {
+        var parts: [String] = []
+        if !userInfo.username.isEmpty, userInfo.username != userInfo.displayName {
+            parts.append("@\(userInfo.username)")
+        }
+        parts.append("Coding Plan")
+        if let percent = session.codingPlanUsage?.percentRemaining {
+            parts.append(String(localized: "剩余额度 \(Int((percent * 100).rounded()))%"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func tokenDetail(for server: ServerConfig) -> String {
+        if server.relay != nil {
+            return String(localized: "Z.ai OAuth · 云中继配对")
+        }
+        return server.token.isEmpty
+            ? String(localized: "免鉴权（--no-token）· 无过期，随桌面进程存活")
+            : String(localized: "\(OAuthCredentialStore.mask(server.token)) · 无过期，随桌面进程存活")
+    }
+
+    /// G-028：真实刷新——refreshCodingPlanUsage 重拉 Coding Plan 额度，成功/失败均给反馈
     private func refreshQuota() async {
         guard !isRefreshingQuota else { return }
         isRefreshingQuota = true
         quotaRefreshNotice = nil
         let before = session.codingPlanUsage
-        await session.refreshDesktopReadonlyInfo()
+        await session.refreshCodingPlanUsage()
         isRefreshingQuota = false
         if let after = session.codingPlanUsage {
             quotaRefreshedAt = Date()
@@ -196,14 +221,14 @@ struct ServerAccountConfigView: View {
                 session.requestLoginFlow()
             } label: {
                 Label(String(localized: "重新登录"), systemImage: "arrow.clockwise")
-                    .font(T.font(13.5, .semibold))
+                    .font(T.font(14, .semibold))
                     .foregroundColor(T.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(T.accent)
                     .clipShape(RoundedRectangle(cornerRadius: T.rM))
             }
             Text(String(localized: "仅失效账户层 tokenSet，连接功能与已保存服务器不受影响；重登走 O1 主按钮（重置一次性 state），不做静默续期"))
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
                 .lineSpacing(2)
         }
@@ -305,7 +330,7 @@ struct ServerAccountConfigView: View {
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
                 Text(String(localized: "服务器密码 · Keychain"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
             if let server = session.savedServer {
@@ -323,10 +348,8 @@ struct ServerAccountConfigView: View {
                         session.requestConnectFlow(editTokenOnly: true)
                     } label: {
                         serverRow(icon: "key", title: String(localized: "访问令牌"),
-                                  detail: server.token.isEmpty
-                                      ? String(localized: "免鉴权（--no-token）· 无过期，随桌面进程存活")
-                                      : String(localized: "\(OAuthCredentialStore.mask(server.token)) · 无过期，随桌面进程存活"),
-                                  value: String(localized: "更新"))
+                                  detail: tokenDetail(for: server),
+                                  value: server.relay != nil ? String(localized: "重新扫码") : String(localized: "更新"))
                     }
                     .accessibilityIdentifier("l4-b-row-token")
                 }
@@ -359,7 +382,7 @@ struct ServerAccountConfigView: View {
                 .background(T.bgElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(T.font(14.5)).foregroundColor(T.text)
+                Text(title).font(T.font(15)).foregroundColor(T.text)
                 Text(detail)
                     .font(T.mono(11))
                     .foregroundColor(T.text3)
@@ -385,7 +408,7 @@ struct ServerAccountConfigView: View {
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
                 Text(String(localized: "GET /api/server-info · 1.5s 超时"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
             VStack(spacing: 0) {
@@ -418,7 +441,7 @@ struct ServerAccountConfigView: View {
                         Image(systemName: "arrow.clockwise")
                         Text(String(localized: "重新测试"))
                     }
-                    .font(T.font(13.5, .semibold))
+                    .font(T.font(14, .semibold))
                     .foregroundColor(T.accentText)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .contentShape(Rectangle())
@@ -541,7 +564,7 @@ struct ServerDetailView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 0) {
                         Text(server.name ?? String(localized: "我的桌面端"))
-                            .font(T.font(15.5, .heavy))
+                            .font(T.font(15, .heavy))
                             .foregroundColor(T.text)
                         ProbeDot(reachable: probe.map { $0.error == nil })
                     }
@@ -652,7 +675,7 @@ struct ServerDetailView: View {
                     .frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(workspace.path)
-                        .font(T.mono(12.5, selected ? .medium : .regular))
+                        .font(T.mono(13, selected ? .medium : .regular))
                         .foregroundColor(selected ? T.text : T.text2)
                         .lineLimit(1)
                     Text(String(localized: "\(workspace.label ?? "") · \(selected ? String(localized: "当前") : "") · workspaces[\(index)]"))
@@ -686,7 +709,7 @@ struct ServerDetailView: View {
                 }
             }
             Text(String(localized: "chips = server-info.capabilities（仅展示）；clientHello 口径另源（握手 HelloMessage.capabilities 宣告键取子集）"))
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
                 .lineSpacing(2)
         }
@@ -712,7 +735,7 @@ struct ServerDetailView: View {
                             .background(T.bgElevated)
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(String(localized: "更新令牌")).font(T.font(14.5)).foregroundColor(T.text)
+                            Text(String(localized: "更新令牌")).font(T.font(15)).foregroundColor(T.text)
                             Text(server.token.isEmpty
                                  ? String(localized: "免鉴权（--no-token）")
                                  : String(localized: "Keychain · \(OAuthCredentialStore.mask(server.token)) · 401 时重扫"))
@@ -738,7 +761,7 @@ struct ServerDetailView: View {
                         .background(T.bgElevated)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(String(localized: "传输安全")).font(T.font(14.5)).foregroundColor(T.text)
+                        Text(String(localized: "传输安全")).font(T.font(15)).foregroundColor(T.text)
                         Text(server.useTLS
                              ? String(localized: "wss://（反向代理 TLS）")
                              : String(localized: "当前 ws:// 无加密 · 可信局域网 / 反向代理启用 wss"))
@@ -769,7 +792,7 @@ struct ServerDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(String(localized: "删除此服务器"))
-                        .font(T.font(14.5, .semibold))
+                        .font(T.font(15, .semibold))
                         .foregroundColor(T.red)
                     Text(String(localized: "二次确认后清除 Keychain 令牌"))
                         .font(T.font(11))

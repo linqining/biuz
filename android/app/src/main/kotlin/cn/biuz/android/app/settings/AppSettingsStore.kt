@@ -145,6 +145,21 @@ class AppSettingsStore(
         persistence.saveBoolean("showTodosInStream", enabled)
     }
 
+    // D18 显示思考过程（2026-11-25 与 iOS SettingsView toggleRow :453-459 同步：
+    // web/AppSettings showThinkingProcess default(true) 同值同义；本机偏好——生效面在
+    // RemoteConversationStore 消息装配「每轮只保留首条 reasoning」，开关变更经
+    // [cn.biuz.android.store.RemoteConversationStore.setShowThinkingProcess] 写入并对
+    // 已装配会话整体重建（iOS ChatView.swift:141 随设置变更写入同口径））
+    private val _showThinkingProcess =
+        MutableStateFlow(persistence.loadBoolean("showThinkingProcess", default = true))
+    val showThinkingProcess: StateFlow<Boolean>
+        get() = _showThinkingProcess
+
+    fun setShowThinkingProcess(enabled: Boolean) {
+        _showThinkingProcess.value = enabled
+        persistence.saveBoolean("showThinkingProcess", enabled)
+    }
+
     private val _language = MutableStateFlow(AppLanguagePreference.fromStored(persistence.loadLanguage()))
 
     /** 应用语言偏好（语言页唯一写入点；生效面在 MainActivity attachBaseContext 注入）。 */

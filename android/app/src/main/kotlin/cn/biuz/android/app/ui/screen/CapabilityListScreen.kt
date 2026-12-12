@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +39,11 @@ import cn.biuz.android.app.ui.components.BiuzCenteredState
 import cn.biuz.android.app.ui.components.BiuzLoadingState
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZOnSeal
+import cn.biuz.android.app.ui.theme.BiuZRed
+import cn.biuz.android.app.ui.theme.BiuZSeal
+import cn.biuz.android.connection.setWorkspaceMcpTrust
 import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
@@ -68,6 +74,8 @@ fun CapabilityListScreen(
     var rows by remember(kind) { mutableStateOf<List<CapabilityRow>>(emptyList()) }
     var notConnected by remember(kind) { mutableStateOf(false) }
     var failure by remember(kind) { mutableStateOf<String?>(null) }
+    var mcpTrustTarget by remember(kind) { mutableStateOf<CapabilityRow?>(null) }
+    var trustFailure by remember(kind) { mutableStateOf<String?>(null) }
 
     suspend fun reload() {
         loading = true
@@ -211,6 +219,20 @@ fun CapabilityListScreen(
                                     modifier = Modifier.padding(start = BiuZSpacing.sm),
                                 )
                             }
+                            if (kind == CapabilityKind.mcp && row.mcpTrustDigest != null) {
+                                Text(
+                                    text = if (row.mcpTrusted == true) "已信任" else "信任",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (row.mcpTrusted == true) BiuZText3 else BiuZOnSeal,
+                                    modifier = Modifier
+                                        .padding(start = BiuZSpacing.sm)
+                                        .clip(BiuZRadius.small)
+                                        .background(if (row.mcpTrusted == true) BiuZBgInput else BiuZSeal)
+                                        .clickable { mcpTrustTarget = row }
+                                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs),
+                                )
+                            }
                         }
                         Text(
                             text = row.subtitle,
@@ -221,6 +243,57 @@ fun CapabilityListScreen(
                         )
                     }
                 }
+            }
+        }
+
+        trustFailure?.let { msg ->
+            BiuzInlineNotice(message = msg, tag = "$tagPrefix-trust-error")
+        }
+
+        mcpTrustTarget?.let { target ->
+            val digest = target.mcpTrustDigest
+            val serverName = target.mcpServerName
+            if (digest != null && serverName != null) {
+                val nextTrusted = target.mcpTrusted != true
+                AlertDialog(
+                    onDismissRequest = { mcpTrustTarget = null },
+                    title = {
+                        Text(if (nextTrusted) "信任 MCP 服务「${target.title}」？" else "撤销信任「${target.title}」？")
+                    },
+                    text = {
+                        Text("工作区 MCP 声明摘要：${digest.take(16)}…")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            mcpTrustTarget = null
+                            trustFailure = null
+                            scope.launch {
+                                val res = runCatching {
+                                    session.setWorkspaceMcpTrust(
+                                        serverName = serverName,
+                                        declarationDigest = digest,
+                                        trusted = nextTrusted,
+                                    )
+                                }
+                                if (res.isFailure) {
+                                    trustFailure = res.exceptionOrNull()?.message ?: "操作失败"
+                                } else {
+                                    reload()
+                                }
+                            }
+                        }) {
+                            Text(
+                                text = if (nextTrusted) "信任并允许" else "撤销信任",
+                                color = if (nextTrusted) BiuZSeal else BiuZRed,
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { mcpTrustTarget = null }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    },
+                )
             }
         }
     }

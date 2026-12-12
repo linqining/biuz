@@ -191,6 +191,13 @@ struct NewConversationSheet: View {
             case .camera: showCamera = true
             case .photos: showPhotoPicker = true
             case .files: showFileImporter = true
+            // 2026-11-26 AttachmentSource 扩三通道对齐（ChatView composerOverlays
+            // 同语义；新建会话侧：剪贴板→暂存/标题草稿、提及文件→文件选择器、
+            // 上一次输入→prompt 历史末条回填标题——共享 AttachmentSourceSheet 六行
+            // 全渲染，缺 case 即静默 no-op（§5-12 假成功红线），编译穷尽检查兜底实证）
+            case .clipboard: pasteClipboardIntoStaging()
+            case .mentionFiles: showFilePicker = true
+            case .lastInput: cycleLastInputIntoTitle()
             case nil: break
             }
             pendingAttachmentSource = nil
@@ -440,6 +447,45 @@ struct NewConversationSheet: View {
         }
     }
 
+    /// 剪贴板→新建会话（ChatView.pasteAttachment :3156 同语义三段：图片/文件 URL
+    /// →stagedFiles 暂存、文本→追加标题草稿；新建会话无会话上传管线，暂存走
+    /// 交接箱——stagedFiles 同通道）
+    private func pasteClipboardIntoStaging() {
+        let board = UIPasteboard.general
+        if let image = board.image {
+            if let data = image.jpegData(compressionQuality: 0.9) ?? image.pngData() {
+                stagedFiles.append(StagedNewAttachment(
+                    name: String(localized: "粘贴图片.jpg"),
+                    mediaType: "image/jpeg", data: data))
+            } else {
+                setStagingHint(String(localized: "剪贴板图片编码失败，已跳过"))
+            }
+            return
+        }
+        if let url = board.url, let data = try? Data(contentsOf: url) {
+            stagedFiles.append(StagedNewAttachment(
+                name: url.lastPathComponent,
+                mediaType: AttachmentUploadService.mediaType(forFileExtension: url.pathExtension),
+                data: data))
+            return
+        }
+        if let text = board.string, !text.isEmpty {
+            title = title.isEmpty ? text : title + "\n" + text
+            return
+        }
+        setStagingHint(String(localized: "剪贴板无可粘贴的图片或文件"))
+    }
+
+    /// 「上一次输入」→ 标题草稿（ChatView.cycleLastInputIntoDraft :3213 同语义；
+    /// 新建会话侧无 VM 指针循环面，取 prompt 历史末条直接回填；无历史如实提示）
+    private func cycleLastInputIntoTitle() {
+        if let last = PromptHistoryStore.load().last {
+            title = last
+        } else {
+            setStagingHint(String(localized: "暂无发送历史"))
+        }
+    }
+
     // MARK: 模型/思考面板装配（NewConversationSheet 侧状态源）
     // 2026-11-25 批4：模型装配迁 ModelPickerSheet（本文件 sheetOptions/applySheetPick
     // 仅余思考档分支）。
@@ -489,19 +535,16 @@ struct NewConversationSheet: View {
         Menu {
             if let userInfo = session.oauthUserInfo {
                 Text("\(userInfo.displayName) · @\(userInfo.username)")
-            } else if session.isDemo {
-                Text("未登录 · 演示模式")
             } else {
                 Text("未登录")
             }
         } label: {
-            // H13 连带：兜底字样「演示」仅 -ZCodeDemoData（E2E 演示开关）保留，
-            // 正式路径兜底改「未登录」（未连接 ≠ 演示）
             ContextCapsule(
                 icon: "person.crop.circle",
                 text: session.oauthUserInfo?.displayName
-                    ?? (session.isOAuthLoggedIn ? "Z.ai 账号" : (session.isDemo ? "演示" : "未登录")),
-                identifier: "03-pill-account")
+                    ?? (session.isOAuthLoggedIn ? "Z.ai 账号" : "未登录"),
+                identifier: "03-pill-account",
+                showChevron: false)
         }
     }
 
@@ -509,9 +552,7 @@ struct NewConversationSheet: View {
     /// （朱批 无云端会话数据源，选中创建的会话落桌面看不见的沙盒区——H7 同口径）；
     /// -ZCodeDemoData 演示开关保留（E2E Matrix 断言 03-pill-machine-cloud 依赖）
     private var availableMachines: [DeviceOption] {
-        DeviceDirectory.machines().filter {
-            AppSession.isDemoDataEnabled || $0.kind != .cloudSandbox
-        }
+        DeviceDirectory.machines().filter { $0.kind != .cloudSandbox }
     }
 
     /// 机器层：已配对 Mac（连接态只读展示当前连接）；切换联动执行端与该项目上次目录。
@@ -523,7 +564,8 @@ struct NewConversationSheet: View {
                     icon: "laptopcomputer",
                     text: machineName,
                     identifier: "03-pill-machine",
-                    tint: T.accentText)
+                    tint: T.accentText,
+                    showChevron: false)
             } else {
                 Menu {
                     ForEach(availableMachines) { option in
@@ -559,7 +601,7 @@ struct NewConversationSheet: View {
                     .font(.system(size: 11))
                     .foregroundColor(T.text3)
                 Text(projectLabel)
-                    .font(T.font(11.5, .medium))
+                    .font(T.font(12, .medium))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -683,7 +725,7 @@ struct NewConversationSheet: View {
                         } label: {
                             HStack(spacing: T.sp2) {
                                 Text("/\(command.name)")
-                                    .font(T.mono(12.5, .semibold))
+                                    .font(T.mono(13, .semibold))
                                     .foregroundColor(T.accentText)
                                 Text(command.description)
                                     .font(T.font(11))
@@ -718,7 +760,7 @@ struct NewConversationSheet: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "doc.text").font(.system(size: 11))
-                    Text("引用文件 @").font(T.font(12.5, .medium))
+                    Text("引用文件 @").font(T.font(13, .medium))
                 }
                 .foregroundColor(T.text2)
                 .padding(.horizontal, T.sp3)
@@ -733,9 +775,9 @@ struct NewConversationSheet: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "paperclip").font(.system(size: 11))
-                    Text("附件").font(T.font(12.5, .medium))
+                    Text("附件").font(T.font(13, .medium))
                     if !stagedFiles.isEmpty {
-                        Text("\(stagedFiles.count)").font(T.mono(10.5, .semibold))
+                        Text("\(stagedFiles.count)").font(T.mono(11, .semibold))
                             .foregroundColor(T.onAccent)
                             .padding(.horizontal, 5)
                             .background(T.accent)
@@ -749,13 +791,6 @@ struct NewConversationSheet: View {
                 .clipShape(Capsule())
             }
             .accessibilityIdentifier("03-chip-attach")
-            // HIDDEN(对齐修复): 新建会话「仓库/语音」chip 隐藏（无对应能力实装，置灰 chip
-            // 仍构成假入口——隐藏入口 H4）· 恢复条件：对应能力实装。
-            // E2E 兼容：-ZCodeDemoData 演示开关下保留（Matrix 布局断言 03-chip-repo/voice 在场）
-            if AppSession.isDemoDataEnabled {
-                disabledChip("仓库", icon: "shippingbox", id: "03-chip-repo")
-                disabledChip("语音", icon: "mic", id: "03-chip-voice")
-            }
         }
     }
 
@@ -779,7 +814,7 @@ struct NewConversationSheet: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(T.accentText)
                             Text(file.name)
-                                .font(T.mono(10.5))
+                                .font(T.mono(11))
                                 .foregroundColor(T.text2)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -811,7 +846,7 @@ struct NewConversationSheet: View {
                               hint: String = String(localized: "即将支持")) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon).font(.system(size: 11))
-            Text(text).font(T.font(12.5, .medium))
+            Text(text).font(T.font(13, .medium))
         }
         .foregroundColor(T.text3.opacity(0.55))
         .padding(.horizontal, T.sp3)
@@ -841,7 +876,7 @@ struct NewConversationSheet: View {
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(kind.label).font(T.font(14, .semibold)).foregroundColor(T.text)
-                            Text(kind.subtitle).font(T.font(11.5)).foregroundColor(T.text3)
+                            Text(kind.subtitle).font(T.font(12)).foregroundColor(T.text3)
                         }
                         Spacer()
                         Image(systemName: executor == kind ? "checkmark.circle.fill" : "circle")
@@ -861,9 +896,7 @@ struct NewConversationSheet: View {
 
     /// 执行端单选档位（云端沙盒隐藏见 availableMachines；演示态保留全量供 E2E）
     private var displayedExecutorKinds: [ExecutorKind] {
-        ExecutorKind.allCases.filter {
-            AppSession.isDemoDataEnabled || $0 != .cloudSandbox
-        }
+        ExecutorKind.allCases.filter { $0 != .cloudSandbox }
     }
 
     private var settingsSection: some View {
@@ -912,10 +945,10 @@ struct NewConversationSheet: View {
                 .font(.system(size: 13))
                 .foregroundColor(T.text3)
                 .frame(width: 30)
-            Text(label).font(T.font(14.5)).foregroundColor(T.text)
+            Text(label).font(T.font(15)).foregroundColor(T.text)
             Spacer()
             Text(value)
-                .font(T.mono(11.5))
+                .font(T.mono(12))
                 .foregroundColor(T.text3)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1044,7 +1077,7 @@ struct NewConversationSheet: View {
                         inputFocused = true
                     } label: {
                         Text(suggestion.0)
-                            .font(T.font(12.5, .medium))
+                            .font(T.font(13, .medium))
                             .foregroundColor(T.accentText)
                             .padding(.horizontal, T.sp3)
                             .frame(minHeight: 44)

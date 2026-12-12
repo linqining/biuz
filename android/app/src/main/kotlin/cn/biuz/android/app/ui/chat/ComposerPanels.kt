@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -94,10 +96,59 @@ fun ModelOptionSection(
     // 分组（套餐原序 + 「其他」组——models 里不在任一套餐组的模型整组归入其他，
     // web composerPlanGroups.ts:74-120 同语义；此前非套餐 provider（ccgithub 等）
     // 整组消失，行键「其他|模型」经 providerForRowKey 复合表/裸名表兜底解析）
+    //
+    // **二级下钻（2026-11-29 用户裁决「新建会话模型选择还不是二级菜单，参考 iOS 的修」）**：
+    // 此前是全部组 × 全部模型平铺到底——套餐/自定义源多时一条滚动几十行（真机截图：
+    // 个人套餐/体验套餐/1yuansol/公司智谱/1yuan_glm/阿里云百炼…整屏列表）。现对齐
+    // iOS ModelPickerSheet 结构：一级 = 搜索 + 最近 + **分组下钻行**（组名 + N 个模型 +
+    // chevron）；二级 = 返回行 + 该组内模型单选；检索态 = 跨组扁平命中。
+    // iOS ModelPickerSheet.swift:9-14 结构注释同源。
     var query by remember { mutableStateOf("") }
+    // 下钻中的组（null = 一级）
+    var activeGroup by remember { mutableStateOf<ModelPlanGroup?>(null) }
     val recents = remember(info) { ModelRecentsStore.load() }
     val sections = remember(info) { buildModelSections(info) }
     val trimmed = query.trim()
+
+    if (activeGroup != null) {
+        // —— 二级：返回 + 组名 + 组内单选 ——
+        val group = activeGroup ?: return
+        Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.TextButton(onClick = { activeGroup = null }) {
+                    Text("←", fontSize = 15.sp, color = BiuZText)
+                }
+                Text(
+                    text = group.plan,
+                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    color = BiuZText,
+                )
+            }
+            // 组内模型单选（空组回退一级——零模型组不进下钻，见一级 groupRow 门）
+            group.models.forEach { model ->
+                val rowKey = if (group.plan.isEmpty()) model else "${group.plan}|$model"
+                val checked = if (pickedRowKey != null) {
+                    pickedRowKey == rowKey
+                } else {
+                    val providerMatches = !info.activeProviderId.isNullOrEmpty() &&
+                        info.modelProvidersByPlan[rowKey] == info.activeProviderId
+                    model == info.activeModel &&
+                        (info.activeProviderId.isNullOrEmpty() || providerMatches)
+                }
+                OptionRow(
+                    title = model,
+                    checked = checked,
+                    onClick = { onPickModel(rowKey) },
+                    testTag = "05-model-row-$rowKey",
+                )
+            }
+        }
+        return
+    }
+
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
         OutlinedTextField(
             value = query,
@@ -126,46 +177,80 @@ fun ModelOptionSection(
                 )
             }
         }
-        sections.forEach { group ->
-            val matched = group.models.filter {
-                trimmed.isEmpty() || it.contains(trimmed, ignoreCase = true)
-            }
-            if (matched.isEmpty()) return@forEach
-            if (group.plan.isNotEmpty()) {
-                Text(
-                    text = group.plan,
-                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = BiuZText3,
-                    modifier = Modifier.padding(top = BiuZSpacing.xs),
-                )
-            }
-            matched.forEach { model ->
-                // 空组（无分组退化）= 裸名行键（iOS :425-432 同构）
-                val rowKey = if (group.plan.isEmpty()) model else "${group.plan}|$model"
-                val checked = if (pickedRowKey != null) {
-                    pickedRowKey == rowKey
-                } else {
-                    val providerMatches = !info.activeProviderId.isNullOrEmpty() &&
-                        info.modelProvidersByPlan[rowKey] == info.activeProviderId
-                    model == info.activeModel &&
-                        (info.activeProviderId.isNullOrEmpty() || providerMatches)
+        if (trimmed.isEmpty()) {
+            // 一级：分组下钻行（组名 + N 个模型 + chevron）。非空组才可下钻
+            //（空组无可选——iOS groupRow 仅渲染非空组同口径）
+            sections.filter { it.models.isNotEmpty() }.forEach { group ->
+                val rowKey = if (group.plan.isEmpty()) group.models.first()
+                    else "${group.plan}|${group.models.first()}"
+                val groupChecked = pickedRowKey != null && pickedRowKey == rowKey ||
+                    (pickedRowKey == null && group.models.any { it == info.activeModel })
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(BiuZRadius.medium)
+                        .background(BiuZBgInput)
+                        .clickable { activeGroup = group }
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                        .testTag("05-model-group-${group.plan}"),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Outlined.Memory,
+                        contentDescription = null,
+                        tint = BiuZText2,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.size(BiuZSpacing.sm))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = group.plan.ifEmpty { stringResource(R.string.composer_model_other_group) },
+                            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                            color = BiuZText,
+                        )
+                        Text(
+                            text = stringResource(R.string.composer_model_group_count, group.models.size),
+                            fontSize = 11.sp,
+                            color = BiuZText3,
+                        )
+                    }
+                    if (groupChecked) {
+                        Text("✓", color = BiuZAccent, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.size(BiuZSpacing.xs))
+                    Text("›", color = BiuZText3, fontSize = 14.sp)
                 }
-                OptionRow(
-                    title = model,
-                    checked = checked,
-                    onClick = { onPickModel(rowKey) },
-                    testTag = if (group.plan.isEmpty()) "05-model-row-$model" else "05-model-row-${group.plan}|$model",
+            }
+        } else {
+            // 检索态：跨组扁平命中（行键保留组前缀——provider 解析与正常点选同路）
+            var hits = 0
+            sections.forEach { group ->
+                group.models.filter { it.contains(trimmed, ignoreCase = true) }.forEach { model ->
+                    hits++
+                    val rowKey = if (group.plan.isEmpty()) model else "${group.plan}|$model"
+                    val checked = if (pickedRowKey != null) {
+                        pickedRowKey == rowKey
+                    } else {
+                        val providerMatches = !info.activeProviderId.isNullOrEmpty() &&
+                            info.modelProvidersByPlan[rowKey] == info.activeProviderId
+                        model == info.activeModel &&
+                            (info.activeProviderId.isNullOrEmpty() || providerMatches)
+                    }
+                    OptionRow(
+                        title = model,
+                        checked = checked,
+                        onClick = { onPickModel(rowKey) },
+                        testTag = "05-model-row-$rowKey",
+                    )
+                }
+            }
+            if (hits == 0) {
+                Text(
+                    text = stringResource(R.string.composer_model_no_match),
+                    style = TextStyle(fontSize = 12.sp),
+                    color = BiuZText3,
                 )
             }
-        }
-        if (trimmed.isNotEmpty() && sections.all { group ->
-                group.models.none { it.contains(trimmed, ignoreCase = true) }
-            }) {
-            Text(
-                text = stringResource(R.string.composer_model_no_match),
-                style = TextStyle(fontSize = 12.sp),
-                color = BiuZText3,
-            )
         }
     }
 }
@@ -344,12 +429,24 @@ fun QueueBar(
     onMoveUp: (String) -> Unit,
     onDelete: (String) -> Unit,
     onToggleAutoDrain: (Boolean) -> Unit,
+    onBeginEdit: ((String) -> Unit)? = null,
+    onCancelEdit: ((String) -> Unit)? = null,
+    onReleaseLock: ((String) -> Unit)? = null,
+    lockOwner: ((cn.biuz.android.store.RemoteQueueItem) -> ChatViewModel.QueueEditLockOwner?) = { null },
+    activeEditItemId: String? = null,
     /** G13 长按拖排序（桌面 hover-drag 触屏对位）：(draggedId, targetId)——拖起项移到落点行之前 */
     onReorder: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var editingItemId by remember { mutableStateOf<String?>(null) }
     var editingText by remember { mutableStateOf("") }
+    androidx.compose.runtime.LaunchedEffect(activeEditItemId) {
+        if (activeEditItemId != null && editingItemId != activeEditItemId) {
+            editingItemId = activeEditItemId
+        } else if (activeEditItemId == null && onBeginEdit != null && editingItemId != null) {
+            editingItemId = null
+        }
+    }
     // G13 拖拽态：拖起项 / 落点行 / 行窗口坐标（onGloballyPositioned 采集）
     var draggingItemId by remember { mutableStateOf<String?>(null) }
     var dropTargetId by remember { mutableStateOf<String?>(null) }
@@ -393,6 +490,33 @@ fun QueueBar(
                     .clickable { onToggleAutoDrain(!queue.autoDrain) }
                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
             )
+        }
+        if (!queue.autoDrain) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(BiuZRadius.small)
+                    .background(cn.biuz.android.app.ui.theme.BiuZOrange.copy(alpha = BiuZAlpha.faint))
+                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (queue.pauseReason == "error") "自动发送已暂停（执行异常）" else "自动发送已暂停",
+                    style = TextStyle(fontSize = 11.sp),
+                    color = cn.biuz.android.app.ui.theme.BiuZOrange,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "继续发送",
+                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = BiuZAccent,
+                    modifier = Modifier
+                        .clip(BiuZRadius.small)
+                        .clickable { onToggleAutoDrain(true) }
+                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
+                        .testTag("05-queue-act-resume"),
+                )
+            }
         }
         Column(
             modifier = Modifier
@@ -443,20 +567,29 @@ fun QueueBar(
                             },
                         )
                     }
+                val owner = lockOwner(item)
                 QueueRow(
                     item = item,
                     canMoveUp = queue.items.firstOrNull()?.id != item.id,
                     rowModifier = rowModifier,
                     isDragging = draggingItemId == item.id,
                     isDropTarget = dropTargetId == item.id && draggingItemId != null,
+                    lockedByOther = owner == ChatViewModel.QueueEditLockOwner.Other,
                     editing = editingItemId == item.id,
                     editingText = editingText,
                     onEditingTextChange = { editingText = it },
                     onEditStart = {
                         editingText = item.text
-                        editingItemId = item.id
+                        if (onBeginEdit != null) {
+                            onBeginEdit(item.id)
+                        } else {
+                            editingItemId = item.id
+                        }
                     },
-                    onEditCancel = { editingItemId = null },
+                    onEditCancel = {
+                        onCancelEdit?.invoke(item.id)
+                        editingItemId = null
+                    },
                     onEditSave = {
                         // 空文本禁发（iOS「内容不能为空」同口径的 UI 拦截面——按钮禁用）
                         if (editingText.isNotBlank()) {
@@ -467,6 +600,7 @@ fun QueueBar(
                     onSendNow = { onSendNow(item.id) },
                     onMoveUp = { onMoveUp(item.id) },
                     onDelete = { onDelete(item.id) },
+                    onReleaseLock = { onReleaseLock?.invoke(item.id) },
                 )
             }
         }
@@ -505,6 +639,8 @@ private fun QueueRow(
     onSendNow: () -> Unit,
     onMoveUp: () -> Unit,
     onDelete: () -> Unit,
+    lockedByOther: Boolean = false,
+    onReleaseLock: () -> Unit = {},
     /** G13 拖拽宿主 modifier（手势 + 坐标采集；宿主层组装，编辑态传空） */
     rowModifier: Modifier = Modifier,
     isDragging: Boolean = false,
@@ -562,13 +698,28 @@ private fun QueueRow(
                 .testTag("05-queue-row-${item.id}"),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.text,
-                    style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = BiuZText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                ) {
+                    if (item.isCompact) {
+                        Text(
+                            text = "/compact",
+                            style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                            color = BiuZAccent,
+                            modifier = Modifier
+                                .background(BiuZAccent.copy(alpha = BiuZAlpha.faint), BiuZRadius.small)
+                                .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs),
+                        )
+                    }
+                    Text(
+                        text = item.text,
+                        style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
+                        color = if (lockedByOther) BiuZText2 else BiuZText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (item.isGuide) {
                     Text(
                         text = stringResource(R.string.queue_guide_badge),
@@ -576,38 +727,62 @@ private fun QueueRow(
                         color = BiuZSeal,
                     )
                 }
+                if (item.attachmentNames.isNotEmpty()) {
+                    Text(
+                        text = item.attachmentNames.joinToString(" · "),
+                        style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
+                        color = BiuZText3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(BiuZSpacing.sm))
-            QueueActionText(
-                label = stringResource(R.string.queue_act_send_now),
-                color = BiuZAccent,
-                container = BiuZBgInput,
-                enabled = true,
-                onClick = onSendNow,
-            )
-            QueueActionText(
-                label = stringResource(R.string.queue_act_edit),
-                color = BiuZText2,
-                container = BiuZBgInput,
-                enabled = true,
-                onClick = onEditStart,
-            )
-            if (canMoveUp) {
+            if (lockedByOther) {
+                Text(
+                    text = "其他端编辑中",
+                    style = TextStyle(fontSize = 11.sp),
+                    color = BiuZText3,
+                )
                 QueueActionText(
-                    label = stringResource(R.string.queue_act_move_up),
+                    label = "解除",
                     color = BiuZText2,
                     container = BiuZBgInput,
                     enabled = true,
-                    onClick = onMoveUp,
+                    onClick = onReleaseLock,
+                )
+            } else {
+                QueueActionText(
+                    label = stringResource(R.string.queue_act_send_now),
+                    color = BiuZAccent,
+                    container = BiuZBgInput,
+                    enabled = true,
+                    onClick = onSendNow,
+                )
+                QueueActionText(
+                    label = stringResource(R.string.queue_act_edit),
+                    color = BiuZText2,
+                    container = BiuZBgInput,
+                    enabled = true,
+                    onClick = onEditStart,
+                )
+                if (canMoveUp) {
+                    QueueActionText(
+                        label = stringResource(R.string.queue_act_move_up),
+                        color = BiuZText2,
+                        container = BiuZBgInput,
+                        enabled = true,
+                        onClick = onMoveUp,
+                    )
+                }
+                QueueActionText(
+                    label = stringResource(R.string.queue_act_delete),
+                    color = BiuZRed,
+                    container = BiuZBgInput,
+                    enabled = true,
+                    onClick = onDelete,
                 )
             }
-            QueueActionText(
-                label = stringResource(R.string.queue_act_delete),
-                color = BiuZRed,
-                container = BiuZBgInput,
-                enabled = true,
-                onClick = onDelete,
-            )
         }
     }
 }

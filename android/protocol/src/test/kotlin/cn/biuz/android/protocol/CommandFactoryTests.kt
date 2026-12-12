@@ -154,8 +154,6 @@ class CommandFactoryTests {
             "retryTurn" to obj("target" to target),
             "setAssistantFeedback" to obj("target" to target, "feedback" to JSONValue.Null),
             "sendQueuedNow" to obj("queueItemId" to JSONValue.Str("q")),
-            "editQueueItem" to obj(
-                "queueItemId" to JSONValue.Str("q"), "newText" to JSONValue.Str("n")),
             "reorderQueueItem" to obj(
                 "queueItemId" to JSONValue.Str("q"), "beforeQueueItemId" to JSONValue.Null),
             "deleteQueueItem" to obj("queueItemId" to JSONValue.Str("q")),

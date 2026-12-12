@@ -38,6 +38,7 @@ import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZGlyph
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 
 /**
@@ -131,8 +132,9 @@ internal fun SettingsNavRow(
     testTagId: String,
     modifier: Modifier = Modifier,
     value: String? = null,
-    /// 行首字形（与 iOS rowLeading 同位同义；null = 不占位——仅少数纯文本行）
-    icon: String? = null,
+    /// 行首图标（与 iOS rowLeading 同位同义；null = 不占位——仅少数纯文本行；
+    /// 2026-11-26 真机反馈「图标风格统一」：emoji → Material Outlined 单色描边）
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Row(
@@ -151,10 +153,11 @@ internal fun SettingsNavRow(
             .testTag(testTagId),
     ) {
         if (icon != null) {
-            // 行首字形（与 iOS 设置页同位；24dp 槽，字阶走 BiuZGlyph）
-            Text(
-                text = icon,
-                fontSize = BiuZGlyph.sm.sp,
+            // 行首图标（iOS SF Symbols 单色描边同语言；20dp·text2，24dp 槽不变）
+            androidx.compose.material3.Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = BiuZText2,
                 modifier = Modifier.width(24.dp),
             )
         }
@@ -182,12 +185,14 @@ internal fun SettingsNavRow(
                 maxLines = 1,
             )
         }
-        Spacer(Modifier.size(BiuZSpacing.xs))
-        Text(
-            text = "›",
-            style = MaterialTheme.typography.titleMedium,
-            color = BiuZText3,
-        )
+        if (onClick != null) {
+            Spacer(Modifier.size(BiuZSpacing.xs))
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleMedium,
+                color = BiuZText3,
+            )
+        }
     }
 }
 

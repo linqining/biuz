@@ -252,6 +252,13 @@ enum OAuthCredentialStore {
         return "••••••••" + String(secret.suffix(4))
     }
 
+    /// 前 6 后 4 掩码（OAuth state 等防 CSRF 令牌防截屏漏曝，C0-3）
+    static func maskPrefixSuffix(_ value: String) -> String {
+        guard !value.isEmpty else { return "—" }
+        guard value.count > 10 else { return mask(value) }
+        return "\(value.prefix(6))••••\(value.suffix(4))"
+    }
+
     /// 是否已过期（9.5 首发口径：过期即要求重新登录，不做静默续期）
     static func isExpired(_ tokenSet: OAuthTokenSet) -> Bool {
         guard let expiresAt = tokenSet.expiresAt else { return false }
@@ -296,13 +303,108 @@ enum ServerRegistry {
     /// 最近一次注册表读取失败原因（诊断/设置页可读；nil = 正常）。
     private(set) static var lastReadFailure: CredentialFailureReason?
 
-    /// UserDefaults 镜像（读不到 Keychain 时的降级读面，与写面同源维护）。
-    private static func mirroredServers() -> [ServerConfig] {
-        guard let mirrored = UserDefaults.standard.data(forKey: mirrorKey),
-              let list = try? JSONDecoder().decode([ServerConfig].self, from: mirrored) else {
+    /// 注册表变更通知（每次 upsert / remove / 选中台变化 post）。
+    ///
+    /// `servers` 是 Keychain 直读的计算属性，SwiftUI 观察不到——设备与配对页
+    /// （DevicesPage）在扫码新增设备后停在进入时的快照（2026-11-27 用户报
+    /// 「扫码添加另一台设备没有添加到设备列表」根因之二）。页面 `.onReceive` 本通知
+    /// 刷新本地快照即可（同 UiFontSize.changeNotification 先例）。
+    static let changeNotification = Notification.Name("serverRegistryChanged")
+
+    private struct RedactedRelayMirror: Codable, Equatable {
+        var wssURL: String
+        var machineName: String?
+        var deviceSid: String
+        var desktopAppVersion: String?
+        var protocolVersion: Int?
+        var deviceMid: String?
+
+        init(_ relay: RelayLinkConfig) {
+            wssURL = relay.wssURL
+            machineName = relay.machineName
+            deviceSid = relay.deviceSid
+            desktopAppVersion = relay.desktopAppVersion
+            protocolVersion = relay.protocolVersion
+            deviceMid = relay.deviceMid
+        }
+
+        func toServerRelay() -> RelayLinkConfig {
+            RelayLinkConfig(
+                wssURL: wssURL,
+                machineName: machineName,
+                deviceSid: deviceSid,
+                passHash: nil,
+                desktopAppVersion: desktopAppVersion,
+                protocolVersion: protocolVersion,
+                deviceMid: deviceMid
+            )
+        }
+    }
+
+    private struct RedactedServerMirror: Codable, Equatable {
+        var id: String
+        var name: String?
+        var host: String
+        var port: Int
+        var useTLS: Bool
+        var lastConnectedAt: Date?
+        var preferredWorkspacePath: String?
+        var relay: RedactedRelayMirror?
+
+        init(_ config: ServerConfig) {
+            id = config.id
+            name = config.name
+            host = config.host
+            port = config.port
+            useTLS = config.useTLS
+            lastConnectedAt = config.lastConnectedAt
+            preferredWorkspacePath = config.preferredWorkspacePath
+            relay = config.relay.map(RedactedRelayMirror.init)
+        }
+
+        func toServerConfig() -> ServerConfig {
+            ServerConfig(
+                id: id,
+                name: name,
+                host: host,
+                port: port,
+                useTLS: useTLS,
+                token: "",
+                lastConnectedAt: lastConnectedAt,
+                preferredWorkspacePath: preferredWorkspacePath,
+                relay: relay?.toServerRelay()
+            )
+        }
+    }
+
+    /// 构造脱敏镜像负载（去掉 `token` 与 `relay.passHash`，满足 C0-2「凭据仅存 Keychain」承诺）。
+    static func redactedMirrorData(for list: [ServerConfig]) -> Data? {
+        try? JSONEncoder().encode(list.map(RedactedServerMirror.init))
+    }
+
+    /// UserDefaults 镜像（读不到 Keychain 时的降级读面：只恢复非敏感元数据，不承载 token/passHash）。
+    static func mirroredServers(defaults: UserDefaults = .standard) -> [ServerConfig] {
+        guard let mirrored = defaults.data(forKey: mirrorKey),
+              let redacted = try? JSONDecoder().decode([RedactedServerMirror].self, from: mirrored) else {
             return []
         }
-        return list
+        let restored = redacted.map { $0.toServerConfig() }
+        // 兼容旧版明文镜像：Swift Codable 会静默忽略多余键，故显式检测残留明文键并就地覆写脱敏版。
+        if mirrorContainsPlaintextSecrets(mirrored) {
+            syncMirror(restored, defaults: defaults)
+        }
+        return restored
+    }
+
+    private static func mirrorContainsPlaintextSecrets(_ data: Data) -> Bool {
+        guard let objects = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return false
+        }
+        return objects.contains { item in
+            if item["token"] != nil { return true }
+            if let relay = item["relay"] as? [String: Any], relay["passHash"] != nil { return true }
+            return false
+        }
     }
 
     static func upsert(_ config: ServerConfig) {
@@ -314,6 +416,7 @@ enum ServerRegistry {
         }
         try? KeychainStore.saveCodable(all, account: serversKey)
         syncMirror(all)
+        NotificationCenter.default.post(name: changeNotification, object: nil)
     }
 
     static func remove(id: String) {
@@ -323,17 +426,18 @@ enum ServerRegistry {
         if selectedServerID == id {
             UserDefaults.standard.removeObject(forKey: selectedKey)
         }
+        NotificationCenter.default.post(name: changeNotification, object: nil)
     }
 
-    /// UserDefaults 镜像（模拟器重装清 Keychain 的自愈源；真机不依赖）
-    private static func syncMirror(_ list: [ServerConfig]) {
-        if let data = try? JSONEncoder().encode(list) {
-            UserDefaults.standard.set(data, forKey: mirrorKey)
+    /// UserDefaults 镜像（模拟器重装清 Keychain 的自愈源；真机不依赖）。仅写入脱敏元数据。
+    static func syncMirror(_ list: [ServerConfig], defaults: UserDefaults = .standard) {
+        if let data = redactedMirrorData(for: list) {
+            defaults.set(data, forKey: mirrorKey)
         }
     }
 
-    static func clearMirror() {
-        UserDefaults.standard.removeObject(forKey: mirrorKey)
+    static func clearMirror(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: mirrorKey)
     }
 
     static var selectedServerID: String? {

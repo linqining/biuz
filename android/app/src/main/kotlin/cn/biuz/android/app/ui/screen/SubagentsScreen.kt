@@ -291,9 +291,12 @@ fun SubagentsScreen(
                         fontSize = 12.sp,
                         color = BiuZText3,
                     )
-                    // 继承默认（modelSelection 缺省）
+                    // 默认 / 继承默认（modelSelection 缺省）
                     Text(
-                        text = stringResource(R.string.subagents_model_inherit),
+                        text = stringResource(
+                            if (isBuiltIn) R.string.subagents_model_default_built_in
+                            else R.string.subagents_model_inherit,
+                        ),
                         fontSize = 14.sp,
                         color = BiuZText,
                         modifier = Modifier
@@ -315,6 +318,32 @@ fun SubagentsScreen(
                             .padding(vertical = BiuZSpacing.sm)
                             .testTag("26-model-inherit"),
                     )
+                    // 跟随主模型（v4.2.0：仅 built-in 子代理提供）
+                    if (isBuiltIn) {
+                        Text(
+                            text = stringResource(R.string.wf_follow_main_model),
+                            fontSize = 14.sp,
+                            color = BiuZText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BiuZRadius.small)
+                                .clickable {
+                                    scope.launch {
+                                        val error = session.setBuiltInModelOverride(
+                                            agentKey ?: "",
+                                            modelSelection = null,
+                                            inheritParentModel = true,
+                                        )
+                                        overrideTarget = null
+                                        actionNotice = error ?: "已设为跟随主模型"
+                                        actionNoticeIsError = error != null
+                                        reload()
+                                    }
+                                }
+                                .padding(vertical = BiuZSpacing.sm)
+                                .testTag("26-model-follow-main"),
+                        )
+                    }
                     // 模型清单（getView 投影；模型 → 该模型思考档二段）
                     val models = info?.models.orEmpty()
                     if (models.isEmpty()) {

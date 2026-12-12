@@ -92,31 +92,36 @@ enum TinyMarkdown {
 struct MarkdownBlockView: View {
     let block: TinyMarkdown.Block
     var codeFontSize: CGFloat = 12
+    var searchHighlight: String = ""
 
     var body: some View {
         switch block.content {
         case .heading(let text, let level):
-            inline(text)
+            inline(text, highlight: searchHighlight)
                 .font(T.font(level == 1 ? 18 : level == 2 ? 16 : 14.5, .bold))
                 .foregroundColor(T.text)
                 .padding(.top, level <= 2 ? T.sp2 : 0)
         case .paragraph(let text):
-            inline(text)
-                .font(T.font(14.5))
+            inline(text, highlight: searchHighlight)
+                .font(T.font(15))
                 .foregroundColor(T.text)
                 .lineSpacing(4)
         case .listItem(let text):
             HStack(alignment: .firstTextBaseline, spacing: T.sp2) {
                 Circle().fill(T.accentText).frame(width: 5, height: 5).offset(y: -2)
-                inline(text)
-                    .font(T.font(14.5))
+                inline(text, highlight: searchHighlight)
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                     .lineSpacing(4)
             }
         case .code(let language, let code):
             CodeBlockView(language: language, code: code, fontSize: codeFontSize)
         case .table(let header, let rows):
-            MarkdownTableView(header: header, rows: rows, cellFontSize: codeFontSize)
+            MarkdownTableView(
+                header: header,
+                rows: rows,
+                cellFontSize: codeFontSize,
+                searchHighlight: searchHighlight)
         }
     }
 }
@@ -126,13 +131,14 @@ struct MarkdownTableView: View {
     let header: [String]
     let rows: [[String]]
     var cellFontSize: CGFloat = 12
+    var searchHighlight: String = ""
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: T.sp3) {
                     ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                        inline(cell)
+                        inline(cell, highlight: searchHighlight)
                             .font(T.mono(cellFontSize, .semibold))
                             .foregroundColor(T.text)
                     }
@@ -145,7 +151,7 @@ struct MarkdownTableView: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .firstTextBaseline, spacing: T.sp3) {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            inline(cell)
+                            inline(cell, highlight: searchHighlight)
                                 .font(T.mono(cellFontSize))
                                 .foregroundColor(T.text2)
                         }
@@ -163,13 +169,15 @@ struct MarkdownTableView: View {
     }
 }
 
-/// 行内标记：**粗体** 与 `行内代码`
-private func inline(_ text: String) -> Text {
+/// 行内标记：**粗体** 与 `行内代码` + 搜索关键词高亮
+private func inline(_ text: String, highlight: String = "") -> Text {
     var result = Text("")
     var remaining = Substring(text)
 
     while let open = remaining.firstIndex(where: { $0 == "*" || $0 == "`" }) {
-        result = result + Text(String(remaining[remaining.startIndex..<open]))
+        result = result + TinyMarkdown.highlightedSegment(
+            String(remaining[remaining.startIndex..<open]),
+            highlight: highlight)
         let marker = remaining[open]
         let contentStart = remaining.index(after: open)
         if let close = remaining[contentStart...].firstIndex(of: marker),
@@ -178,19 +186,81 @@ private func inline(_ text: String) -> Text {
             remaining = remaining[remaining.index(after: close)...]
             switch marker {
             case "*":
-                result = result + Text(inner).bold()
+                result = result + TinyMarkdown.highlightedSegment(
+                    inner, highlight: highlight, isBold: true)
             default:
-                result = result + Text(inner)
-                    .font(.system(size: 13, weight: .regular, design: .monospaced))
-                    .foregroundColor(T.accentText)
+                result = result + TinyMarkdown.highlightedSegment(
+                    inner, highlight: highlight, isCode: true)
             }
         } else {
-            result = result + Text(String(marker))
+            result = result + TinyMarkdown.highlightedSegment(
+                String(marker), highlight: highlight)
             remaining = remaining[contentStart...]
         }
     }
-    result = result + Text(String(remaining))
+    result = result + TinyMarkdown.highlightedSegment(
+        String(remaining), highlight: highlight)
     return result
+}
+
+extension TinyMarkdown {
+    /// 构建可带关键词底色高亮的 Text 片段（大小写不敏感）。
+    static func highlightedSegment(
+        _ text: String,
+        highlight: String,
+        isBold: Bool = false,
+        isCode: Bool = false
+    ) -> Text {
+        let query = highlight.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, !text.isEmpty,
+              text.range(of: query, options: [.caseInsensitive]) != nil else {
+            return styledLeaf(text, highlighted: false, isBold: isBold, isCode: isCode)
+        }
+        var out = Text("")
+        var cursor = text.startIndex
+        while cursor < text.endIndex {
+            if let match = text.range(of: query, options: [.caseInsensitive], range: cursor..<text.endIndex) {
+                if cursor < match.lowerBound {
+                    out = out + styledLeaf(
+                        String(text[cursor..<match.lowerBound]),
+                        highlighted: false, isBold: isBold, isCode: isCode)
+                }
+                out = out + styledLeaf(
+                    String(text[match]),
+                    highlighted: true, isBold: isBold, isCode: isCode)
+                cursor = match.upperBound
+            } else {
+                out = out + styledLeaf(
+                    String(text[cursor..<text.endIndex]),
+                    highlighted: false, isBold: isBold, isCode: isCode)
+                break
+            }
+        }
+        return out
+    }
+
+    private static func styledLeaf(
+        _ slice: String,
+        highlighted: Bool,
+        isBold: Bool,
+        isCode: Bool
+    ) -> Text {
+        var chunk: Text
+        if highlighted {
+            var attr = AttributedString(slice)
+            attr.backgroundColor = T.accent.opacity(0.24)
+            chunk = Text(attr)
+        } else {
+            chunk = Text(slice)
+        }
+        if isBold { chunk = chunk.bold() }
+        if isCode {
+            chunk = chunk
+                .font(.system(size: 13, weight: .regular, design: .monospaced))
+                .foregroundColor(T.accentText)
+        }
+        return chunk
+    }
 }
 
 /// 代码块：bg-code 底、12px mono、头部 44px 带复制
@@ -207,7 +277,7 @@ struct CodeBlockView: View {
             if showHeader {
                 HStack {
                     Text(language?.uppercased() ?? "CODE")
-                        .font(T.mono(10.5, .semibold))
+                        .font(T.mono(11, .semibold))
                         .foregroundColor(T.codeLab)
                     Spacer()
                     Button {

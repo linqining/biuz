@@ -69,6 +69,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -318,6 +319,13 @@ class AppSession(
 
     private val _mode = MutableStateFlow<Mode>(Mode.Demo)
 
+    /**
+     * 连续连接失败计数（2026-11-26 用户裁决 A：连败 2 次自动弹「换一种方式」sheet；
+     * 连接成功清零。门页据此自动呈现换路建议，避免在死路上反复重试）。
+     */
+    var consecutiveConnectFailures: Int = 0
+        private set
+
     /** iOS @Observable mode 的 Kotlin 投影（UI collectAsState 承接刷新）。 */
     val mode: StateFlow<Mode>
         get() = _mode
@@ -399,19 +407,6 @@ class AppSession(
     val savedServer: ServerConfig?
         get() = registry.selectedServer ?: registry.servers.firstOrNull()
 
-    /** E2E Mock 激活开关（iOS demoDataArgument 直译）。Android 无 Mock Store 可装配
-     * （红线：Mock 仅测试 target）——本开关仅保留语义位，恒不产生演示数据。 */
-    val isDemoDataEnabled: Boolean
-        get() = startupArguments.contains(DEMO_DATA_ARGUMENT)
-
-    /** iOS isDemo 语义（未连接 ≠ 演示）：仅开关激活且未连接时 true；Android 无 Mock 装配，
-     * 该值仅供未来演示态 UI gating，不改变任何数据面。 */
-    val isDemo: Boolean
-        get() {
-            if (!isDemoDataEnabled) return false
-            return _mode.value !is Mode.Connected
-        }
-
     /** 是否已连接桌面端（横幅/入口 gating 便捷属性）。 */
     val isConnected: Boolean
         get() = _mode.value is Mode.Connected
@@ -426,6 +421,23 @@ class AppSession(
     /** 连接日志（最近 40 条快照副本；L2 面板数据源）。 */
     val connectLogs: List<ConnectLogLine>
         get() = connection.logs()
+
+    /**
+     * 已保存服务器只读快照（诊断导出 servers 行数据源；iOS ServerRegistry.servers
+     * 对位——2026-11-25 Android↔iOS 一致性收敛轮 D18 诊断页）。
+     */
+    val savedServers: List<ServerConfig>
+        get() = registry.servers
+
+    /**
+     * 注册表变更代数（UI 重组键）。
+     *
+     * [savedServers] 是持久化直读计算属性，Compose 观察不到——设备页「本机已配对」列表
+     * 曾因此停在进入时的快照（扫码新增设备后不刷新，2026-11-27 用户报障根因之二）。
+     * 页面 `collectAsStateWithLifecycle` 本流并以其为 `remember` 键即可。
+     */
+    val serverRegistryRevision: kotlinx.coroutines.flow.StateFlow<Int>
+        get() = registry.revision
 
     private val scope = CoroutineScope(SupervisorJob() + backgroundDispatcher)
 
@@ -863,6 +875,7 @@ class AppSession(
                     " actual=" + result.info.version + " mismatch=" + mismatch)
                 _versionMismatch.value = mismatch
                 // 连接成功收口：注册表更新（名称回填 + 最近连接时间 + 选中台）
+                consecutiveConnectFailures = 0
                 var updated = server.copy(lastConnectedAt = System.currentTimeMillis())
                 if (updated.name == null) {
                     updated = updated.copy(name = result.info.name)
@@ -879,6 +892,7 @@ class AppSession(
                     "failed: relay=${server.relay != null} host=${server.host}:${server.port} error=${result.error.codeLine}",
                 )
                 teardownStores()
+                consecutiveConnectFailures += 1
                 _mode.value = Mode.ConnectFailed(server, result.error)
             }
         }
@@ -888,6 +902,12 @@ class AppSession(
 
     suspend fun connect(server: ServerConfig) {
         _versionMismatch.value = null
+        // 连接前置写入注册表（iOS ScanView:239 / ConnectFlowView:752 / connectRelayLink:569
+        // 三个入口各自的「先 upsert 再连」在此单点收敛）：失败也保留设备——设备列表、
+        // 自动连接、目标菜单均以注册表为准。此前 Android 只在 connectToSaved 成功分支
+        // 回写，扫码得到的局域网设备一旦连接失败就彻底不落册（2026-11-27 用户报
+        // 「扫码添加另一台设备没有添加到设备列表」根因之一）。
+        registry.upsert(server)
         _mode.value = Mode.Connecting(server)
         connectToSaved(server)
     }
@@ -912,12 +932,60 @@ class AppSession(
         connect(server = updated)
     }
 
-    /** L5 删除服务器：清注册表记录与令牌（二次确认后调用；iOS :1123-1128 直译）。 */
+    /**
+     * L5 删除服务器：清注册表记录与令牌（二次确认后调用）。
+     *
+     * 2026-11-27 修正：原实现无条件断开 + teardown + 落 Demo——多设备场景下删除
+     * **另一台**闲置记录会把当前正在用的连接一起掐断（设备页新增「本机已配对」
+     * 列表后立即可复现：删掉列表里的离线电脑，正在连的那台也掉线）。iOS
+     * `deleteServer`（AppSession.swift:1291-1296）同缺陷，双端同修。
+     * 现语义：只有删的就是当前连接/失败/断线所指那台才断连落 Demo；删别的记录
+     * 只清册（mode 与 Store 快照原样保留）。
+     */
     fun deleteServer(server: ServerConfig) {
         registry.remove(id = server.id)
+        val activeServerId = when (val m = _mode.value) {
+            is Mode.Connected -> m.server.id
+            is Mode.Connecting -> m.server.id
+            is Mode.Disconnected -> m.server.id
+            is Mode.ConnectFailed -> m.server.id
+            Mode.Demo -> null
+        }
+        if (activeServerId != server.id) return
         connection.disconnect()
         teardownStores()
         _mode.value = Mode.Demo
+    }
+
+    /**
+     * 前台恢复存活探测（2026-11-28 根修「后台回来卡正在同步会话」；iOS
+     * `probeAndRecoverIfNeeded` 同构）。
+     *
+     * 根因：进程被系统挂起后 LAN WebSocket 半开，OkHttp 的 onFailure 不回调 →
+     * `mode` 停在 Connected、`isActive` 恒 true → UI 全程「以为已连接」。
+     * **`isActive` 不能作判据**（死连接下恒 true）。故用一次带短超时的真实只读
+     * RPC 探活，失败即 reconnect() 重建链路（幂等）。
+     *
+     * @return true = 健在（不打扰）；false = 已触发重连
+     */
+    suspend fun probeAndRecoverIfNeeded(timeoutMs: Long = 5_000): Boolean {
+        if (_mode.value !is Mode.Connected) return false
+        val fields = LinkedHashMap<String, JSONValue>()
+        fields["limit"] = JSONValue.Int(1)
+        return try {
+            connection.call(
+                "zcode-agent",
+                "listSessions",
+                RPCValue.json(JSONValue.Obj(fields)),
+                timeout = timeoutMs.milliseconds,
+            )
+            true
+        } catch (_: Exception) {
+            // 超时/传输错误 = 死连接（也可能桌面真慢）：一律重连——重连幂等，
+            // 而「以为连着其实没连」是用户可见卡死
+            reconnect()
+            false
+        }
     }
 
     /** 断线重连（横幅「重试」）。 */
@@ -1730,9 +1798,6 @@ class AppSession(
     }
 
     companion object {
-        /** iOS demoDataArgument（`-ZCodeDemoData`；Android 无 Mock 装配，语义位保留）。 */
-        const val DEMO_DATA_ARGUMENT = "-ZCodeDemoData"
-
         /** E2E 状态复位开关（iOS -ZCodeE2EResetState 同名）。 */
         const val E2E_RESET_STATE_ARGUMENT = "-ZCodeE2EResetState"
 

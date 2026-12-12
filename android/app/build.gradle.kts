@@ -59,6 +59,9 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    // 描边矢量图标（真机反馈 2026-11-26「icon 图标自作主张风格不一」：emoji 字形
+    // 与 iOS SF Symbols 单色描边风格不一致——统一 Material Outlined 单色系）
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.navigation:navigation-compose:2.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.3")

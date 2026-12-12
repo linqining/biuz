@@ -1019,25 +1019,26 @@ final class ZCodeMobileLoginE2ETests: XCTestCase {
         })
         XCTAssertEqual(stub.blockedWriteCommandCount, 0, "置顶双写属元数据面，不计入直写/配置写")
 
-        // ⑤ 向上分页：进入 sess-e2e-1 只读详情 → 「加载更早消息」→ 更早页拼接（不重复）
+        // ⑤ 向上分页（2026-11-26「最近 ~200 条先行」用户裁决更新）：进入 sess-e2e-1 只读
+        // 详情 → 首帧后**自动补拉一窗更早历史**（快照尾窗 3 行先行上屏，rowsRange ≤200/页
+        // 后台补页；点按/滚顶手动入口语义不变）→ 更早页拼接（不重复）
         tapUntil(stubRow1, timeout: 12) {
             element(application, "05-composer-input").exists
         }
         XCTAssertTrue(element(application, "05-composer-input").waitForExistence(timeout: 8),
                       "应进入会话详情（连接态输入区可用）")
-        let loadOlder = element(application, "05-act-load-older")
-        XCTAssertTrue(loadOlder.waitForExistence(timeout: 10),
-                      "连接态只读详情应有向上分页入口（尾部 3 行 < 全量 6 行）")
-        loadOlder.tap()
         XCTAssertTrue(waitStaticText(containing: "更早的问题：把网关重试参数梳理一下", in: application,
-                                    timeout: 10, "loadOlder 应拼接出更早页消息"))
+                                    timeout: 10, "首帧补页应自动拼接出更早窗消息"))
         XCTAssertTrue(waitStaticText(containing: "帮我把登录超时问题定位一下", in: application,
                                     timeout: 6, "首屏尾部消息应保留（拼接不覆盖）"))
-        // 替身侧证据：分页请求应携带游标 beforeRowId=4（尾部窗最早行），首屏为无游标拉取
-        XCTAssertTrue(waitUntil(timeout: 10, "loadOlder 应向替身发起带 beforeRowId=4 的 conversationRowsRangeV4") {
+        // 替身侧证据：补页应携带游标 beforeRowId=4（尾部窗最早行），首屏为无游标拉取
+        XCTAssertTrue(waitUntil(timeout: 10, "补页应向替身发起带 beforeRowId=4 的 conversationRowsRangeV4") {
             stub.rowsRangeRequests.contains { $0.sessionId == "sess-e2e-1" && $0.beforeRowId == 4 }
                 && stub.rowsRangeRequests.contains { $0.sessionId == "sess-e2e-1" && $0.beforeRowId == nil }
         })
+        // 补页收口：替身 6 行全量并入（页 hasMore=false）→「加载更早」入口收起不形成循环
+        XCTAssertTrue(waitDisappear(element(application, "05-act-load-older"), timeout: 10,
+                                    "更早历史拉满后向上分页入口应收起"))
         XCTAssertEqual(stub.blockedWriteCommandCount, 0, "全程不应产生任何直写/配置写类命令")
     }
 
@@ -1481,11 +1482,9 @@ final class ZCodeMobileLoginE2ETests: XCTestCase {
         // 向上拼接出更早一窗：userInput / assistantText / reasoning
         //（项 4 口径更新：reasoning 不再 💭 前缀平铺，渲染为思考折叠块——折叠态仅
         // 「已深度思考」头部摘要，与 FeatureCompletionE2ETests 思考折叠用例同构）
-        let loadOlder = element(application, "05-act-load-older")
-        XCTAssertTrue(loadOlder.waitForExistence(timeout: 8), "6 行 > 首窗 3 行，应出现向上分页入口")
-        loadOlder.tap()
+        //（2026-11-26「最近 ~200 条先行」：更早窗由首帧后自动补页拼接，不再点按触发）
         XCTAssertTrue(waitStaticText(containing: "生成一份六类行渲染基线", in: application,
-                                    timeout: 10, "userInput 行应渲染用户气泡文本"))
+                                    timeout: 10, "首帧补页应自动拼接出 userInput 行（用户气泡文本）"))
         XCTAssertTrue(waitStaticText(containing: "替身助手：六类行渲染基线已就绪", in: application,
                                      timeout: 8, "assistantText 行应渲染助手文本"))
         let thinkingHead = element(application, "05-thinking-head")

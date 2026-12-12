@@ -2,11 +2,13 @@ package cn.biuz.android.app.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
@@ -15,7 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +34,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.ui.theme.BiuZAccentDim
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgCode
@@ -49,13 +57,14 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     fontSize: Float = 14f,
     codeFontSize: Float = 12f,
+    highlightQuery: String = "",
 ) {
     val blocks = remember(text) { MarkdownParser.parse(text) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> Text(
-                    text = inlineAnnotated(block.text),
+                    text = inlineAnnotated(block.text, highlightQuery),
                     style = TextStyle(
                         fontSize = (if (block.level == 1) 18f else if (block.level == 2) 16f else 14.5f).sp,
                         fontWeight = FontWeight.Bold,
@@ -65,7 +74,7 @@ fun MarkdownText(
                 )
 
                 is MdBlock.Paragraph -> Text(
-                    text = inlineAnnotated(block.text),
+                    text = inlineAnnotated(block.text, highlightQuery),
                     style = TextStyle(fontSize = fontSize.sp, lineHeight = (fontSize + 8f).sp),
                     color = BiuZText,
                 )
@@ -82,7 +91,7 @@ fun MarkdownText(
                             .background(BiuZText3),
                     )
                     Text(
-                        text = inlineAnnotated(block.text),
+                        text = inlineAnnotated(block.text, highlightQuery),
                         style = TextStyle(fontSize = fontSize.sp, lineHeight = (fontSize + 8f).sp),
                         color = BiuZText,
                         modifier = Modifier.weight(1f),
@@ -91,7 +100,7 @@ fun MarkdownText(
 
                 is MdBlock.Code -> CodeBlock(block, codeFontSize)
 
-                is MdBlock.Table -> MarkdownTable(block, codeFontSize)
+                is MdBlock.Table -> MarkdownTable(block, codeFontSize, highlightQuery)
             }
         }
     }
@@ -99,6 +108,11 @@ fun MarkdownText(
 
 @Composable
 private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(block.code) { mutableStateOf(false) }
+    val highlighted = remember(block.code, block.language) {
+        highlightCodeAnnotated(block.code, block.language)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -106,17 +120,34 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
             .background(BiuZBgCode)
             .border(1.dp, BiuZBorder, BiuZRadius.medium),
     ) {
-        block.language?.let { language ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                text = language,
-                modifier = Modifier.padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+                text = block.language.orEmpty(),
                 style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                 color = BiuZText3,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (copied) "已复制" else "复制",
+                style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                color = if (copied) BiuZAccent else BiuZText3,
+                modifier = Modifier
+                    .clip(BiuZRadius.small)
+                    .clickable {
+                        clipboard.setText(AnnotatedString(block.code))
+                        copied = true
+                    }
+                    .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs),
             )
         }
         val scroll = rememberScrollState()
         Text(
-            text = block.code,
+            text = highlighted,
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(scroll)
@@ -132,9 +163,83 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
     }
 }
 
+private val CODE_SYNTAX_KEYWORDS = mapOf(
+    "swift" to setOf("let", "var", "func", "class", "struct", "enum", "protocol", "import", "if", "else", "guard", "switch", "case", "for", "while", "return", "self", "nil", "true", "false", "try", "catch", "async", "await", "private", "public", "static"),
+    "kotlin" to setOf("val", "var", "fun", "class", "object", "interface", "enum", "data", "sealed", "if", "else", "when", "for", "while", "return", "null", "true", "false", "try", "catch", "import", "package", "suspend", "override", "private", "internal", "public"),
+    "typescript" to setOf("const", "let", "var", "function", "class", "interface", "type", "enum", "return", "if", "else", "for", "while", "switch", "case", "try", "catch", "async", "await", "import", "export", "from", "null", "undefined", "true", "false"),
+    "python" to setOf("def", "class", "import", "from", "as", "if", "elif", "else", "for", "while", "return", "try", "except", "with", "async", "await", "None", "True", "False", "lambda", "pass", "yield"),
+    "go" to setOf("func", "package", "import", "type", "struct", "interface", "var", "const", "if", "else", "for", "range", "return", "switch", "case", "defer", "go", "nil", "true", "false"),
+    "sql" to setOf("SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE", "JOIN", "LEFT", "RIGHT", "ON", "AND", "OR", "NOT", "ORDER", "BY", "GROUP", "LIMIT"),
+)
+
+private fun highlightCodeAnnotated(code: String, language: String?): AnnotatedString {
+    val lang = when (language?.trim()?.lowercase()) {
+        "kt", "kotlin" -> "kotlin"
+        "swift" -> "swift"
+        "ts", "tsx", "typescript", "js", "jsx", "javascript" -> "typescript"
+        "py", "python" -> "python"
+        "go", "golang" -> "go"
+        "sql", "sqlite", "postgres", "mysql" -> "sql"
+        else -> null
+    } ?: return AnnotatedString(code)
+    val kwSet = CODE_SYNTAX_KEYWORDS[lang].orEmpty()
+    val commentStyle = SpanStyle(color = Color(0xFF7D8590))
+    val stringStyle = SpanStyle(color = Color(0xFF2E7D32))
+    val keywordStyle = SpanStyle(color = Color(0xFFC2410C), fontWeight = FontWeight.SemiBold)
+    val numberStyle = SpanStyle(color = Color(0xFF1D4ED8))
+    return buildAnnotatedString {
+        append(code)
+        var i = 0
+        val n = code.length
+        while (i < n) {
+            val ch = code[i]
+            if (ch == '/' && i + 1 < n && code[i + 1] == '/') {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                addStyle(commentStyle, i, end)
+                i = end
+                continue
+            }
+            if (ch == '#' && lang == "python") {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                addStyle(commentStyle, i, end)
+                i = end
+                continue
+            }
+            if (ch == '"' || ch == '\'') {
+                var j = i + 1
+                while (j < n && code[j] != '\n') {
+                    if (code[j] == '\\') { j += 2; continue }
+                    if (code[j] == ch) { j += 1; break }
+                    j += 1
+                }
+                addStyle(stringStyle, i, j.coerceAtMost(n))
+                i = j
+                continue
+            }
+            if (ch.isDigit() && (i == 0 || (!code[i - 1].isLetterOrDigit() && code[i - 1] != '_'))) {
+                var j = i
+                while (j < n && (code[j].isDigit() || code[j] == '.' || code[j] == '_')) j += 1
+                addStyle(numberStyle, i, j)
+                i = j
+                continue
+            }
+            if (ch.isLetter() || ch == '_') {
+                var j = i + 1
+                while (j < n && (code[j].isLetterOrDigit() || code[j] == '_')) j += 1
+                val word = code.substring(i, j)
+                val hit = if (lang == "sql") word.uppercase() in kwSet else word in kwSet
+                if (hit) addStyle(keywordStyle, i, j)
+                i = j
+                continue
+            }
+            i += 1
+        }
+    }
+}
+
 /** 管道表格：表头强调底色 + 行分隔线 + 单列滚动容器（列对齐与 iOS MarkdownTableView 同构）。 */
 @Composable
-private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float) {
+private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float, highlightQuery: String = "") {
     val scroll = rememberScrollState()
     Column(
         modifier = Modifier
@@ -152,7 +257,7 @@ private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float) {
             ) {
                 block.header.forEach { cell ->
                     Text(
-                        text = inlineAnnotated(cell),
+                        text = inlineAnnotated(cell, highlightQuery),
                         style = TextStyle(
                             fontSize = cellFontSize.sp,
                             fontFamily = FontFamily.Monospace,
@@ -170,7 +275,7 @@ private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float) {
                 ) {
                     row.forEach { cell ->
                         Text(
-                            text = inlineAnnotated(cell),
+                            text = inlineAnnotated(cell, highlightQuery),
                             style = TextStyle(fontSize = cellFontSize.sp, fontFamily = FontFamily.Monospace),
                             color = BiuZText2,
                         )
@@ -183,16 +288,59 @@ private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float) {
 
 private val CODE_BG = Color(0x14FFFFFF)
 
+fun plainHighlightedAnnotated(
+    text: String,
+    highlightQuery: String,
+    highlightBackground: Color = BiuZAccentDim,
+): AnnotatedString {
+    val q = highlightQuery.trim()
+    if (q.isEmpty() || text.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        appendHighlightedSegment(text, q, highlightBackground)
+    }
+}
+
+private fun AnnotatedString.Builder.appendHighlightedSegment(
+    segment: String,
+    query: String,
+    highlightBackground: Color,
+) {
+    if (query.isEmpty() || segment.isEmpty()) {
+        append(segment)
+        return
+    }
+    var cursor = 0
+    while (cursor < segment.length) {
+        val hit = segment.indexOf(query, startIndex = cursor, ignoreCase = true)
+        if (hit < 0) {
+            append(segment.substring(cursor))
+            break
+        }
+        if (hit > cursor) {
+            append(segment.substring(cursor, hit))
+        }
+        pushStyle(SpanStyle(background = highlightBackground))
+        append(segment.substring(hit, hit + query.length))
+        pop()
+        cursor = hit + query.length
+    }
+}
+
 /**
  * 行内标记 → AnnotatedString：`**粗体**` 与 `` `行内代码` ``（iOS `inline(_:)` 同口径扫描）。
  * 未闭合标记按字面量保留（流式半截文本不吞字符）。
  */
-fun inlineAnnotated(text: String): AnnotatedString = buildAnnotatedString {
+fun inlineAnnotated(
+    text: String,
+    highlightQuery: String = "",
+    highlightBackground: Color = BiuZAccentDim,
+): AnnotatedString = buildAnnotatedString {
+    val q = highlightQuery.trim()
     var index = 0
     val buffer = StringBuilder()
     fun flush() {
         if (buffer.isNotEmpty()) {
-            append(buffer.toString())
+            appendHighlightedSegment(buffer.toString(), q, highlightBackground)
             buffer.clear()
         }
     }
@@ -207,7 +355,7 @@ fun inlineAnnotated(text: String): AnnotatedString = buildAnnotatedString {
                 } else {
                     flush()
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                    append(text.substring(index + 2, close))
+                    appendHighlightedSegment(text.substring(index + 2, close), q, highlightBackground)
                     pop()
                     index = close + 2
                 }
@@ -221,7 +369,7 @@ fun inlineAnnotated(text: String): AnnotatedString = buildAnnotatedString {
                 } else {
                     flush()
                     pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
-                    append(text.substring(index + 1, close))
+                    appendHighlightedSegment(text.substring(index + 1, close), q, highlightBackground)
                     pop()
                     index = close + 1
                 }
@@ -235,7 +383,7 @@ fun inlineAnnotated(text: String): AnnotatedString = buildAnnotatedString {
                 } else {
                     flush()
                     pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = CODE_BG))
-                    append(text.substring(index + 1, close))
+                    appendHighlightedSegment(text.substring(index + 1, close), q, highlightBackground)
                     pop()
                     index = close + 1
                 }

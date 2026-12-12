@@ -405,7 +405,7 @@ struct BotManagementView: View {
             VStack(alignment: .leading, spacing: T.sp2) {
                 if let notice = store.actionNotice {
                     Text(notice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(T.accentText)
                         .padding(.horizontal, 2)
                         .accessibilityIdentifier("12-bot-notice")
@@ -422,7 +422,7 @@ struct BotManagementView: View {
                         .font(.system(size: 12))
                         .foregroundColor(T.text3)
                     Text("新建 Bot 请在桌面端 Bots 面板完成，创建后自动同步到此处")
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -439,7 +439,7 @@ struct BotManagementView: View {
                     .accessibilityIdentifier("12-bot-row-\(bot.id)")
                 }
                 Text("绑定、解绑与生命周期操作由桌面端代执行；仅管理 Bot 配置与凭据，不写入本机文件。")
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .lineSpacing(3)
                     .padding(.top, T.sp2)
@@ -466,7 +466,7 @@ struct BotManagementView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: T.sp1) {
                     Text(bot.name)
-                        .font(T.font(14.5, .semibold))
+                        .font(T.font(15, .semibold))
                         .foregroundColor(T.text)
                         .lineLimit(1)
                     if !bot.enabled {
@@ -476,7 +476,7 @@ struct BotManagementView: View {
                     Text(bot.isBound
                          ? String(localized: "\(bot.providerLabel) · 已绑定 \(bot.displayName ?? bot.providerUserId ?? "")")
                          : String(localized: "\(bot.providerLabel) · 未绑定") + (bot.hasCredential ? String(localized: " · 凭据已配置") : String(localized: " · 未配置凭据")))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
@@ -500,7 +500,7 @@ struct BotManagementView: View {
                 HStack(spacing: 4) {
                     Circle().fill(runtime.tint).frame(width: 6, height: 6)
                     Text(runtime.statusLabel)
-                        .font(T.font(10.5, .medium))
+                        .font(T.font(11, .medium))
                         .foregroundColor(runtime.status == "error" ? T.red : T.text3)
                 }
             }
@@ -576,7 +576,7 @@ struct BotDetailView: View {
                 }
                 if let notice = store.actionNotice {
                     Text(notice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(T.accentText)
                         .accessibilityIdentifier("12-bot-notice")
                 }
@@ -618,9 +618,9 @@ struct BotDetailView: View {
                     .background(T.accentDim)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(bot.name).font(T.font(15.5, .bold)).foregroundColor(T.text)
+                    Text(bot.name).font(T.font(15, .bold)).foregroundColor(T.text)
                     Text("\(bot.providerLabel) · \(bot.id)")
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -759,7 +759,7 @@ struct BotDetailView: View {
                 }
             } else {
                 Text("尚未绑定聊天用户；生成绑定码后在 IM 里向 Bot 发送绑定命令完成配对。")
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text2)
                     .lineSpacing(3)
             }
@@ -806,19 +806,19 @@ struct BotDetailView: View {
                             .font(.system(size: 11))
                             .foregroundColor(T.orange)
                         Text("绑定码已过期，点击「重新生成绑定码」续码")
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.orange)
                     }
                     .accessibilityIdentifier("12-bot-code-expired")
                 } else {
                     HStack(alignment: .firstTextBaseline, spacing: T.sp2) {
                         Text(code.code)
-                            .font(T.mono(26, .bold))
+                            .font(.system(size: 26, weight: .bold, design: .monospaced))
                             .foregroundColor(T.text)
                             .accessibilityIdentifier("12-bot-code")
                         Spacer()
                         Text("\(code.remainingSeconds)s")
-                            .font(T.mono(11.5))
+                            .font(T.mono(12))
                             .foregroundColor(code.remainingSeconds <= 10 ? T.orange : T.text3)
                     }
                     ThinProgressBar(
@@ -838,7 +838,7 @@ struct BotDetailView: View {
                     }
                     .accessibilityIdentifier("12-bot-act-copy-bind")
                     Text(String(localized: "在聊天软件私聊该 Bot 发送此命令，即完成账号绑定（有效期 \(code.ttlMs / 1000) 秒）"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
             }
@@ -868,11 +868,11 @@ struct BotDetailView: View {
                         .frame(width: 22)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(state.workspaceName)
-                            .font(T.font(12.5, .medium))
+                            .font(T.font(13, .medium))
                             .foregroundColor(T.text)
                             .lineLimit(1)
                         Text(state.activeTaskId.map { "进行中 · \($0)" } ?? (state.mode.map { "模式 \($0)" } ?? "空闲"))
-                            .font(T.mono(10.5))
+                            .font(T.mono(11))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
@@ -881,7 +881,7 @@ struct BotDetailView: View {
                         confirmKind = .resetState(state.id)
                     } label: {
                         Text("清退")
-                            .font(T.font(11.5, .semibold))
+                            .font(T.font(12, .semibold))
                             .foregroundColor(T.orange)
                             .padding(.horizontal, T.sp2)
                             .frame(minHeight: 44)
@@ -891,7 +891,7 @@ struct BotDetailView: View {
                 }
             }
             Text("清退后该工作区的 Bot 上下文（草稿/待审批）被重置，用户需重新绑定会话。")
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
         }
         .card()
@@ -929,11 +929,11 @@ struct BotDetailView: View {
                         .foregroundColor(outcome.ok ? T.accentText : T.red)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(outcome.ok ? "测试通过" : "测试失败")
-                            .font(T.font(12.5, .semibold))
+                            .font(T.font(13, .semibold))
                             .foregroundColor(outcome.ok ? T.accentText : T.red)
                         if !outcome.message.isEmpty {
                             Text(outcome.message)
-                                .font(T.mono(10.5))
+                                .font(T.mono(11))
                                 .foregroundColor(T.text3)
                                 .lineSpacing(2)
                         }
@@ -977,7 +977,7 @@ struct BotDetailView: View {
             }
             .accessibilityIdentifier("12-bot-act-delete")
             Text("删除后桌面端 listBots 不再返回该 Bot；移除密钥仅清凭据并回未配置态，Bot 配置保留。")
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
                 .lineSpacing(3)
         }

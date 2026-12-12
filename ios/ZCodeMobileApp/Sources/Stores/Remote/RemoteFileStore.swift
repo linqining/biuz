@@ -31,6 +31,8 @@ actor RemoteFileStore: @preconcurrency FileStore {
     private var lastGoodChanges: [String: [DiffFile]] = [:]
     /// 最近一次变更拉取失败文案（键：unstaged/staged/session；nil=成功）
     private var changesFailure: [String: String] = [:]
+    /// branch comparison 标签缓存
+    private var lastBranchComparisonLabel: String?
     /// 最近一次 readTextFile 失败文案（nil=成功；预览页空内容三态判定用）
     private var textReadFailure: String?
 
@@ -250,6 +252,43 @@ actor RemoteFileStore: @preconcurrency FileStore {
         }
     }
 
+    // MARK: 图片预览（file.readMediaPreview：Read 工具图片的唯一可取通道）
+
+    /// 按绝对路径读图片字节。
+    ///
+    /// 【实证·上游仓 `packages/services/src/file/file.ts:36` + `fileService.ts:622-637`】
+    /// `{path, maxBytes?}` → `{path, mediaType, dataBase64, totalBytes}`；默认上限 4MiB、
+    /// 最大 8MiB（超限服务端抛 `File is too large to preview`）。手机白名单已放行 File
+    /// 通道（`windowHostAttachmentRpcPolicy.ts:22`），故中继/局域网都可直调。
+    ///
+    /// 为什么需要它：Read 工具读图时行里只有占位文本（CLI 把 image block 拍平成
+    /// `[Attached image/png: Read image]`，字节落 artifact 但 v4 投影不带进 toolCall 行）
+    /// ——这是用户截图那条路径唯一能拿到图片本体的办法。
+    func mediaPreview(path: String) async -> FileMediaPreview? {
+        guard let connection else { return nil }
+        let arg = RPCValue.jsonObject { builder in
+            builder.set("path", path)
+        }
+        do {
+            let result = try await connection.call("file", "readMediaPreview", arg)
+            guard let dict = result.jsonValue?.objectValue,
+                  let mediaType = dict["mediaType"]?.stringValue,
+                  let dataBase64 = dict["dataBase64"]?.stringValue,
+                  !dataBase64.isEmpty else {
+                // 结构不符/空字节：如实返回 nil（UI 不渲染图片块，不伪装成功）
+                return nil
+            }
+            return FileMediaPreview(
+                path: dict["path"]?.stringValue ?? path,
+                mediaType: mediaType,
+                dataBase64: dataBase64,
+                totalBytes: dict["totalBytes"]?.intValue ?? 0)
+        } catch {
+            // 超限/不存在/通道不可用：一律 nil（调用方按「无图」处理，不阻断工具卡）
+            return nil
+        }
+    }
+
     // MARK: 文件内容（readTextFile 有界读：offset/length + totalBytes 截断判定）
 
     func content(of path: String) async -> String {
@@ -362,6 +401,57 @@ actor RemoteFileStore: @preconcurrency FileStore {
             return lastGoodChanges[sourceId] ?? []
         }
         await refreshGit()
+        if sourceId == "branch" {
+            let arg = RPCValue.jsonObject { builder in
+                builder.set("workspacePath", workspace.path)
+            }
+            for attempt in 0..<2 {
+                do {
+                    let result = try await connection.call("git", "getBranchComparison", arg)
+                    guard let dict = result.jsonValue?.objectValue else {
+                        throw RPCError(message: String(localized: "getBranchComparison 回执非对象"), name: "badReply")
+                    }
+                    let baseRef = dict["baseRef"]?.stringValue ?? ""
+                    let headRef = dict["headRef"]?.stringValue ?? ""
+                    let label = dict["comparisonLabel"]?.stringValue
+                        ?? (!baseRef.isEmpty && !headRef.isEmpty ? "\(baseRef) → \(headRef)" : nil)
+                    lastBranchComparisonLabel = label
+                    let changes = dict["changes"]?.arrayValue ?? []
+                    var files: [DiffFile] = []
+                    for change in changes.prefix(20) {
+                        guard let item = change.objectValue,
+                              let path = item["path"]?.stringValue else { continue }
+                        let displayPath = item["repoRelativePath"]?.stringValue ?? path
+                        var lines: [DiffLine] = []
+                        var added = item["added"]?.intValue ?? 0
+                        var removed = item["removed"]?.intValue ?? 0
+                        if let patch = await fetchPatch(path: path, sourceId: "branch") {
+                            lines = Self.parsePatch(patch)
+                            added = max(added, lines.filter { $0.kind == .add }.count)
+                            removed = max(removed, lines.filter { $0.kind == .del }.count)
+                        }
+                        files.append(DiffFile(
+                            id: displayPath,
+                            path: displayPath,
+                            language: Self.language(for: displayPath),
+                            added: added,
+                            removed: removed,
+                            lines: lines,
+                            stagePath: path))
+                    }
+                    lastGoodChanges["branch"] = files
+                    changesFailure["branch"] = nil
+                    return files
+                } catch {
+                    guard attempt == 0 else {
+                        changesFailure["branch"] = Self.readFailureText(command: "git.getBranchComparison", error: error)
+                        return lastGoodChanges["branch"] ?? []
+                    }
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                }
+            }
+            return lastGoodChanges["branch"] ?? []
+        }
         let arg = RPCValue.jsonObject { builder in
             builder.set("workspacePath", workspace.path)
             builder.set("sourceId", sourceId)
@@ -445,9 +535,15 @@ actor RemoteFileStore: @preconcurrency FileStore {
     /// 不满足 witness 匹配，会被存在类型分派到协议默认实现而静默失效）。
     func sessionDiffFiles(sessionId: String) async -> [DiffFile] {
         guard let connection, !sessionId.isEmpty else { return [] }
+        guard let targetRow = await conversationStore?.conversationLatestTurnTarget(for: sessionId) else {
+            return lastGoodChanges["session:\(sessionId)"] ?? []
+        }
         var builder = JSONObjectBuilder()
         builder.set("sessionId", sessionId)
-        builder.set("target", .object(["sessionId": .string(sessionId)]))
+        builder.set("target", .object([
+            "rowId": .int(targetRow.rowId),
+            "entityId": .string(targetRow.entityId),
+        ]))
         let base = await conversationStore?.conversationBaseWatermark(for: sessionId)
             ?? (revision: 0, logEpoch: "0")
         builder.set("baseRevision", base.revision)
@@ -825,6 +921,32 @@ actor RemoteFileStore: @preconcurrency FileStore {
             return GitCommitOutcome(
                 hash: nil,
                 errorMessage: Self.writeFailureText(command: "commit", error: error))
+        }
+    }
+
+    func branchComparisonLabel() async -> String? {
+        lastBranchComparisonLabel
+    }
+
+    /// git.push {workspacePath}：推送当前分支到远端（ZCode git.ts GitPushRequest）。
+    func gitPush() async -> GitPushOutcome {
+        guard let connection else {
+            return GitPushOutcome(target: nil, errorMessage: String(localized: "未连接桌面端"))
+        }
+        var builder = JSONObjectBuilder()
+        builder.set("workspacePath", workspace.path)
+        do {
+            let result = try await connection.call("git", "push", .json(.object(builder.fields)))
+            let dict = result.jsonValue?.objectValue
+            let target = dict?["trackingBranchName"]?.stringValue
+                ?? dict?["branchName"]?.stringValue
+                ?? dict?["remoteName"]?.stringValue
+            return GitPushOutcome(target: target, errorMessage: nil)
+        } catch {
+            gitWriteDiag(command: "push", detail: "workspace", error: error)
+            return GitPushOutcome(
+                target: nil,
+                errorMessage: Self.writeFailureText(command: "push", error: error))
         }
     }
 

@@ -192,7 +192,7 @@ struct ConnectingView: View {
                     .font(T.font(13, state.phase == .pending ? .medium : .semibold))
                     .foregroundColor(state.phase == .pending ? T.text3 : T.text)
                 Text(detail)
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -201,10 +201,10 @@ struct ConnectingView: View {
             // 运行 meta（R5）：技术细节仅开发者模式（普通态运行中只给省略号）
             if !state.meta.isEmpty, appSettings.effectiveDeveloperMode {
                 Text(state.meta)
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
             } else if state.phase == .running {
-                Text("…").font(T.mono(10.5)).foregroundColor(T.text3)
+                Text("…").font(T.mono(11)).foregroundColor(T.text3)
             }
         }
         .padding(.horizontal, 14)
@@ -219,7 +219,7 @@ struct ConnectingView: View {
                     .font(.system(size: 12))
                     .foregroundColor(T.text3)
                 Text("connect.log")
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                 Spacer()
                 SpinnerView(size: 12)
@@ -313,7 +313,7 @@ struct ConnectFailureView: View {
                             comparisonList
                             deleteButton
                             Text(String(localized: "令牌随桌面进程存活 · 删除将同时清除 Keychain 中的令牌\n请仅在可信局域网使用 · wss:// 需自备反向代理"))
-                                .font(T.font(10.5))
+                                .font(T.font(11))
                                 .foregroundColor(T.text3)
                                 .multilineTextAlignment(.center)
                                 .lineSpacing(3)
@@ -367,7 +367,7 @@ struct ConnectFailureView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 13))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(error.headline)
-                        .font(T.font(15.5, .bold))
+                        .font(T.font(15, .bold))
                         .foregroundColor(T.text)
                     // R5 去技术化：codeLine / token= 掩码行仅开发者模式（普通态 =
                     // headline + 说明文字，错误原文在诊断导出可查）
@@ -383,7 +383,7 @@ struct ConnectFailureView: View {
                                 .accessibilityIdentifier("l3-err-code")
                             if !server.token.isEmpty {
                                 Text("token=\(OAuthCredentialStore.mask(server.token))")
-                                    .font(T.mono(10.5))
+                                    .font(T.mono(11))
                                     .foregroundColor(T.text3)
                             }
                         }
@@ -391,7 +391,7 @@ struct ConnectFailureView: View {
                 }
             }
             Text(explanation)
-                .font(T.font(12.5))
+                .font(T.font(13))
                 .foregroundColor(T.text2)
                 .lineSpacing(3)
         }
@@ -484,7 +484,7 @@ struct ConnectFailureView: View {
     private func secondaryButton(title: String, icon: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(T.font(13.5, .semibold))
+                .font(T.font(14, .semibold))
                 .foregroundColor(T.text)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
@@ -526,7 +526,7 @@ struct ConnectFailureView: View {
                 .background(T.bgElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(T.font(13.5, .semibold)).foregroundColor(T.text)
+                Text(title).font(T.font(14, .semibold)).foregroundColor(T.text)
                 Text(detail)
                     .font(T.font(11))
                     .foregroundColor(T.text3)
@@ -544,7 +544,7 @@ struct ConnectFailureView: View {
             showDeleteConfirm = true
         } label: {
             Label(String(localized: "删除此服务器"), systemImage: "trash")
-                .font(T.font(13.5, .semibold))
+                .font(T.font(14, .semibold))
                 .foregroundColor(T.red)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.redLine, lineWidth: 1))

@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import PDFKit
 import SwiftUI
 
 /// 消息视图路由：用户气泡 / Agent 正文 / 工具卡 / todo 卡 / 提问卡
@@ -24,6 +25,10 @@ struct MessageView: View {
     var onEditResend: ((String) async -> String?)? = nil
     /// fork 会话派生（web 完成态 assistant 行同口径；nil = 不渲染死入口）
     var onFork: (() async -> Void)? = nil
+    /// 是否回合内最后一条 assistantText（web `item.latest` 同义，ConversationTurnGroup
+    /// .tsx:781 `hideAssistantActions={!item.latest}`）：**一轮对用户是一个回复**，
+    /// 赞/踩/Fork 只挂轮尾段。2026-11-28 用户「多出几个点赞的行」——此前逐条都渲染。
+    var isLatestAssistantInTurn: Bool = true
     /// 引用到当前输入框（划词菜单；nil = 不渲染入口）
     var onQuoteToComposer: (() -> Void)? = nil
     /// 在新会话询问（划词派生；nil = 不渲染入口）
@@ -35,12 +40,22 @@ struct MessageView: View {
     var onOpenWorkflowRun: (() -> Void)? = nil
     /// 完成卡产物点按 → 内容详情（宿主接线 sheet；nil = 点按无响应不渲染手势力）
     var onOpenWorkflowArtifact: ((WorkflowCompletionArtifact) -> Void)? = nil
+    /// 动作行延迟到回合尾渲染（TurnSection 同位；true 时隐藏行内 MessageFeedbackRow/ChangeSummaryBar）
+    var deferActions: Bool = false
+    /// 轮维度文件变更明细拉取（conversationFileChangesV4）
+    var onLoadTurnFileChanges: (() async throws -> [TurnFileChangeItem])? = nil
+    /// 搜索关键词高亮（G3 对齐）
+    var searchHighlight: String = ""
+    /// forkNotice 时间轴分隔点按跳父会话（nil = 只读不可点）
+    var onOpenParentSession: ((String) -> Void)? = nil
+
+    static func parsedRowId(_ messageID: String) -> Int? {
+        guard messageID.hasPrefix("row-") else { return nil }
+        return Int(messageID.dropFirst(4))
+    }
 
     /// 消息行 rowId（id 形如 "row-<n>"，G-015 retryTurn 游标之一）
-    private var rowId: Int? {
-        guard message.id.hasPrefix("row-") else { return nil }
-        return Int(message.id.dropFirst(4))
-    }
+    private var rowId: Int? { Self.parsedRowId(message.id) }
 
     /// 编辑重发门槛（retryTurn「游标缺失不渲染入口」同纪律）：回调接线（连接态）
     /// + 行合成消息（rowId 可解析）+ 行元数据游标在场
@@ -57,7 +72,10 @@ struct MessageView: View {
     @State private var showEditResend = false
 
     var body: some View {
-        switch message.role {
+        if let marker = message.timelineMarker, marker.isVisible {
+            TimelineMarkerRowView(marker: marker, onOpenParentSession: onOpenParentSession)
+        } else {
+            switch message.role {
         case .user:
             // 桌面口径：用户消息附件位于气泡上方、右对齐（FlexibleFlow 行对齐 trailing；
             // 外层 frame 对恒定占满宽度的 Layout 无效——根因是 flow 行对齐）
@@ -111,7 +129,8 @@ struct MessageView: View {
                         AgentAvatar(size: 22)
                         MarkdownMessageBody(
                             text: genUiProjection.visible,
-                            streaming: message.status == .streaming)
+                            streaming: message.status == .streaming,
+                            searchHighlight: searchHighlight)
                     }
                     .contextMenu {
                         if onQuoteToComposer != nil {
@@ -163,13 +182,17 @@ struct MessageView: View {
                         // 消息流占位结构里，只是不渲染卡面——与 web ToolPresentation
                         // return null 同为「整块不渲染」口径）
                     } else {
-                        ToolCallCardView(call: call) { action in
-                            // G-015：失败工具卡重试 → retryTurn（rowId 来自行合成 id，
-                            // entityId 由卡片渲染门槛保证在场）
-                            if action == "retry", let rowId, call.entityId != nil {
-                                onRetryToolCall(call, rowId)
-                            }
-                        }
+                        ToolCallCardView(
+                            call: call,
+                            onAction: { action in
+                                // G-015：失败工具卡重试 → retryTurn（rowId 来自行合成 id，
+                                // entityId 由卡片渲染门槛保证在场）
+                                if action == "retry", let rowId, call.entityId != nil {
+                                    onRetryToolCall(call, rowId)
+                                }
+                            },
+                            attachmentRefs: message.attachments,
+                            sessionID: sessionID)
                     }
                 }
                 if let todos = message.todos, showTodosInStream {
@@ -190,13 +213,25 @@ struct MessageView: View {
                 // artifact/state-todos 等合成消息 rowKind ≠ assistantText 天然排除；
                 // 游标缺失/非连接态不渲染；流式首帧行空文本不渲染，文本抵达随重建出现）
                 } // else（unreadable 兜底）闭合
-                if let onFeedback, message.rowKind == "assistantText",
+                if !deferActions, isLatestAssistantInTurn,
+                   let changes = message.turnChanges, changes.files > 0 {
+                    MessageChangeSummaryBar(turnChanges: changes, onLoad: onLoadTurnFileChanges)
+                }
+                if !deferActions,
+                   let onFeedback, message.rowKind == "assistantText",
+                   isLatestAssistantInTurn,
                    rowId != nil, message.entityId != nil, !message.text.isEmpty {
-                    MessageFeedbackRow(state: feedbackState, onAction: { value in
-                        await onFeedback(value)
-                    }, onFork: onFork)
+                    MessageFeedbackRow(
+                        state: feedbackState,
+                        onAction: { value in
+                            await onFeedback(value)
+                        },
+                        onFork: onFork,
+                        copyText: message.text,
+                        timestamp: message.timestamp)
                 }
             }
+        }
         }
     }
 
@@ -204,7 +239,7 @@ struct MessageView: View {
     /// 「复制文本」恒复制 message.text 原文——剥离仅影响展示不改数据）
     @ViewBuilder
     private func userBubble(_ displayText: String) -> some View {
-        UserBubble(text: displayText)
+        UserBubble(text: displayText, highlight: searchHighlight)
             .contextMenu {
                 if canEditResend {
                     Button {
@@ -234,13 +269,39 @@ struct MessageFeedbackRow: View {
     let onAction: (Bool?) async -> String?
     /// fork 会话派生（web 完成态 assistant 行同口径；nil = 不渲染）
     var onFork: (() async -> Void)? = nil
+    /// 助手正文复制与时间戳（web 轮尾动作条同位）
+    var copyText: String? = nil
+    var timestamp: Date? = nil
 
+    @State private var copied = false
     @State private var failure: String?
     @State private var failureClear: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: T.sp1) {
+                if let copyText, !copyText.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = copyText
+                        copied = true
+                        Task {
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            await MainActor.run { copied = false }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 11))
+                            Text(copied ? String(localized: "已复制") : String(localized: "复制"))
+                                .font(T.font(11, .medium))
+                        }
+                        .foregroundColor(copied ? T.accentText : T.text3)
+                        .padding(.horizontal, T.sp2)
+                        .frame(minHeight: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("05-feedback-copy")
+                }
                 feedbackButton(
                     icon: "hand.thumbsup", selected: state == true, value: true,
                     identifier: "05-feedback-like")
@@ -254,7 +315,7 @@ struct MessageFeedbackRow: View {
                         HStack(spacing: 2) {
                             Image(systemName: "arrow.triangle.branch")
                                 .font(.system(size: 11))
-                            Text(String(localized: "Fork")).font(T.font(10.5, .semibold))
+                            Text(String(localized: "Fork")).font(T.font(11, .semibold))
                         }
                         .foregroundColor(T.text2)
                         .padding(.horizontal, T.sp2)
@@ -265,12 +326,18 @@ struct MessageFeedbackRow: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("05-feedback-fork")
                 }
+                if let timestamp {
+                    Text(Self.formatTime(timestamp))
+                        .font(T.font(11))
+                        .foregroundColor(T.text3)
+                        .padding(.leading, T.sp1)
+                }
                 Spacer(minLength: 0)
             }
             .padding(.top, -6) // 44pt 热区外扩后收紧行距（低调行不与正文拉开大空档）
             if let failure {
                 Text(failure)
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.orange)
                     .accessibilityIdentifier("05-feedback-failure")
             }
@@ -302,6 +369,99 @@ struct MessageFeedbackRow: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
         .accessibilityHint(selected ? String(localized: "再点一次取消反馈") : String(localized: "反馈这条回复"))
+    }
+
+    private static func formatTime(_ date: Date) -> String {
+        let cal = Calendar.current
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "zh_CN")
+        fmt.dateFormat = cal.isDateInToday(date) ? "HH:mm" : "M月d日 HH:mm"
+        return fmt.string(from: date)
+    }
+}
+
+/// v4 timelineMarker 时间轴分隔行（compact / modelChange / goalVerify / forkNotice）。
+struct TimelineMarkerRowView: View {
+    let marker: TimelineMarkerInfo
+    var onOpenParentSession: ((String) -> Void)? = nil
+
+    private var descriptor: (icon: String, label: String, running: Bool, clickableParent: String?) {
+        switch marker.type {
+        case "compact":
+            let running = marker.status == "running"
+            let auto = marker.origin == "auto"
+            let text: String
+            switch marker.status {
+            case "running": text = String(localized: "正在压缩上下文…")
+            case "noop": text = String(localized: "上下文无需压缩")
+            case "cancelled": text = String(localized: "已中断上下文压缩")
+            case "failed": text = String(localized: "上下文压缩失败")
+            default:
+                text = auto
+                    ? String(localized: "已自动压缩上下文")
+                    : String(localized: "已压缩上下文")
+            }
+            return ("arrow.trianglehead.2.clockwise", text, running, nil)
+        case "modelChange":
+            let to = marker.toModel ?? marker.toProvider ?? ""
+            let text: String
+            if marker.fromProvider == nil || marker.fromModel == nil {
+                text = String(localized: "正在使用 \(to)")
+            } else {
+                text = String(localized: "模型已切换 \(marker.fromModel ?? "") → \(to)")
+            }
+            return ("arrow.left.arrow.right", text, false, nil)
+        case "goalVerify":
+            let statusText: String
+            switch marker.status {
+            case "running": statusText = String(localized: "目标校验中")
+            case "pass": statusText = String(localized: "目标已完成")
+            default: statusText = String(localized: "目标未完成")
+            }
+            let text: String
+            if let iter = marker.iteration {
+                text = String(localized: "第 \(iter) 次迭代 · \(statusText)")
+            } else {
+                text = statusText
+            }
+            return ("target", text, marker.status == "running", nil)
+        default:
+            let parentId = marker.parentSessionId?.isEmpty == false ? marker.parentSessionId : nil
+            return ("arrow.triangle.branch", String(localized: "从对话中派生"), false, parentId)
+        }
+    }
+
+    var body: some View {
+        let info = descriptor
+        HStack(spacing: T.sp2) {
+            Rectangle().fill(T.border).frame(height: 1)
+            HStack(spacing: 4) {
+                Image(systemName: info.icon)
+                    .font(.system(size: 10))
+                Text(info.label)
+                    .font(T.font(11))
+                    .lineLimit(1)
+                if info.running {
+                    ProgressView().scaleEffect(0.6)
+                }
+                if info.clickableParent != nil, onOpenParentSession != nil {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+            }
+            .foregroundColor(info.clickableParent != nil && onOpenParentSession != nil ? T.accentText : T.text3)
+            .fixedSize(horizontal: true, vertical: false)
+            Rectangle().fill(T.border).frame(height: 1)
+        }
+        .padding(.vertical, T.sp1)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let parentId = info.clickableParent {
+                onOpenParentSession?(parentId)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("05-timeline-marker-\(marker.type)")
     }
 }
 
@@ -353,7 +513,7 @@ struct EditResendSheet: View {
             .padding(.horizontal, T.sp4)
 
             TextField(String(localized: "消息内容"), text: $text, axis: .vertical)
-                .font(T.font(14.5))
+                .font(T.font(15))
                 .foregroundColor(T.text)
                 .lineSpacing(4)
                 .lineLimit(3...10)
@@ -370,7 +530,7 @@ struct EditResendSheet: View {
                     .font(.system(size: 11))
                     .foregroundColor(T.orange)
                 Text("重发将把对话回退到这条消息之前（rewind），它之后的所有回复会被替换，不可撤销。")
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -379,7 +539,7 @@ struct EditResendSheet: View {
 
             if let failure {
                 Text(failure)
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, T.sp4)
@@ -451,6 +611,7 @@ struct EditResendSheet: View {
 /// 用户右侧气泡（渐变底）
 struct UserBubble: View {
     let text: String
+    var highlight: String = ""
 
     /// 超长粘贴截断（用户 2026-10-06「消息太大要想办法处理」）：> 6k 字先截断，
     /// 「展开全部」按需全文——巨幅粘贴块渲染是滚动卡顿源之一
@@ -461,16 +622,17 @@ struct UserBubble: View {
         HStack {
             Spacer(minLength: 56)
             VStack(alignment: .leading, spacing: 6) {
-                Text(expanded || text.count <= Self.displayLimit
-                     ? text : String(text.prefix(Self.displayLimit)) + "…")
-                    .font(T.font(14.5))
+                let shownText = expanded || text.count <= Self.displayLimit
+                    ? text : String(text.prefix(Self.displayLimit)) + "…"
+                TinyMarkdown.highlightedSegment(shownText, highlight: highlight)
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                     .lineSpacing(4)
                 if text.count > Self.displayLimit {
                     Button(expanded ? String(localized: "收起") : String(localized: "展开全部（\(text.count) 字）")) {
                         withAnimation { expanded.toggle() }
                     }
-                    .font(T.font(11.5, .semibold))
+                    .font(T.font(12, .semibold))
                     .foregroundColor(T.accentText)
                 }
             }
@@ -625,7 +787,7 @@ struct UserSelectionCardView: View {
                         .font(T.font(13, .semibold))
                         .foregroundColor(T.text)
                     Text(selections[0].text)
-                        .font(T.font(12.5))
+                        .font(T.font(13))
                         .foregroundColor(T.text3)
                         .lineLimit(2)
                 }
@@ -668,11 +830,11 @@ struct UserSelectionDetailSheet: View {
                                 .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(selection.text)
-                                    .font(T.font(13.5))
+                                    .font(T.font(14))
                                     .foregroundColor(T.text)
                                     .textSelection(.enabled)
                                 Text(selection.path ?? String(localized: "对话引用"))
-                                    .font(T.font(11.5))
+                                    .font(T.font(12))
                                     .foregroundColor(T.text3)
                                     .lineLimit(2)
                             }
@@ -924,6 +1086,7 @@ struct PlanToolCallSheet: View {
 struct MarkdownMessageBody: View {
     let text: String
     var streaming: Bool = false
+    var searchHighlight: String = ""
 
     /// 超长消息截断（同 UserBubble）：> 6k 字先截断再进 markdown 解析——巨幅
     /// tool 输出/日志块的解析与渲染曾致列表卡顿；流式中不截断（光标语义优先）
@@ -938,13 +1101,13 @@ struct MarkdownMessageBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
             ForEach(TinyMarkdown.parse(displayText)) { block in
-                MarkdownBlockView(block: block)
+                MarkdownBlockView(block: block, searchHighlight: searchHighlight)
             }
             if text.count > Self.displayLimit, !streaming {
                 Button(expanded ? String(localized: "收起") : String(localized: "展开全部（\(text.count) 字）")) {
                     withAnimation { expanded.toggle() }
                 }
-                .font(T.font(11.5, .semibold))
+                .font(T.font(12, .semibold))
                 .foregroundColor(T.accentText)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -961,8 +1124,51 @@ struct MarkdownMessageBody: View {
 struct ToolCallCardView: View {
     let call: ToolCall
     var onAction: (String) -> Void = { _ in }
+    /// 行附件 refs（toolCallRowMessage 提取的 tool-result artifact ref）——
+    /// 卡内缩略图走 attachmentReadV4 活链路（真机 diag 实证字节可读）；
+    /// mediaPreview 路径通道（pathImages）降为 refs 空时的第二序。
+    var attachmentRefs: [String] = []
+    /// 所属会话（attachmentReadV4 的 sessionId 入参；MessageView 注入）
+    var sessionID: String = ""
     @State private var expanded = false
     @Environment(AppRouter.self) private var router
+    @Environment(\.fileStore) private var fileStore
+    /// 按路径拉回的图片（Read 类工具：行里没有图片本体，见 `pathImages`）
+    @State private var pathImages: [ToolCallImage] = []
+
+    /// 目标路径的图片扩展名判定。**与上游 `IMAGE_EXTENSION_TO_MEDIA_TYPE` 同表**
+    /// （codeViewer.ts:181-192 共 10 项，含 apng/avif/bmp/ico）；`getFileImageMediaType`
+    /// 在 PreviewPane 侧另排除 svg（:227-232，svg 走文本预览）——这里同样排除。
+    static let imageExtensions: Set<String> = [
+        "apng", "avif", "bmp", "gif", "ico", "jpeg", "jpg", "png", "webp",
+    ]
+
+    /// 路径是否为可取图的图片（纯函数，单测直测）。
+    static func isImagePreviewPath(_ path: String) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        return !ext.isEmpty && imageExtensions.contains(ext)
+    }
+
+    private var isImagePathTarget: Bool {
+        Self.isImagePreviewPath(call.target)
+    }
+
+    /// 工具卡要展示的全部图片 = 行内 display.media（CUA/node-repl 才有）+ 按路径拉取的
+    /// （Read 类才有）。两条通道互补，同一张卡取并集。
+    private var allImages: [ToolCallImage] { call.images + pathImages }
+
+    /// 按路径拉图（仅图片扩展名；失败静默——图片不是卡片主体，不阻断读面）。
+    private func loadPathImageIfNeeded() async {
+        guard pathImages.isEmpty, isImagePathTarget else { return }
+        guard let preview = await fileStore.mediaPreview(path: call.target),
+              preview.isImage else { return }
+        let fingerprint = String(preview.dataBase64.prefix(24).hashValue, radix: 16)
+        pathImages = [ToolCallImage(
+            id: "path-\(preview.mediaType)-\(fingerprint)",
+            mimeType: preview.mediaType,
+            base64: preview.dataBase64,
+            artifactUri: preview.path)]
+    }
 
     /// 路径类目标（含路径分隔符且带扩展名）→ 文件图标 + 双段路径展示
     private var isPathTarget: Bool {
@@ -1035,7 +1241,7 @@ struct ToolCallCardView: View {
                         }
                     } else {
                         Text(call.target)
-                            .font(T.mono(11.5))
+                            .font(T.mono(12))
                             .foregroundColor(T.text2)
                             .lineLimit(1)
                             .truncationMode(.head)
@@ -1057,6 +1263,9 @@ struct ToolCallCardView: View {
 
             if expanded {
                 detailBody
+                    // 展开时才按路径拉图（file.readMediaPreview 要过一次 RPC，
+                    // 折叠态不预取——列表滚动零额外流量）
+                    .task { await loadPathImageIfNeeded() }
             }
         }
         .background(T.bgCard)
@@ -1076,13 +1285,24 @@ struct ToolCallCardView: View {
                     .foregroundColor(T.accentText)
                 if let duration = call.duration {
                     Text(duration)
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                 }
-                if let added = call.addedLines, let removed = call.removedLines {
-                    Text("+\(added) -\(removed)")
-                        .font(T.mono(10.5))
-                        .foregroundColor(T.text3)
+                // 增删行数（web `renderDiffCount` renderers.tsx:14-60 同口径）：
+                // ① **加/减各自独立渲染**——此前要求 added 与 removed 同时在场才显示，
+                //    纯新增编辑（`已编辑 X.swift +3`，没有 removed）整段数字丢失
+                //    （用户 2026-11-29「文件变动这个数据没展示」）；
+                // ② **配色分开**——web `text-diff-added`（绿）/ 对应 removed 用红，
+                //    此前两段共用 T.text3 灰，与 web 不一致。
+                if let added = call.addedLines, added > 0 {
+                    Text("+\(added)")
+                        .font(T.mono(11))
+                        .foregroundColor(T.green)
+                }
+                if let removed = call.removedLines, removed > 0 {
+                    Text("-\(removed)")
+                        .font(T.mono(11))
+                        .foregroundColor(T.red)
                 }
             }
         case .failed:
@@ -1113,6 +1333,21 @@ struct ToolCallCardView: View {
     @ViewBuilder
     private var detailBody: some View {
         Divider().overlay(T.border)
+        // 工具结果图片（2026-11-27 用户「应该要允许我点击查看图片」）：
+        // 两条来源互补——① CUA/node-repl 走行内 `output.display.media[]`；
+        // ② Read 类走 **按路径** 的 `file.readMediaPreview`（行里只有占位文本，
+        //    见 ToolCallCardView.pathImages 注释）。缩略图 + 点开全屏，web
+        //    CuaScreenshotSection 同语义。
+        // 行附件链缩略图（2026-11-30 用户「不能点击预览图片」二次报障）：
+        // attachmentReadV4 活链路（AttachmentStripView 现成组件，点开全屏同宿主）；
+        // mediaPreview 路径通道（pathImages）降为 refs 空时的第二序。
+        if !attachmentRefs.isEmpty {
+            AttachmentStripView(sessionID: sessionID, refs: attachmentRefs, rowAlignment: .leading)
+                .padding(.bottom, T.sp1)
+        }
+        if !allImages.isEmpty {
+            ToolResultImageStrip(images: allImages)
+        }
         // G-020：workflow 启动轮（CreateWorkflow/AmendWorkflow/StartSavedWorkflow）宽容解析
         // 出 runId → 有界徽标，作为会话内 run 图（头部工作流面板）的联接线索
         if let runId = call.workflowRunId {
@@ -1197,6 +1432,124 @@ struct ToolCallCardView: View {
     }
 }
 
+// MARK: - 工具结果图片（toolCall.output.display.media[] → 缩略图 + 全屏查看）
+
+/// 工具卡内的图片区（2026-11-27）。
+///
+/// 为什么需要：Read 工具读图片/video 帧时，桌面把 `[Attached image/jpeg: Read image]`
+/// 写进 `output.text`，而**图片本体在 `output.display.media[]`**（base64）。
+/// 移动端此前完全不解析 display，用户只看到一行占位文字、点不开——本轮补成缩略图。
+///
+/// 交互与 web `CuaScreenshotSection` 同语义：点缩略图 → 全屏大图。
+/// 全屏用自绘层而非 `.fullScreenCover`：工具卡常嵌在横向 ScrollView 里，
+/// fullScreenCover 在深层嵌套下偶发不呈现（本项目既有教训：嵌套 cover 环境不继承）。
+struct ToolResultImageStrip: View {
+    let images: [ToolCallImage]
+    @State private var fullscreen: ToolCallImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: T.sp2) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: T.sp2) {
+                    ForEach(images) { image in
+                        if let data = image.data, let ui = UIImage(data: data) {
+                            Button {
+                                fullscreen = image
+                            } label: {
+                                Image(uiImage: ui)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 132, height: 96)
+                                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: T.rS)
+                                            .stroke(T.border, lineWidth: 1))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        // 放大提示角标（无文字，纯图形——小图上不塞字）
+                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .padding(3)
+                                            .background(Color.black.opacity(0.45))
+                                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                                            .padding(4)
+                                    }
+                            }
+                            .buttonStyle(PressableButtonStyle())
+                            .accessibilityIdentifier("05-toolcard-image-\(image.id)")
+                            .accessibilityLabel(String(localized: "查看图片"))
+                        }
+                    }
+                }
+                .padding(.horizontal, T.sp3)
+            }
+        }
+        .padding(.vertical, T.sp2)
+        // 自绘覆盖层（不用 fullScreenCover）：工具卡同视图链上 AttachmentThumbView 已占
+        // 一个 fullScreenCover 位点，「同链双 cover 后挂遮蔽先挂」是本项目实测过的坑
+        // （见 AttachmentThumbView 的 FullscreenAttachment 注释）。overlay 无此问题。
+        .overlay {
+            if let image = fullscreen {
+                ToolResultImageFullscreen(image: image) { fullscreen = nil }
+                    .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// 全屏大图（黑底 + 双指缩放 + 点按/下滑关闭）
+struct ToolResultImageFullscreen: View {
+    let image: ToolCallImage
+    let onClose: () -> Void
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let data = image.data, let ui = UIImage(data: data) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFit()
+                    .scaleEffect(scale)
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                scale = min(5, max(1, lastScale * value))
+                            }
+                            .onEnded { _ in lastScale = scale }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            scale = scale > 1 ? 1 : 2.5
+                            lastScale = scale
+                        }
+                    }
+                    .accessibilityIdentifier("05-toolcard-image-full")
+            }
+            VStack {
+                HStack {
+                    Spacer()
+                    Button {
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.black.opacity(0.4))
+                            .clipShape(Circle())
+                    }
+                    .accessibilityIdentifier("05-toolcard-image-close")
+                    .padding(T.sp4)
+                }
+                Spacer()
+            }
+        }
+        .statusBarHidden()
+    }
+}
+
 // MARK: - 文件类型徽标（桌面端语言图标同构：.swift → Swift 字形，其余扩展名色块缩写）
 
 struct FileTypeBadgeView: View {
@@ -1211,12 +1564,15 @@ struct FileTypeBadgeView: View {
                     .font(.system(size: 13))
                     .foregroundColor(Color(red: 1.0, green: 0.47, blue: 0.24))
             } else {
+                // 双色调徽标（web `FileDisplayIcon` 的 accent + background 同构：
+                // 图标本体用 accent 色，底板用浅 background——用户 2026-11-29
+                // 「图标也没有和 web 的保持一致」）
                 Text(abbr)
-                    .font(T.mono(8, .bold))
-                    .foregroundColor(.white)
+                    .font(T.mono(10, .bold))
+                    .foregroundColor(palette.accent)
                     .padding(.horizontal, 3.5)
                     .padding(.vertical, 2.5)
-                    .background(color)
+                    .background(palette.background)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5))
             }
         }
@@ -1252,28 +1608,45 @@ struct FileTypeBadgeView: View {
         }
     }
 
-    /// 语言族色（桌面 Seti/语言色同族；缺省中性灰）
-    private var color: Color {
+    /// 语言族配色（**逐值对齐 web `ICON_COLOR_MAP`** `packages/ui/src/lib/
+    /// fileDisplayHelpers.ts:5-40`）。
+    ///
+    /// 用户 2026-11-29「图标也没有和 web 的保持一致」：此前是自选近似色（一套
+    /// Seti 风格深色），web 用 Material File Icons 的 **accent + 浅 background
+    /// 双色调**。这里返回 (accent, background) 两值，徽标按双色调画。
+    private var palette: (accent: Color, background: Color) {
         switch ext {
-        case "ts", "tsx": return Color(red: 0.19, green: 0.47, blue: 0.80)
-        case "js", "jsx", "mjs", "cjs", "json": return Color(red: 0.80, green: 0.62, blue: 0.08)
-        case "md", "markdown", "txt": return Color(red: 0.26, green: 0.52, blue: 0.96)
-        case "py": return Color(red: 0.22, green: 0.55, blue: 0.55)
-        case "rs": return Color(red: 0.72, green: 0.34, blue: 0.20)
-        case "go": return Color(red: 0.19, green: 0.60, blue: 0.70)
-        case "java", "php": return Color(red: 0.68, green: 0.35, blue: 0.30)
-        case "kt": return Color(red: 0.60, green: 0.35, blue: 0.85)
-        case "rb": return Color(red: 0.75, green: 0.25, blue: 0.30)
-        case "c", "h", "cpp", "cc", "hpp", "mm": return Color(red: 0.35, green: 0.55, blue: 0.75)
-        case "sh", "zsh", "bash": return Color(red: 0.35, green: 0.45, blue: 0.35)
-        case "yml", "yaml", "toml", "lock": return Color(red: 0.45, green: 0.50, blue: 0.55)
-        case "html", "htm": return Color(red: 0.78, green: 0.42, blue: 0.18)
-        case "css", "scss", "less": return Color(red: 0.25, green: 0.50, blue: 0.78)
-        case "png", "jpg", "jpeg", "gif", "webp", "svg": return Color(red: 0.45, green: 0.60, blue: 0.35)
-        case "pdf": return Color(red: 0.80, green: 0.30, blue: 0.28)
-        case "zip", "tar", "gz": return Color(red: 0.55, green: 0.45, blue: 0.30)
-        default: return Color(red: 0.52, green: 0.55, blue: 0.60)
+        case "ts", "tsx": return (Self.hex(0x2563EB), Self.hex(0xDBEAFE))      // typescript
+        case "js", "jsx", "mjs", "cjs": return (Self.hex(0xCA8A04), Self.hex(0xFEF9C3)) // javascript
+        case "json": return (Self.hex(0x0F766E), Self.hex(0xCCFBF1))
+        case "md", "markdown": return (Self.hex(0x2563EB), Self.hex(0xDBEAFE)) // markdown
+        case "py": return (Self.hex(0x2563EB), Self.hex(0xDBEAFE))             // python
+        case "rs": return (Self.hex(0x9A3412), Self.hex(0xFFEDD5))             // rust
+        case "go": return (Self.hex(0x0EA5E9), Self.hex(0xE0F2FE))             // go
+        case "java", "php": return (Self.hex(0x7C3AED), Self.hex(0xEDE9FE))
+        case "kt", "kts": return (Self.hex(0x7C3AED), Self.hex(0xEDE9FE))
+        case "rb": return (Self.hex(0xDC2626), Self.hex(0xFEE2E2))
+        case "c", "h", "cpp", "cc", "hpp", "mm": return (Self.hex(0x1572B6), Self.hex(0xE0F2FE))
+        case "sh", "zsh", "bash": return (Self.hex(0x64748B), Self.hex(0xE2E8F0)) // document
+        case "yml", "yaml": return (Self.hex(0xB91C1C), Self.hex(0xFEE2E2))     // yaml
+        case "toml": return (Self.hex(0xB45309), Self.hex(0xFEF3C7))
+        case "html", "htm": return (Self.hex(0xE44D26), Self.hex(0xFEE2E2))
+        case "css", "scss", "less": return (Self.hex(0x1572B6), Self.hex(0xE0F2FE))
+        case "png", "jpg", "jpeg", "gif", "webp", "svg":
+            return (Self.hex(0xDB2777), Self.hex(0xFCE7F3))                     // image
+        case "pdf": return (Self.hex(0xDC2626), Self.hex(0xFEE2E2))             // video 同族红
+        case "zip", "tar", "gz": return (Self.hex(0xB45309), Self.hex(0xFEF3C7)) // folder 同族
+        case "lock": return (Self.hex(0x4B5563), Self.hex(0xE5E7EB))            // settings
+        default: return (Self.hex(0x64748B), Self.hex(0xE2E8F0))                // document
         }
+    }
+
+    /// 0xRRGGBB → Color（web 色值直译，免手写 0-1 浮点误差）
+    private static func hex(_ value: Int) -> Color {
+        Color(
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255)
     }
 }
 
@@ -1303,7 +1676,7 @@ struct TodoCardView: View {
                     // 术语统一（2026-11-25 批5，design-spec §3.4）：原「任务拆解」与
                     // 「计划」chip 混用，桌面 v4 同一数据源（state.plan.items）统一称「待办」
                     Text("待办")
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.text2)
                     Text("\(doneCount)/\(todos.count)")
                         .font(T.mono(11, .semibold))
@@ -1349,13 +1722,13 @@ struct TodoCardView: View {
         HStack(spacing: T.sp2) {
             todoIcon(item)
             Text(item.title)
-                .font(T.font(12.5, item.state == .now ? .semibold : .regular))
+                .font(T.font(13, item.state == .now ? .semibold : .regular))
                 .strikethrough(item.state == .done, color: T.text3)
                 .foregroundColor(item.state == .done ? T.text3 : T.text)
                 .lineLimit(1)
             if item.state == .failed {
                 Text("失败")
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.red)
             }
             Spacer()
@@ -1415,10 +1788,10 @@ struct ThinkingBlockView: View {
                         .font(.system(size: 14))
                         .foregroundColor(T.text3)
                     Text(summaryTitle)
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.text2)
                     metaText
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                     Spacer(minLength: 0)
                     if thinking.state == .streaming {
@@ -1485,7 +1858,7 @@ struct ThinkingBlockView: View {
                 .frame(width: 2)
             VStack(alignment: .leading, spacing: T.sp1) {
                 Text(thinking.text)
-                    .font(T.font(12.5))
+                    .font(T.font(13))
                     .foregroundColor(T.text2)
                     .lineSpacing(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1515,7 +1888,7 @@ struct QuestionCardView: View {
                     .font(.system(size: 15))
                     .foregroundColor(T.blue)
                 Text(question.text)
-                    .font(T.font(13.5, .medium))
+                    .font(T.font(14, .medium))
                     .foregroundColor(T.text)
             }
             FlowChips(items: question.quickReplies, identifierPrefix: "05-chip-reply") { reply in
@@ -1544,7 +1917,7 @@ struct FlowChips: View {
                     onTap(item)
                 } label: {
                     Text(item)
-                        .font(T.font(12.5, .medium))
+                        .font(T.font(13, .medium))
                         .foregroundColor(T.accentText)
                         .padding(.horizontal, T.sp3)
                         .frame(minHeight: 44)
@@ -1647,11 +2020,15 @@ struct AttachmentThumbView: View {
     private enum FullscreenAttachment: Identifiable {
         case image(AttachmentPreview)
         case video(URL)
+        case text(String, String)
+        case pdf(String, Data)
 
         var id: String {
             switch self {
             case .image(let preview): return "img-\(preview.id)"
             case .video(let url): return "video-\(url.lastPathComponent)"
+            case .text(let title, _): return "txt-\(title)"
+            case .pdf(let title, _): return "pdf-\(title)"
             }
         }
     }
@@ -1707,24 +2084,29 @@ struct AttachmentThumbView: View {
                 .foregroundColor(T.text3)
                 .accessibilityIdentifier("05-attachment-failed")
             } else if let preview {
-                // 非图片/视频但预览已到位（audio/*、application/pdf、text/*、其它二进制）：
-                // 出**文件格**——类型字形 + 媒体类型。原实现落到下面的「读面在途」转圈分支，
-                // 而这些类型 UIImage 永远解不出图 → **永久转圈**（无图标、无文件名、不可点）。
-                // 与 Android AttachmentViews.kt:314 同构。
-                VStack(spacing: 2) {
-                    Text(Self.fileKindGlyph(preview.mediaType))
-                        .font(.system(size: 20))
-                        .foregroundColor(T.text2)
-                    Text(preview.mediaType)
-                        .font(T.font(10))
-                        .foregroundColor(T.text3)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                Button {
+                    if preview.mediaType == "application/pdf" {
+                        fullscreenItem = .pdf(preview.mediaType, preview.data)
+                    } else if let decoded = String(data: preview.data, encoding: .utf8), !decoded.isEmpty {
+                        fullscreenItem = .text(preview.mediaType, String(decoded.prefix(12_000)))
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(Self.fileKindGlyph(preview.mediaType))
+                            .font(.system(size: 20))
+                            .foregroundColor(T.text2)
+                        Text(preview.mediaType)
+                            .font(T.font(10))
+                            .foregroundColor(T.text3)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(width: 132, height: 96)
+                    .background(T.bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
                 }
-                .frame(width: 132, height: 96)
-                .background(T.bgInput)
-                .clipShape(RoundedRectangle(cornerRadius: T.rM))
-                .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
+                .buttonStyle(PressableButtonStyle())
                 .accessibilityIdentifier("05-attachment-file")
             } else {
                 SpinnerView(size: 14)
@@ -1749,6 +2131,14 @@ struct AttachmentThumbView: View {
                 }
             case .video(let url):
                 AttachmentVideoFullscreenView(videoURL: url) {
+                    fullscreenItem = nil
+                }
+            case .text(let title, let text):
+                AttachmentTextFullscreenView(title: title, text: text) {
+                    fullscreenItem = nil
+                }
+            case .pdf(let title, let data):
+                AttachmentPdfFullscreenView(title: title, data: data) {
                     fullscreenItem = nil
                 }
             }
@@ -1877,6 +2267,77 @@ struct AttachmentThumbView: View {
         }
         UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
         savedNotice = String(localized: "已保存到相册")
+    }
+}
+
+/// 全屏查看文本/JSON 附件
+struct AttachmentTextFullscreenView: View {
+    let title: String
+    let text: String
+    let onClose: () -> Void
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(T.mono(12))
+                    .foregroundColor(T.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(T.sp4)
+            }
+            .background(T.bg)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(copied ? String(localized: "已复制") : String(localized: "复制")) {
+                        UIPasteboard.general.string = text
+                        copied = true
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "完成"), action: onClose)
+                }
+            }
+        }
+    }
+}
+
+/// 全屏查看 PDF 附件（PDFKit 原生承载）
+struct AttachmentPdfFullscreenView: View {
+    let title: String
+    let data: Data
+    let onClose: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            PdfKitRepresentable(data: data)
+                .background(T.bg)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "完成"), action: onClose)
+                    }
+                }
+        }
+    }
+}
+
+private struct PdfKitRepresentable: UIViewRepresentable {
+    let data: Data
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.document = PDFDocument(data: data)
+        return view
+    }
+    func updateUIView(_ uiView: PDFView, context: Context) {
+        if uiView.document == nil {
+            uiView.document = PDFDocument(data: data)
+        }
     }
 }
 
@@ -2093,18 +2554,18 @@ struct WorkflowCompletionCardView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: T.sp1) {
                             Text(primary.title ?? primary.id)
-                                .font(T.font(13.5, .semibold))
+                                .font(T.font(14, .semibold))
                                 .foregroundColor(T.text)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if let description = primary.description, !description.isEmpty {
                                 Text(description)
-                                    .font(T.font(12.5))
+                                    .font(T.font(13))
                                     .foregroundColor(T.text3)
                                     .lineLimit(4)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             artifactMetaText(primary)
-                                .font(T.font(11.5))
+                                .font(T.font(12))
                                 .foregroundColor(T.text3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -2124,12 +2585,12 @@ struct WorkflowCompletionCardView: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(T.text3)
                             Text(artifact.title ?? artifact.id)
-                                .font(T.font(12.5))
+                                .font(T.font(13))
                                 .foregroundColor(T.text2)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             artifactMetaText(artifact)
-                                .font(T.font(11.5))
+                                .font(T.font(12))
                                 .foregroundColor(T.text3)
                         }
                         .frame(minHeight: 36)
@@ -2139,7 +2600,7 @@ struct WorkflowCompletionCardView: View {
                 }
                 if card.truncated {
                     Text(String(localized: "产物清单已截断 · 其余经桌面端查看"))
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                 }
             }
@@ -2259,7 +2720,7 @@ struct WorkflowArtifactSheetView: View {
                         Text(request.artifact.title ?? request.artifact.id)
                             .font(T.font(14, .semibold))
                         Text(String(localized: "该产物类型暂不支持手机端预览 · 请在桌面端查看"))
-                            .font(T.font(12.5))
+                            .font(T.font(13))
                             .foregroundColor(T.text3)
                             .multilineTextAlignment(.center)
                     }
@@ -2511,11 +2972,11 @@ struct GenUiReferenceCard: View {
                 .foregroundColor(T.blue)
             VStack(alignment: .leading, spacing: 2) {
                 Text(reference.title ?? filename ?? String(localized: "可视化内容"))
-                    .font(T.font(12.5, .medium))
+                    .font(T.font(13, .medium))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Text(String(localized: "内联可视化 · 请在桌面端查看"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
@@ -2524,5 +2985,186 @@ struct GenUiReferenceCard: View {
         .card()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("05-genui-card")
+    }
+}
+
+// MARK: - 轮维度文件变更汇总条（turnHeader.fileChanges + conversationFileChangesV4 明细展开）
+
+struct MessageChangeSummaryBar: View {
+    let turnChanges: TurnFileChanges
+    var onLoad: (() async throws -> [TurnFileChangeItem])? = nil
+
+    @State private var expanded = false
+    @State private var loading = false
+    @State private var items: [TurnFileChangeItem]? = nil
+    @State private var errorText: String? = nil
+    @State private var selectedDiffItem: TurnFileChangeItem? = nil
+
+    private var hasDetail: Bool {
+        onLoad != nil && !turnChanges.reverted
+            && turnChanges.targetRowId != nil
+            && !(turnChanges.targetEntityId ?? "").isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: T.sp1) {
+            Button {
+                guard hasDetail else { return }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    expanded.toggle()
+                }
+                if expanded && items == nil && !loading {
+                    Task { await fetchItems() }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: turnChanges.reverted ? "arrow.uturn.backward" : "doc.text")
+                        .font(.system(size: 11))
+                        .foregroundColor(T.text3)
+                    Text(turnChanges.reverted
+                        ? String(localized: "\(turnChanges.files) 个文件已撤销")
+                        : String(localized: "\(turnChanges.files) 个文件已更改"))
+                        .font(T.font(12, .medium))
+                        .foregroundColor(T.text2)
+                    if turnChanges.reverted {
+                        Text("已撤销")
+                            .font(T.font(10))
+                            .foregroundColor(T.text3)
+                    } else if turnChanges.discontinuous {
+                        Text("独立修改片段")
+                            .font(T.font(10))
+                            .foregroundColor(T.text3)
+                    } else {
+                        if turnChanges.additions > 0 {
+                            Text("+\(turnChanges.additions)")
+                                .font(T.mono(11, .semibold))
+                                .foregroundColor(T.green)
+                        }
+                        if turnChanges.deletions > 0 {
+                            Text("-\(turnChanges.deletions)")
+                                .font(T.mono(11, .semibold))
+                                .foregroundColor(T.red)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if hasDetail {
+                        if loading && items == nil {
+                            SpinnerView(color: T.text3, size: 10)
+                        } else {
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 10))
+                                .foregroundColor(T.text3)
+                        }
+                    }
+                }
+                .padding(.horizontal, T.sp2)
+                .padding(.vertical, 6)
+                .background(T.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
+            }
+            .buttonStyle(PressableButtonStyle())
+            .disabled(!hasDetail)
+            .accessibilityIdentifier("05-change-summary")
+
+            if expanded && hasDetail {
+                VStack(alignment: .leading, spacing: 4) {
+                    if loading && items == nil {
+                        Text("正在加载文件变更…")
+                            .font(T.font(11))
+                            .foregroundColor(T.text3)
+                    } else if let errorText {
+                        HStack(spacing: T.sp2) {
+                            Text(errorText)
+                                .font(T.font(11))
+                                .foregroundColor(T.orange)
+                                .lineLimit(2)
+                            Spacer(minLength: 0)
+                            Button(String(localized: "重试")) {
+                                Task { await fetchItems() }
+                            }
+                            .font(T.font(11, .semibold))
+                            .foregroundColor(T.accentText)
+                        }
+                    } else if let items {
+                        if items.isEmpty {
+                            Text("无文件明细")
+                                .font(T.font(11))
+                                .foregroundColor(T.text3)
+                        } else {
+                            ForEach(items) { item in
+                                Button {
+                                    guard !item.patches.isEmpty else { return }
+                                    selectedDiffItem = item
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text((item.path as NSString).lastPathComponent)
+                                            .font(T.font(12, .medium))
+                                            .foregroundColor(T.text)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 0)
+                                        if item.additions > 0 {
+                                            Text("+\(item.additions)")
+                                                .font(T.mono(10, .semibold))
+                                                .foregroundColor(T.green)
+                                        }
+                                        if item.deletions > 0 {
+                                            Text("-\(item.deletions)")
+                                                .font(T.mono(10, .semibold))
+                                                .foregroundColor(T.red)
+                                        }
+                                        if !item.patches.isEmpty {
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(T.text3)
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(item.patches.isEmpty)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, T.sp2)
+                .padding(.vertical, 6)
+                .background(T.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
+                .accessibilityIdentifier("05-change-summary-detail")
+            }
+        }
+        .padding(.leading, 30)
+        .sheet(item: $selectedDiffItem) { diffItem in
+            NavigationStack {
+                ScrollView {
+                    DiffLineListView(lines: diffItem.patches, screenPrefix: "05")
+                }
+                .background(T.bg)
+                .navigationTitle((diffItem.path as NSString).lastPathComponent)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "完成")) { selectedDiffItem = nil }
+                    }
+                }
+            }
+        }
+    }
+
+    private func fetchItems() async {
+        guard let onLoad, !loading else { return }
+        loading = true
+        errorText = nil
+        do {
+            let loaded = try await onLoad()
+            items = loaded
+        } catch {
+            let msg = (error as? RPCError)?.message ?? error.localizedDescription
+            errorText = msg.isEmpty ? String(localized: "加载文件变更失败") : msg
+        }
+        loading = false
     }
 }

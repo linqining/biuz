@@ -39,5 +39,5 @@
 
 | 字段 | 值 |
 |---|---|
-| web-sync-base | fec975905a2abd4c07e35c40d51fa097a2258ec9 (2026-11-19) |
-| 上次同步范围 | logic, ui, api；webhook sync c590468..fec9759（PR #1、PR #2 已合并；PR #2 merge `d5db67ed`）；分支 sync/web-fec9759-20261119 |
+| web-sync-base | 82a618d43999f50b22115cfba5d602ec2c6b9e8b (2026-12-12) |
+| 上次同步范围 | logic, ui, api；ZCode v4.2.0 (82a618d4) |

@@ -51,7 +51,7 @@ extension Color {
 enum T {
     // 色板 —— 朱批印系（light 档 2026-11-25 裁决回退：纸 #F2EADB → #F7F3EC，iOS 上太深；
     // 双端同源跟随，层次仍靠描边不靠白度差。原 ZCode web 对齐板作废）：
-    //   light: 纸底 **#F7F3EC** · 卡=纸（层次靠 12% 墨描边）· 输入 #EFE9DF · 正文墨 #17181A
+    //   light: 纸底 **#F7F3EC** · 卡=纸（层次靠 14% 墨描边）· 输入 #EFE9DF · 正文墨 #17181A
     //   dark : 墨底 #17181A · 卡 #1C1D20 · 面 #232428 · 正文纸 #F7F3EC（次级 62% / 最弱 30%）
     //   印色 : 朱磦 #D2402E（加深 #B03020）——盖章/审批/品牌位专用，destructive red 独立不混用
     //
@@ -65,7 +65,7 @@ enum T {
     static let bgInput       = Color(light: "efe9df", dark: "222326")
     static let bgCode        = Color(light: "f1ece3", dark: "1b1c1f")
     static let bgTerm        = Color(light: "f2eee6", dark: "131416")
-    static let border        = Color(light: "17181a", dark: "f7f3ec", lightAlpha: 0.12, darkAlpha: 0.12)
+    static let border        = Color(light: "17181a", dark: "f7f3ec", lightAlpha: 0.14, darkAlpha: 0.12)
     static let borderStrong  = Color(light: "17181a", dark: "f7f3ec", lightAlpha: 0.18, darkAlpha: 0.18)
     static let text          = Color(light: "17181a", dark: "f7f3ec")
     static let text2         = Color(light: "17181a", dark: "f7f3ec", lightAlpha: 0.62, darkAlpha: 0.62)
@@ -124,8 +124,18 @@ enum T {
     static let sp6: CGFloat = 24
     static let sp8: CGFloat = 32
 
+    // 排版阶（与 Android Type.kt BiuZFont 8 档语义逐字同构：10/11/12/13/14/15/17/22，禁止 .5 半档）
     // G42 界面字号缩放（web uiFontSize.ts localStorage 同构——本地偏好非桌面
     // setting；px 12–20 默认 14，multiplier 只乘字号 token 基准，不动图标/间距/圆角）
+    static func fontDisplay(_ weight: Font.Weight = .heavy) -> Font { font(22, weight) }
+    static func fontTitle(_ weight: Font.Weight = .bold) -> Font { font(17, weight) }
+    static func fontSubtitle(_ weight: Font.Weight = .semibold) -> Font { font(15, weight) }
+    static func fontBody(_ weight: Font.Weight = .regular) -> Font { font(14, weight) }
+    static func fontBodyCompact(_ weight: Font.Weight = .regular) -> Font { font(13, weight) }
+    static func fontCaption(_ weight: Font.Weight = .regular) -> Font { font(12, weight) }
+    static func fontMicro(_ weight: Font.Weight = .medium) -> Font { font(11, weight) }
+    static func fontMono(_ weight: Font.Weight = .regular) -> Font { mono(10, weight) }
+
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size * UiFontSize.multiplier, weight: weight)
     }

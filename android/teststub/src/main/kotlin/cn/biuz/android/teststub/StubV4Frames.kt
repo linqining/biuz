@@ -184,24 +184,36 @@ object StubV4Frames {
      * conversation 快照骨架（snapshot.ts:470-499 的骨架子集 + rows/state）：revision/
      * logEpoch/seq 必填（上游 conversationSnapshotSchema；替身形态对齐——快照帧先于
      * 订阅回执到达时客户端的 revision/logEpoch 无从回填缺陷即由此暴露）。
-     * 整体注水走 [E2EStubServer.setConversationSnapshot]（键级整体替换，A10）。
+     * rows 用**尾窗对象形** `{window, totalCount, firstRowId}`【实证·上游仓
+     * snapshot.ts:511-520 rowsWindowSchema；v3.14.3 起即对象形】——2026-11-26 长会话
+     * 首帧根修对齐：旧替身平数组形让移动端快照行解析恒空（真实 wire 永不被替身暴露）。
+     * firstRowId = 全序首行 rowId（此处 = 行集最小 rowId；空行集 null）。
+     * 整体注水走 [E2EStubServer.setConversationSnapshot]（键级整体替换，A10；注水形
+     * 仍可为平数组——客户端双形态宽容解析）。
      */
     fun defaultConversationSnapshot(
         sessionId: String,
         rows: List<JSONValue>,
         revision: Int,
-    ): JSONValue = stubObj(
-        "protocolVersion" to JSONValue.Int(1),
-        "sessionId" to JSONValue.Str(sessionId),
-        "logEpoch" to JSONValue.Str(DEFAULT_LOG_EPOCH),
-        "seq" to JSONValue.Int(0),
-        "revision" to JSONValue.Int(revision),
-        "rows" to JSONValue.Arr(rows),
-        "state" to stubObj(
+    ): JSONValue {
+        val firstRowId = rows.mapNotNull { it.objectValue?.get("rowId")?.intValue }.minOrNull()
+        return stubObj(
+            "protocolVersion" to JSONValue.Int(1),
+            "sessionId" to JSONValue.Str(sessionId),
+            "logEpoch" to JSONValue.Str(DEFAULT_LOG_EPOCH),
+            "seq" to JSONValue.Int(0),
             "revision" to JSONValue.Int(revision),
-            "pendingInteractions" to JSONValue.Arr(emptyList()),
-        ),
-    )
+            "rows" to stubObj(
+                "window" to JSONValue.Arr(rows),
+                "totalCount" to JSONValue.Int(rows.size),
+                "firstRowId" to (firstRowId?.let { JSONValue.Int(it) } ?: JSONValue.Null),
+            ),
+            "state" to stubObj(
+                "revision" to JSONValue.Int(revision),
+                "pendingInteractions" to JSONValue.Arr(emptyList()),
+            ),
+        )
+    }
 
     /** 默认水位 epoch（快照/增量一致性：seq 单调于同一 epoch 内）。 */
     const val DEFAULT_LOG_EPOCH = "epoch-conv-1"

@@ -86,4 +86,28 @@ class ModelSelectionGroupingTest {
         val plans = info.planGroups.map { it.plan }
         assertEquals(listOf("体验套餐", "个人套餐"), plans, "两组都在：$plans")
     }
+
+    @Test
+    fun zeroModelProviderStillGetsItsOwnGroup() {
+        // 真机反馈 2026-11-26「模型供应商没列全」：桌面 new-provider-4（零模型空 provider）
+        // 在移动端整组消失。桌面菜单权威【实证·上游仓 modelSelectionGroups.ts:43-77】
+        // flatMap 每 provider 一组、零模型 = 空 items 照常成组——组集 ⊇ 桌面 provider 全集。
+        val info = store.parseModelSelectionView(
+            view(
+                provider("individual-coding-plan-abc", "个人套餐", "GLM-5.4"),
+                provider("new-provider-4", "新供应商"),
+                provider("commandcode", "Command Code", "gpt-6-sol"),
+            ),
+        )
+        val plans = info.planGroups.map { it.plan }
+        assertTrue(
+            plans.containsAll(listOf("个人套餐", "新供应商", "Command Code")),
+            "零模型 provider 也必须成组：$plans",
+        )
+        assertEquals(
+            emptyList(),
+            info.planGroups.first { it.plan == "新供应商" }.models,
+            "空组零行（组头在场、无行可选）",
+        )
+    }
 }

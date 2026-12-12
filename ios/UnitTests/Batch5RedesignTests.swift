@@ -143,6 +143,58 @@ final class Batch5RedesignTests: XCTestCase {
         XCTAssertEqual(groups.count, 1, "全部模型已被套餐覆盖 → 无其他组")
     }
 
+    // MARK: parseModelSelectionView 每 provider 一组（真机反馈 2026-11-26「模型供应商
+    // 没列全」根修）：同名模型跨 provider（gpt-6-sol 同时在 new-provider 与 commandcode）
+    // 曾被裸名表后到覆盖 → new-provider 整组塌缩；零模型 provider（new-provider-4）曾
+    // 不成组。桌面权威【实证·上游仓 modelSelectionGroups.ts:43-77】flatMap 每 provider
+    // 一组、label = providerName?.trim() || providerId、零模型 = 空 items 照常成组。
+
+    func testParseModelSelectionViewEveryProviderGetsGroupIncludingZeroModel() {
+        let view: JSONValue = .object([
+            "providers": .array([
+                .object([
+                    "providerId": .string("individual-coding-plan-abc"),
+                    "providerName": .string("个人套餐"),
+                    "models": .array([.object(["modelId": .string("GLM-5.3"), "label": .string("GLM-5.3")])]),
+                ]),
+                .object([
+                    "providerId": .string("new-provider"),
+                    "providerName": .string("1yuansol"),
+                    "models": .array([.object(["modelId": .string("gpt-6-sol"), "label": .string("gpt-6-sol")])]),
+                ]),
+                .object([
+                    "providerId": .string("commandcode"),
+                    "providerName": .string("Command Code"),
+                    "models": .array([.object(["modelId": .string("gpt-6-sol"), "label": .string("gpt-6-sol")])]),
+                ]),
+                .object([
+                    "providerId": .string("new-provider-4"),
+                    "providerName": .string("新供应商"),
+                    "models": .array([]),
+                ]),
+            ]),
+        ])
+        guard case .object(let dict) = view else { return XCTFail("view 应为 object") }
+        let info = RemoteConversationStore.parseModelSelectionView(dict)
+        let plans = info.planGroups.map(\.plan)
+        for expected in ["个人套餐", "1yuansol", "Command Code", "新供应商"] {
+            XCTAssertTrue(plans.contains(expected), "每 provider 一组（含零模型）：\(plans)")
+        }
+        XCTAssertEqual(
+            info.planGroups.first { $0.plan == "1yuansol" }?.models, ["gpt-6-sol"],
+            "同名模型跨 provider 各组各计——先到组不被裸名表覆盖挤掉")
+        XCTAssertEqual(
+            info.planGroups.first { $0.plan == "Command Code" }?.models, ["gpt-6-sol"])
+        XCTAssertEqual(
+            info.planGroups.first { $0.plan == "新供应商" }?.models, [],
+            "零模型 provider = 空组（组头在场、无行可选）")
+        XCTAssertEqual(
+            info.modelProvidersByPlan["1yuansol|gpt-6-sol"], "new-provider",
+            "复合键表按组名解析 providerId")
+        XCTAssertEqual(
+            info.modelProvidersByPlan["Command Code|gpt-6-sol"], "commandcode")
+    }
+
     // MARK: ModelPickerRecents（最近使用，cap 3）
 
     func testModelPickerRecentsCapAndOrder() {

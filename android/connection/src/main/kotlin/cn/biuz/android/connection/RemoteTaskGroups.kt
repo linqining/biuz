@@ -158,6 +158,30 @@ suspend fun AppSession.saveTaskGroup(
     connection.call("task-groups", "save", RPCValue.json(JSONValue.Obj(fields)))
 }
 
+/** 创建分组（save {title}，返回新建组 id）。 */
+suspend fun AppSession.createTaskGroup(
+    workspacePath: String?,
+    workspaceIdentity: String?,
+    title: String,
+): String {
+    val trimmed = title.trim()
+    require(trimmed.isNotEmpty() && trimmed.length <= 200) { "分组名称需为 1–200 个字符" }
+    val fields = LinkedHashMap<String, JSONValue>()
+    if (!workspacePath.isNullOrEmpty()) fields["workspacePath"] = JSONValue.Str(workspacePath)
+    if (!workspaceIdentity.isNullOrEmpty()) fields["workspaceIdentity"] = JSONValue.Str(workspaceIdentity)
+    fields["title"] = JSONValue.Str(trimmed)
+    val result = connection.call("task-groups", "save", RPCValue.json(JSONValue.Obj(fields)))
+    val v = result.jsonValue
+    return v?.get("id")?.stringValue
+        ?: v?.get("result")?.objectValue?.get("id")?.stringValue
+        ?: throw IllegalStateException("建组回执缺 id")
+}
+
+/** 取消分组（ungroup：桌面把组内任务原位提升到顶层，幂等）。 */
+suspend fun AppSession.deleteTaskGroup(groupId: String) {
+    connection.call("task-groups", "ungroup", RPCValue.json(JSONValue.Str(groupId)))
+}
+
 /** task-groups.read（workspace 信封）。失败原样上抛（UI 分类上屏）。 */
 suspend fun AppSession.readTaskGroups(
     workspacePath: String?,

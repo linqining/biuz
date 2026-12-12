@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -625,11 +626,15 @@ private fun ConnectingSteps(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Text(
-            text = server.displayAddress,
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-            color = BiuZText3,
-        )
+        // mono 地址/主机名属技术细节（真机反馈 2026-11-26「去掉专业术语」——iOS R5
+        // 同裁决：地址类只进开发者模式），普通用户只见电脑名标题
+        if (developerMode) {
+            Text(
+                text = server.displayAddress,
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                color = BiuZText3,
+            )
+        }
         Spacer(Modifier.height(BiuZSpacing.sm))
         val steps = progress?.allSteps.orEmpty()
         val stepTitles = listOf(
@@ -639,6 +644,40 @@ private fun ConnectingSteps(
             stringResource(R.string.connect_step_4),
             stringResource(R.string.connect_step_5),
         )
+        // 2026-11-26 用户「连接页面还没改成 iOS 的简单重连页」：普通用户=紧凑状态卡
+        // （标题+细进度条+当前步一行，iOS R5 同裁决——五步明细整体 dev-gate）；取消收
+        // 口为取消钮单路径不变
+        if (!developerMode && steps.isNotEmpty()) {
+            val completed = progress?.completedCount ?: 0
+            val runningStep = steps.indexOfFirst { it.phase == ConnectStepState.Phase.running }
+            Spacer(Modifier.height(BiuZSpacing.xs))
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = {
+                    if (steps.isEmpty()) 0f else completed.toFloat() / steps.size.toFloat()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                color = BiuZSeal,
+                trackColor = cn.biuz.android.app.ui.theme.BiuZBgCard,
+            )
+            Spacer(Modifier.height(BiuZSpacing.xs))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 2.dp,
+                    color = BiuZSeal,
+                )
+                Spacer(Modifier.width(BiuZSpacing.sm))
+                Text(
+                    text = if (runningStep >= 0) {
+                        stepTitles.getOrElse(runningStep) { "" }
+                    } else {
+                        stringResource(R.string.connect_progress_fmt, completed, steps.size)
+                    },
+                    style = TextStyle(fontSize = 12.sp),
+                    color = BiuZText2,
+                )
+            }
+        } else {
         steps.forEachIndexed { index, step ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -681,13 +720,6 @@ private fun ConnectingSteps(
                 }
             }
         }
-        if (steps.isNotEmpty()) {
-            Spacer(Modifier.height(BiuZSpacing.xs))
-            Text(
-                text = stringResource(R.string.connect_progress_fmt, progress?.completedCount ?: 0, steps.size),
-                style = MaterialTheme.typography.labelMedium,
-                color = BiuZText2,
-            )
         }
         // 技术原文（connect.log 行）只进开发者模式——普通用户此前在连接卡里直接看到
         // 「relay-auth-required · 缺少登录凭据（JWT）」这类实现词（2026-11-24 真机目检发现）。

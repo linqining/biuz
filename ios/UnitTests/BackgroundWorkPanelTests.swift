@@ -43,21 +43,31 @@ final class BackgroundWorkPanelTests: XCTestCase {
     func testBlockedDefaultsFalseAndParsesExplicit() {
         XCTAssertFalse(work(status: "running").blocked)
         XCTAssertTrue(work(status: "running", blocked: true).blocked)
+        XCTAssertFalse(work(status: "running").parked)
+        var parkedWork = work(status: "running")
+        parkedWork.parked = true
+        XCTAssertTrue(parkedWork.parked)
     }
 
-    func testMockDemoProjectionGroupsRunningFirst() async {
-        // 演示投影（c1）：运行中在场且置顶、历史可折叠——面板分组的数据面契约
-        let store = MockConversationStore()
+    func testAttachmentUploadLimitIsTen() {
+        XCTAssertEqual(AttachmentUploadService.maxItems, 10)
+    }
+
+    func testEmptyStoreReturnsEmptyBackgroundWorks() async {
+        let store = EmptyConversationStore()
         let works = await store.backgroundWorks(in: "c1")
-        XCTAssertFalse(works.isEmpty, "演示会话 c1 应有后台工作")
-        XCTAssertTrue(works.contains(where: \.isRunning), "演示数据应含运行中条目")
-        XCTAssertTrue(works.contains(where: { $0.rawStatus == "resultPending" }),
-                      "演示数据应覆盖 resultPending（上游四态词表）")
-        // 演示运行中条目带 startedAt（面板耗时行数据源）
-        let running = works.first(where: \.isRunning)
-        XCTAssertNotNil(running?.startedAt, "运行中条目应携带 startedAt")
-        // 其余会话无数据不渲染（与 workflowRun 同口径）
-        let empty = await store.backgroundWorks(in: "c2")
-        XCTAssertTrue(empty.isEmpty)
+        XCTAssertTrue(works.isEmpty, "未连接空实现不得返回任何后台工作假数据")
+    }
+
+    func testBackgroundWorksGroupRunningFirst() {
+        let ended = work(status: "resultPending", startedAt: Date(timeIntervalSince1970: 100), endedAt: Date(timeIntervalSince1970: 200))
+        let live = work(status: "running", startedAt: Date(timeIntervalSince1970: 150))
+        let failed = work(status: "failed", startedAt: Date(timeIntervalSince1970: 120), endedAt: Date(timeIntervalSince1970: 180))
+        let items = [ended, live, failed]
+        let running = items.filter(\.isRunning)
+        let historical = items.filter { !$0.isRunning }
+        XCTAssertEqual(running.map(\.workId), [live.workId])
+        XCTAssertEqual(historical.count, 2)
+        XCTAssertNotNil(running.first?.startedAt)
     }
 }

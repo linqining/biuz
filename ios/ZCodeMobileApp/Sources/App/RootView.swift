@@ -29,21 +29,17 @@ struct RootView: View {
                     session: session,
                     onBrowseOffline: { allowOfflineBrowsing = true })
             } else {
-                // Tab 切换无动画直达、保留各栈滚动位置。
-                // ⚠ 待批栈**选中才挂载**：List（UICollectionView 背板）以 opacity(0)
-                // 常驻上层时，其 cell 手势在 UIKit 层仍会吃掉下层会话列表的 tap
-                //（SwiftUI allowsHitTesting(false) 挡不住——2026-11-25 test20 门禁红：
-                // 点会话行无反应、openChat 零调用；HEAD 的任务/文件两层是 ScrollView
-                // 无此问题）。待批是纯摘要列表，无状态保留诉求；会话/设置栈维持常驻。
+                // Tab 切换无动画直达、保留各栈滚动位置；PendingApprovalsView 已迁至 ScrollView，
+                // 不再触发 List/UICollectionView 隐层吃点问题，三 Tab 一并常驻零重载闪烁。
                 ZStack {
                     chatTab
                         .opacity(router.selectedTab == .chat ? 1 : 0)
                         .allowsHitTesting(router.selectedTab == .chat)
                         .accessibilityHidden(router.selectedTab != .chat)
-                    if router.selectedTab == .approvals {
-                        approvalsTab
-                            .transition(.opacity)
-                    }
+                    approvalsTab
+                        .opacity(router.selectedTab == .approvals ? 1 : 0)
+                        .allowsHitTesting(router.selectedTab == .approvals)
+                        .accessibilityHidden(router.selectedTab != .approvals)
                     settingsTab
                         .opacity(router.selectedTab == .settings ? 1 : 0)
                         .allowsHitTesting(router.selectedTab == .settings)
@@ -95,9 +91,8 @@ struct RootView: View {
 
     /// 根页替换条件：未配对（demo），或连接中且从未连上（remote Store 无实例——
     /// 含冷启动自动重连与根页/cover 发起的连接，叠加整层连接中反馈）；断线重连
-    /// （有快照）保持三 Tab。E2E 演示开关 -ZCodeDemoData 下保持演示 UI。
+    /// （有快照）保持三 Tab。
     private var showsConnectRoot: Bool {
-        guard !AppSession.isDemoDataEnabled else { return false }
         switch session.mode {
         case .demo:
             return true
@@ -287,12 +282,36 @@ struct ReconnectLoadingPage: View {
         return false
     }
 
+    private var isRelayAuthRequired: Bool {
+        if case .connectFailed(_, let err) = session.mode { return err.isRelayAuthRequired }
+        return false
+    }
+
+    private var isUnauthorizedToken: Bool {
+        if case .connectFailed(_, let err) = session.mode,
+           case .http(let status, _) = err, status == 401 {
+            return true
+        }
+        return false
+    }
+
+    private var lastConnectedLine: String? {
+        guard !isConnecting, let last = server?.lastConnectedAt else { return nil }
+        return String(localized: "上次连接：") + Self.lastConnectedFormatter.localizedString(for: last, relativeTo: Date())
+    }
+
+    private static let lastConnectedFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
+
     var body: some View {
         VStack(spacing: T.sp4) {
             Spacer(minLength: 0)
             ZCodeBrandMark(size: 64)
             Text("朱批")
-                .font(T.font(20, .semibold))
+                .font(T.font(22, .semibold))
                 .foregroundColor(T.seal)
             Spacer().frame(height: T.sp2)
             if isConnecting {
@@ -327,24 +346,65 @@ struct ReconnectLoadingPage: View {
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .accessibilityIdentifier("13-gate-cancel")
             } else {
-                Button {
-                    busy = true
-                    Task { await session.reconnect(); busy = false }
-                } label: {
-                    Text("立即重连")
-                        .font(T.font(15, .semibold))
-                        .foregroundColor(T.onSeal)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(T.seal)
-                        .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                if isRelayAuthRequired {
+                    Button {
+                        session.requestLoginFlow()
+                    } label: {
+                        Text("登录 Z.ai 账号")
+                            .font(T.font(15, .semibold))
+                            .foregroundColor(T.onSeal)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(T.seal)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    }
+                    .buttonStyle(PressableButtonStyle(ctaHaptic: true))
+                    .accessibilityIdentifier("13-gate-login")
+                } else if isUnauthorizedToken {
+                    Button {
+                        session.requestConnectFlow(editTokenOnly: true, initialScan: true)
+                    } label: {
+                        Text("重新扫码更新令牌")
+                            .font(T.font(15, .semibold))
+                            .foregroundColor(T.onSeal)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(T.seal)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    }
+                    .buttonStyle(PressableButtonStyle(ctaHaptic: true))
+                    .accessibilityIdentifier("13-gate-rescan")
+                } else {
+                    Button {
+                        busy = true
+                        Task { await session.reconnect(); busy = false }
+                    } label: {
+                        Text("立即重连")
+                            .font(T.font(15, .semibold))
+                            .foregroundColor(T.onSeal)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(T.seal)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    }
+                    .buttonStyle(PressableButtonStyle(ctaHaptic: true))
+                    .disabled(busy)
+                    .opacity(busy ? 0.6 : 1)
+                    .accessibilityIdentifier("13-gate-reconnect")
                 }
-                .buttonStyle(.plain)
-                .disabled(busy)
-                .opacity(busy ? 0.6 : 1)
-                .accessibilityIdentifier("13-gate-reconnect")
+                if !isUnauthorizedToken {
+                    Button {
+                        session.requestConnectFlow(editTokenOnly: false, initialScan: true)
+                    } label: {
+                        Text("重新扫码配对")
+                            .font(T.font(14, .medium))
+                            .foregroundColor(T.text2)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityIdentifier("13-gate-rescan")
+                }
             }
             Button {
                 onBrowseOffline()
@@ -356,6 +416,12 @@ struct ReconnectLoadingPage: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("13-gate-offline")
+            if let lastConnectedLine {
+                Text(lastConnectedLine)
+                    .font(T.font(11))
+                    .foregroundColor(T.text3)
+                    .accessibilityIdentifier("13-gate-last-connected")
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, T.sp6)
@@ -446,14 +512,14 @@ struct ConnectionBanner: View {
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Text(model.detail)
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
             Spacer()
             Button(action: model.onAction) {
                 Text(model.action)
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.accentText)
                     .padding(.horizontal, T.sp2)
                     .frame(minHeight: 44)
@@ -523,17 +589,28 @@ struct ZCodeTabBar: View {
         } label: {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: selected ? item.selectedIcon : item.icon)
-                        .font(.system(size: 22))
-                        .foregroundColor(selected ? T.accent : T.text3)
-                        .frame(height: 24)
+                    // 待批 tab 用品牌印形（2026-11-26 用户裁决「iOS 端参考安卓的待批，
+                    // 待批 tab 用品牌印形」——Android 已落地，iOS 对齐；ZhupiSeal
+                    // 资产即主印「批」）
+                    if item.tab == .approvals {
+                        Image("ZhupiSeal")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 20, height: 20)
+                            .frame(height: 24)
+                    } else {
+                        Image(systemName: selected ? item.selectedIcon : item.icon)
+                            .font(.system(size: 22))
+                            .foregroundColor(selected ? T.accent : T.text3)
+                            .frame(height: 24)
+                    }
                     if count > 0 {
                         TabBadge(count: count, color: badgeColor(for: item.tab))
                             .offset(x: 12, y: -6)
                     }
                 }
                 Text(item.title)
-                    .font(T.font(10.5, selected ? .semibold : .medium))
+                    .font(T.font(11, selected ? .semibold : .medium))
                     .foregroundColor(selected ? T.accent : T.text3)
             }
             .frame(maxWidth: .infinity, minHeight: 48)

@@ -58,6 +58,28 @@ class RelayLinkTests {
         assertEquals("wss://zcode.z.ai/ws", link.wssURL)
     }
 
+    /**
+     * 新版桌面二维码带 `t`（生成时间戳）但**没有 hash**——必须是 V2。
+     *
+     * 2026-11-27 iOS 侧「扫码链接失败」的根因就是把这个形态判成 V1 残缺后整条拒绝；
+     * Android 实现（`isV2 = hash == null`，t 不参与）本就正确，本用例锁住该语义，
+     * 防止未来向 iOS 的错误写法「对齐」。
+     */
+    @Test
+    fun testParseRelayLinkV2WithTimestampParam() {
+        val link = ConnectURLParser.parseRelayLink(
+            "https://zcode.z.ai/remote/v4?sid=d_v2_sid&t=1791033721496&mid=mid-1" +
+                "&name=MacBook-Pro-9.local&app_version=4.0.0",
+        )
+        assertNotNull(link, "带 t 无 hash 的新版二维码必须解析成功")
+        assertEquals(true, link.isV2, "t 只是时间戳，不得把链接判成 V1")
+        assertNull(link.passHash)
+        assertEquals("mid-1", link.deviceMid)
+        assertEquals("wss://zcode.z.ai/api/v1/remote/ws2", link.wssURL)
+        assertEquals("MacBook-Pro-9.local", link.machineName)
+        assertEquals("4.0.0", link.desktopAppVersion)
+    }
+
     @Test
     fun testParseRelayLinkRejectsNonRelayInputs() {
         assertNull(ConnectURLParser.parseRelayLink("http://zcode.z.ai/remote/v4?sid=s&hash=h")) // 非 https

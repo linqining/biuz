@@ -17,6 +17,7 @@ test('未知 kind 落 reasoning，未知 status 落 done', () => {
 });
 
 test('三种 kind 的标签与颜色令牌', () => {
+  assert.strictEqual(model.normalizeEntry({ kind: 'reasoning', text: 'x' }, 0).color, 'var(--color-muted)');
   assert.strictEqual(model.normalizeEntry({ kind: 'toolCall', toolName: 'Bash' }, 0).label, '工具');
   assert.strictEqual(model.normalizeEntry({ kind: 'assistant', text: 'hi' }, 0).label, '回复');
   assert.strictEqual(

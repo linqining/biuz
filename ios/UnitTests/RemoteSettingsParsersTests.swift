@@ -52,18 +52,20 @@ final class RemoteSettingsParsersTests: XCTestCase {
         [
           {"id":"a1","name":"reviewer","description":"审查代码","scope":"user",
            "source":"user","enabled":true,"tools":["read","grep"]},
-          {"id":"a2","name":"explore"}
+          {"id":"a2","name":"explore","inheritParentModel":true}
         ]
         """
         let rows = RemoteSettingsParsers.parseSubagentEntries(try json(raw))
         XCTAssertEqual(rows.count, 2)
         XCTAssertEqual(rows[0].name, "reviewer")
+        XCTAssertNil(rows[0].inheritParentModel)
         XCTAssertFalse(rows[0].toolsAll)
         XCTAssertEqual(rows[0].tools?.count, 2)
-        // tools 缺席 = 全部工具；enabled 缺席默认 true；description 缺省空
+        // tools 缺席 = 全部工具；enabled 缺席默认 true；description 缺省空；inheritParentModel 解析
         XCTAssertTrue(rows[1].toolsAll)
         XCTAssertTrue(rows[1].enabled)
         XCTAssertEqual(rows[1].description, "")
+        XCTAssertEqual(rows[1].inheritParentModel, true)
         // 缺 name 丢弃
         let dropped = RemoteSettingsParsers.parseSubagentEntries(try json(#"[{"id":"a3"}]"#))
         XCTAssertTrue(dropped.isEmpty)

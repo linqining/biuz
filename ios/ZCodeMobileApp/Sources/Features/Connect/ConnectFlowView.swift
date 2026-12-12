@@ -128,6 +128,19 @@ struct ConnectHomeView: View {
                 // 2026-11-25 用户裁决：本页是唯一扫码入口（设置页重复入口已撤），
                 // 主 CTA 为品牌朱磦（seal/onSeal，与主印同色成对）
                 PrimaryButton(title: "扫码连接桌面端", identifier: "l1-btn-scan", sealStyle: true, action: onScan)
+                if !session.isOAuthLoggedIn {
+                    Button {
+                        session.requestLoginFlow()
+                    } label: {
+                        Label(String(localized: "登录 Z.ai 账号"), systemImage: "person.crop.circle")
+                            .font(T.font(14, .medium))
+                            .foregroundColor(T.text2)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityIdentifier("l1-btn-login")
+                }
                 if developerMode {
                     Button(action: onManual) {
                         Label(String(localized: "手动输入地址连接"), systemImage: "server.rack")
@@ -172,7 +185,7 @@ struct ConnectHomeView: View {
                     .font(T.font(22, .heavy))
                     .foregroundColor(T.text)
                 Text(String(localized: "连接桌面端 Agent 服务（ZCode 社区版），开始遥控与审批"))
-                    .font(T.font(12.5))
+                    .font(T.font(13))
                     .foregroundColor(T.text2)
             }
         }
@@ -220,14 +233,14 @@ struct ConnectHomeView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 0) {
                     Text(server.displayName)
-                        .font(T.font(14.5, .bold))
+                        .font(T.font(15, .bold))
                         .foregroundColor(T.text)
                     if server.relay != nil {
                         Text(String(localized: "云中继"))
-                            .font(T.font(9, .bold))
+                            .font(T.font(10, .bold))
                             .foregroundColor(T.accentText)
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
+                            .padding(.vertical, 2)
                             .background(T.accentDim)
                             .clipShape(Capsule())
                             .padding(.leading, 6)
@@ -242,7 +255,7 @@ struct ConnectHomeView: View {
                 Text(server.lastConnectedAt.map {
                     String(localized: "上次连接 · ") + Self.relativeFormatter.localizedString(for: $0, relativeTo: Date())
                 } ?? String(localized: "尚未连接过"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
             Spacer()
@@ -250,13 +263,14 @@ struct ConnectHomeView: View {
                 Task { await connect(config: server) }
             } label: {
                 Text(String(localized: "连接"))
-                    .font(T.font(13.5, .semibold))
-                    .foregroundColor(T.onAccent)
-                    .padding(.horizontal, 20)
+                    .font(T.font(14, .semibold))
+                    .foregroundColor(T.accentText)
+                    .padding(.horizontal, 16)
                     .frame(minHeight: 44)
-                    .background(T.accent)
+                    .background(T.accentDim)
                     .clipShape(RoundedRectangle(cornerRadius: T.rM))
             }
+            .buttonStyle(PressableButtonStyle())
             .accessibilityIdentifier("l1-act-reconnect")
         }
         .card(padding: 14)
@@ -271,10 +285,10 @@ struct ConnectHomeView: View {
                     .foregroundColor(T.text3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(localized: "如何在桌面端开启？"))
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.text)
                     Text("$ zcode --web --host 0.0.0.0")
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }
@@ -420,7 +434,7 @@ struct ConnectHelpView: View {
                     .font(.system(size: 12))
                     .foregroundColor(T.text3)
                 Text(String(localized: "桌面端终端"))
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                 Spacer()
                 Button {
@@ -465,7 +479,7 @@ struct ConnectHelpView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(T.font(13, .semibold)).foregroundColor(T.text)
                 Text(detail)
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                     .lineLimit(2)
             }
@@ -599,7 +613,7 @@ struct ManualConnectView: View {
                 }
                 if !tokenText.isEmpty {
                     Text("…\(tokenText.suffix(4))")
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                 }
                 Button {
@@ -667,7 +681,7 @@ struct ManualConnectView: View {
                 .font(T.font(12, .bold))
                 .foregroundColor(T.text2)
             Text(LocalizedStringKey(pill))
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 1)
@@ -698,7 +712,7 @@ struct ManualConnectView: View {
                 .font(.system(size: 11))
                 .foregroundColor(tint)
             Text(text)
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
                 .lineSpacing(2)
         }

@@ -370,6 +370,26 @@ class RemoteSessionsIndexStore(
     suspend fun backfillSessionFields(items: List<JSONValue>): Set<String> =
         table.backfillSessionFields(items, titleOverriddenIds = titleOverrides.keys)
 
+    // MARK: 跨工作区 sessions-index 帧（2026-11-26「两个转圈只显一个」根修的数据面）
+
+    /**
+     * 跨区 sessions-index 快照 → 既有行字段级刷新。web 真值【实证·上游仓】：
+     * applyProjectTaskActivities（project-sidebar/view.ts:35-41）只对 tasks-index
+     * 持久行（左表）map 附着 activity——sessions-index 行**不建列表行**；转圈只认
+     * 实时 phase（taskListRowActivity.ts:41-44）。返回实际刷新行数（diag 用）。
+     */
+    suspend fun applyForeignSnapshot(snapshot: JSONValue): Int =
+        table.applyForeignSnapshot(snapshot)
+
+    /**
+     * 跨区 sessions-index 单条增量：`session.upserted` 刷新既有行；
+     * `session.removed` 只撤实时活性（phase 回终态默认 + overlay 撤除），**不删行**
+     * （web session.removed 只移除实时 detail，持久行删除归 task-index tombstone
+     * ——mapSessionSummaryToTaskMeta.ts:5-6 注释口径）。命中已知 op 返回 true。
+     */
+    suspend fun applyForeignDelta(delta: JSONValue): Boolean =
+        table.applyForeignDelta(delta)
+
     /** 合并表直读（测试/诊断面）。 */
     suspend fun sessionSummaries(): Map<String, SessionSummary> = table.snapshot()
 

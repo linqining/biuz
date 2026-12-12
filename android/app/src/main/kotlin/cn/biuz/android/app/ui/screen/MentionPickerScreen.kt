@@ -29,7 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZRadius
@@ -38,40 +40,74 @@ import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.protocol.FileNode
+import cn.biuz.android.store.PluginCatalogEntry
 import kotlinx.coroutines.delay
 
 /**
- * G15 @ 文件提及候选面板（web promptInputTriggers @ 触发的触屏对位，2026-11-25 与
+ * G15 @ 提及候选面板（web promptInputTriggers @ 触发的触屏对位，2026-11-25 与
  * iOS ReferenceFilePickerSheet 同构）：符号自动触发需键盘游标监听——触屏以显式入口
  * + 候选面板承载同一语义，点选把 `@"path" ` 插回 composer 草稿（宿主 updateDraft）。
  * 检索 = 连接态 file.searchWorkspaceFiles 服务端（400ms 防抖，CommandCenter 同窗）；
  * 空结果态如实。
+ * 2026-11-26 插件面（web @ 面板 plugins 分组对位【实证·上游仓 mentionPanelRouting.ts:6-11
+ * CONTEXT_GROUP_ORDER 首组 plugins】）：scope 两 tab 文件/插件；插件 = zcode-agent
+ * getPluginReferenceCatalog（enabled 且无同名冲突——冲突项上游禁选 fail closed 同规），
+ * 点选插 `[@名称](plugin://pluginId) `（身份只在 destination【mentionMarkdown.ts
+ * buildPluginMentionMarkdown】）。whiteboards/extensions 无移动数据源，如实不做。
  */
 @Composable
 fun MentionPickerScreen(
     session: AppSession,
     onBack: () -> Unit,
     onPick: (FileNode) -> Unit,
+    onPickPlugin: (PluginCatalogEntry) -> Unit = {},
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
 
+    var scope by remember { mutableStateOf("files") } // files | plugins
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<FileNode>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var plugins by remember { mutableStateOf<List<PluginCatalogEntry>>(emptyList()) }
+    var pluginsLoading by remember { mutableStateOf(false) }
 
     LaunchedEffect(query, surface.epoch) {
+        if (scope != "files") return@LaunchedEffect
         val trimmed = query.trim()
+        searching = true
         if (trimmed.isEmpty()) {
-            results = emptyList()
+            val hits = runCatching { fileStore.searchFiles("", limit = 25) }.getOrDefault(emptyList())
+            if (hits.isNotEmpty()) {
+                results = hits
+            } else {
+                val tree = runCatching { fileStore.fileTree() }.getOrDefault(emptyList())
+                val flat = ArrayList<FileNode>()
+                fun collect(items: List<FileNode>) {
+                    for (node in items) {
+                        if (!node.isDirectory) flat.add(node)
+                        node.children?.let(::collect)
+                        if (flat.size >= 25) return
+                    }
+                }
+                collect(tree)
+                results = flat
+            }
             searching = false
             return@LaunchedEffect
         }
-        searching = true
         delay(400)
         results = runCatching { fileStore.searchFiles(trimmed, limit = 50) }
             .getOrDefault(emptyList())
         searching = false
+    }
+
+    // 插件候选：进入插件 tab 拉一次 catalog（草稿语境=workspace 当前 catalog），query 本地过滤
+    LaunchedEffect(scope, surface.epoch) {
+        if (scope != "plugins") return@LaunchedEffect
+        pluginsLoading = true
+        plugins = runCatching { surface.conversation.pluginCatalog() }.getOrDefault(emptyList())
+        pluginsLoading = false
     }
 
     Column(
@@ -97,7 +133,7 @@ fun MentionPickerScreen(
                     .testTag("15-act-back"),
             )
             Text(
-                text = "引用文件",
+                text = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "引用文件",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BiuZText,
@@ -105,16 +141,52 @@ fun MentionPickerScreen(
             )
         }
 
+        // scope 两 tab（文件/插件——web @ 面板 plugins 分组的触屏对位；小程序 mention
+        // 浮层 scope tabs 同构交互）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = BiuZSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+        ) {
+            MentionScopeTab(
+                label = stringResource(R.string.mention_scope_files),
+                selected = scope == "files",
+                tag = "15-tab-files",
+                onClick = { scope = "files" },
+            )
+            MentionScopeTab(
+                label = stringResource(R.string.mention_scope_plugins),
+                selected = scope == "plugins",
+                tag = "15-tab-plugins",
+                onClick = { scope = "plugins" },
+            )
+        }
+
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            placeholder = { Text("搜索文件名或路径", fontSize = 13.sp) },
+            placeholder = {
+                Text(
+                    text = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "搜索文件名或路径",
+                    fontSize = 13.sp,
+                )
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = BiuZSpacing.md)
                 .testTag("15-search"),
         )
+
+        val filteredPlugins = if (query.isBlank()) {
+            plugins
+        } else {
+            val q = query.trim().lowercase()
+            plugins.filter {
+                it.name.lowercase().contains(q) || it.pluginId.lowercase().contains(q)
+            }
+        }
 
         LazyColumn(
             modifier = Modifier
@@ -123,7 +195,70 @@ fun MentionPickerScreen(
                 .padding(horizontal = BiuZSpacing.md),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
-            if (searching) {
+            if (scope == "plugins") {
+                if (pluginsLoading) {
+                    item(key = "15-plugins-loading") {
+                        Text(
+                            text = stringResource(R.string.trigger_loading),
+                            fontSize = 12.sp,
+                            color = BiuZText3,
+                            modifier = Modifier
+                                .padding(vertical = BiuZSpacing.offsetLg)
+                                .testTag("15-plugins-loading"),
+                        )
+                    }
+                } else if (filteredPlugins.isEmpty()) {
+                    item(key = "15-plugins-empty") {
+                        Text(
+                            text = stringResource(R.string.mention_plugins_empty),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = BiuZSpacing.offsetLg)
+                                .testTag("15-plugins-empty"),
+                        )
+                    }
+                } else {
+                    items(filteredPlugins.size, key = { "15-plugin-${filteredPlugins[it].pluginId}" }) { index ->
+                        val entry = filteredPlugins[index]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgCard)
+                                .clickable { onPickPlugin(entry) }
+                                .padding(BiuZSpacing.sm)
+                                .testTag("15-plugin-row-$index"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                        ) {
+                            Text(
+                                text = "🧩",
+                                fontSize = 13.sp,
+                            )
+                            Column {
+                                Text(
+                                    text = entry.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = BiuZText,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = entry.description.ifBlank { entry.pluginId },
+                                    fontSize = 10.sp,
+                                    color = BiuZText3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (searching) {
                 item(key = "15-searching") {
                     Text(
                         text = "检索中…",
@@ -197,4 +332,26 @@ fun MentionPickerScreen(
             }
         }
     }
+}
+
+/** 提及面板 scope tab（胶囊选中态；选中 = 朱磦描边 + 淡底，未选 = 卡面）。 */
+@Composable
+private fun MentionScopeTab(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = label,
+        fontSize = 12.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (selected) cn.biuz.android.app.ui.theme.BiuZSeal else BiuZText3,
+        modifier = Modifier
+            .clip(BiuZRadius.small)
+            .background(if (selected) cn.biuz.android.app.ui.theme.BiuZSealDim else BiuZBgCard)
+            .clickable { onClick() }
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
+            .testTag(tag),
+    )
 }

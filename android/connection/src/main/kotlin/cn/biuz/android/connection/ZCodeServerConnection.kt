@@ -153,6 +153,23 @@ sealed class ConnectError : Exception() {
             is RelayAuthRequired -> "云中继需要登录 Z.ai 账号"
         }
 
+    /**
+     * 人话失败原因（真机反馈 2026-11-26「断开后只有立即重连不够——错误原因要人话」
+     * 第一步：连接门页 detail 改读本表；headline/codeLine 等术语词表留开发者模式面）。
+     */
+    val friendlyLine: String
+        get() = when (this) {
+            is Http ->
+                if (status == 401) "访问令牌验证失败，请重新扫码配对"
+                else "桌面端服务返回错误，请稍后重试"
+            is Timeout -> "电脑没有响应——请确认桌面端已打开、与手机连同一网络"
+            is ProtocolVersion -> "桌面端版本过旧，请升级桌面端后重试"
+            is EmptyWorkspaces -> "桌面端还没有打开的工作区"
+            is HandshakeFailed -> "与桌面端握手失败，请确认桌面端已升级到支持手机遥控的版本"
+            is Transport -> "连不上电脑——请确认桌面端正在运行，且手机与电脑在同一网络"
+            is RelayAuthRequired -> "云中继需要登录 Z.ai 账号"
+        }
+
     /** mono 错误码行（l3-err-code） */
     val codeLine: String
         get() = when (this) {
@@ -631,12 +648,12 @@ class ZCodeServerConnection(
                 set("clientId", registeredClientId)
                 set("clientKind", "mobileApp") // transport.ts:73 预留值
                 set("appVersion", appVersion)
+                val caps = LinkedHashMap<String, JSONValue>()
+                caps["workspaceHookReviewUi"] = JSONValue.Bool(true)
                 if (hello.capabilities["workflowRunDeltas"] == true) {
-                    set(
-                        "capabilities",
-                        JSONValue.Obj(mapOf("workflowRunDeltas" to JSONValue.Bool(true))),
-                    )
+                    caps["workflowRunDeltas"] = JSONValue.Bool(true)
                 }
+                set("capabilities", JSONValue.Obj(caps))
             }
             client.call("zcode-agent", "initializeConversationV4", clientHello, timeout = 5.seconds)
             progress = progress.copy(
@@ -722,6 +739,7 @@ class ZCodeServerConnection(
                 hello = attempt()
             }
             hello ?: return
+            helloMessage = hello
             val clientHello = RPCValue.jsonObject {
                 set("kind", "clientHello")
                 set("protocolVersion", V4HelloMessage.wireProtocolVersion)
@@ -730,12 +748,12 @@ class ZCodeServerConnection(
                 set("appVersion", appVersion)
                 // 单向宣告规则同 LAN 路：Host 宣告 workflowRunDeltas 才回显
                 //（transport.ts:72-83 .strict()，capabilities 键集封闭）
+                val caps = LinkedHashMap<String, JSONValue>()
+                caps["workspaceHookReviewUi"] = JSONValue.Bool(true)
                 if (hello.capabilities["workflowRunDeltas"] == true) {
-                    set(
-                        "capabilities",
-                        JSONValue.Obj(mapOf("workflowRunDeltas" to JSONValue.Bool(true))),
-                    )
+                    caps["workflowRunDeltas"] = JSONValue.Bool(true)
                 }
+                set("capabilities", JSONValue.Obj(caps))
             }
             try {
                 client.call("zcode-agent", "initializeConversationV4", clientHello, timeout = 5.seconds)
@@ -858,14 +876,30 @@ class ZCodeServerConnection(
                 .filter { it.canBridge }
                 .map { workspaceInfoFrom(it) }
                 .toMutableList()
-            if (activeEntry != null &&
-                !relayWorkspaces.any { it.path == (activeEntry.path ?: activeEntry.workspaceKey) }
-            ) {
+            // active 工作区必须置首位（= 桥接目标 = 装配 Store 的那个 = 用户看到的那个）。
+            //
+            // 2026-11-27 根修「扫码成功后没有切换工作区」（iOS ZCodeServerConnection 同修）：
+            // 原实现只在 active **不在可桥列表**时才 add(0, …)；active 本身可桥（最常见）
+            // 时它留在清单原序位置 → `relayWorkspaces[0]` 可能是**别的**工作区，扫码连上
+            // 后停在非桌面当前的工作区。桥确实开在 activeWorkspaceKey 上（RelayChannelClient
+            // openBridge 用它），但 Store 装配与切换器都读 relayWorkspaces[0]，口径必须一致。
+            val activePath = activeEntry?.let { it.path ?: it.workspaceKey }
+            val activeIndex = if (activePath != null) {
+                relayWorkspaces.indexOfFirst { it.path == activePath }
+            } else {
+                -1
+            }
+            if (activeIndex > 0) {
+                relayWorkspaces.add(0, relayWorkspaces.removeAt(activeIndex))
+            } else if (activeIndex < 0 && activeEntry != null) {
+                // active 不可桥（web「不可桥不开桥」）：仍要出现在菜单首位并作为装配目标
+                // ——web resolveWebRemoteControlInitialWorkspaceSelection 的 canBridge=false
+                // 分支同语义（web-remote-control.ts:790-807）。
                 relayWorkspaces.add(
                     0,
                     ServerWorkspaceInfo(
-                        path = activeEntry.path ?: activeEntry.workspaceKey,
-                        label = server.displayName,
+                        path = activePath ?: summary.workspacePath,
+                        label = activeEntry.name ?: server.displayName,
                         workspaceIdentity = activeEntry.workspaceIdentity,
                     ),
                 )
@@ -1196,6 +1230,7 @@ class ZCodeServerConnection(
         frameSubscription?.cancel()
         frameSubscription = null
         val subscriptions: List<EventSubscription>
+        val foreignSubscriptions: List<EventSubscription>
         var configTopic: String? = null
         var configSubscriptionId: String? = null
         synchronized(routingLock) {
@@ -1207,11 +1242,16 @@ class ZCodeServerConnection(
             // 误判已挂、新连接上帧面缺失——真机重连场景的静默丢帧面）
             subscriptions = conversationFrameStreams.values.toList()
             conversationFrameStreams.clear()
+            // 跨区 sessions-index 帧流记账同口径作废（残留会让重连后 ensure 幂等重挂失效）
+            foreignSubscriptions = foreignSessionsIndexStreams.values.toList()
+            foreignSessionsIndexStreams.clear()
             configTopic = workspaceConfigTopicPath
             configSubscriptionId = workspaceConfigSubscriptionId
             workspaceConfigTopicPath = null
             workspaceConfigSubscriptionId = null
         }
+        subscriptions.forEach { it.cancel() }
+        foreignSubscriptions.forEach { it.cancel() }
         subscriptions.forEach { it.cancel() }
         val currentClient = client
         scope.launch {
@@ -1302,6 +1342,60 @@ class ZCodeServerConnection(
         // 幂等兜底：并发双挂时保先到、退后到（iOS MainActor 串行天然免疫，Kotlin 补齐）
         superseded?.cancel()
         log(ConnectLogLine.Kind.ok, "conversation 帧流已挂 · $streamKey")
+    }
+
+    /** 跨工作区 sessions-index 帧流记账（key = workspaceKey = identity || path；routingLock 护）。 */
+    private val foreignSessionsIndexStreams = LinkedHashMap<String, EventSubscription>()
+
+    /**
+     * 确保指定 **跨工作区** sessions-index 帧流已注册（幂等；2026-11-26「桌面两会话
+     * 进行中 App 只有一个转圈」根修的帧面）。桌面 dynamic 事件按 resolveWorkspaceKey =
+     * identity || path 分 emitter 派发（zcodeAgentService.ts:1568-1596）——连接区单路
+     * onDynamicSessionsIndexFrame eventListen（subscribeFrameStreams）收不到其它项目
+     * 的帧；web 侧栏逐 scope 订阅（useWorkspaceSessionsIndexItems + sessionsIndexRegistry）
+     * 同款形态。帧经 routeFrame 按 [topic]（"sessions-index/<workspaceKey>"）分流——
+     * Store 的 setFrameHandler(topic:) 须先于本调用注册（§5-3）；assemblerKey =
+     * "sessions/<streamKey>" 分片账本独立（连接区 sessions 账本不跨流混用）。
+     */
+    override suspend fun ensureForeignSessionsIndexStream(
+        workspacePath: String,
+        workspaceIdentity: String?,
+        topic: String,
+    ) {
+        val current = client
+        if (current == null || !isActive || workspacePath.isEmpty()) return
+        val streamKey = if (!workspaceIdentity.isNullOrEmpty()) workspaceIdentity else workspacePath
+        synchronized(routingLock) {
+            if (foreignSessionsIndexStreams.containsKey(streamKey)) return
+        }
+        val arg = RPCValue.jsonObject {
+            set("workspacePath", workspacePath)
+            if (!workspaceIdentity.isNullOrEmpty()) {
+                set("workspaceIdentity", workspaceIdentity)
+            }
+        }
+        val subscription = current.listen(
+            "zcode-agent", "onDynamicSessionsIndexFrame", arg,
+            handler = { payload ->
+                routeFrame(payload, assemblerKey = "sessions/$streamKey", handlerKey = topic)
+            },
+            onError = { error ->
+                scope.launch {
+                    log(
+                        ConnectLogLine.Kind.error,
+                        "跨区 sessions-index 帧流 EventError · $streamKey · ${error.message}",
+                    )
+                    // 服务端已终结该订阅；清记账使下次 conversations() 幂等重挂
+                    synchronized(routingLock) { foreignSessionsIndexStreams.remove(streamKey) }
+                }
+            },
+        )
+        var superseded: EventSubscription? = null
+        synchronized(routingLock) {
+            superseded = foreignSessionsIndexStreams.put(streamKey, subscription)
+        }
+        superseded?.cancel()
+        log(ConnectLogLine.Kind.ok, "跨区 sessions-index 帧流已挂 · $streamKey")
     }
 
     /**

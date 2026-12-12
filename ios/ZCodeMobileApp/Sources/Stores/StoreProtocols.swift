@@ -37,6 +37,16 @@ protocol ConversationStore: AnyObject, Sendable {
     // 一律静态分派到默认实现——仅由远端实现覆写不会生效（门禁第 1 轮实证：
     // chips 永不渲染、getView 从未发出）。以下方法在 extension 提供默认实现供
     // mock 演示回退（行为不变），但必须在此声明才能经 any 动态分派到远端实现。
+    /// 会话投影错误（`state.control.lastError`；web `ChatErrorBanner` 数据源）。
+    ///
+    /// 用户报障「执行错误在 app 端无显示」——双端此前零消费点。**必须是本体
+    /// requirement**：仅放 extension 默认实现会被 `any ConversationStore` 静态分派
+    /// 到默认值，子类覆写不生效（本文件 :34-39 已固化的同型坑，2026-11-29 实证复现）。
+    func sessionError(in conversationID: String) async -> SessionErrorInfo?
+
+    /// provider 请求重试态（`state.control.apiRetry`）。
+    func apiRetryState(in conversationID: String) async -> ApiRetryState?
+
     /// 向上分页：取更早历史行（拼接去重由实现负责）；返回是否还有更早数据。
     func loadOlder(conversationID: String) async -> Bool
     /// 最近一次 createConversation 失败原文（连接态新建失败行数据源；空串 = 无——
@@ -57,12 +67,27 @@ protocol ConversationStore: AnyObject, Sendable {
     /// ——空会话与失败由此区分。真机报障「消息区空白且无提示」修复的 read 面：
     /// 订阅失败/rowsRange 失败此前只落 diag 键，UI 完全不可见）
     func conversationLoadFailure(in conversationID: String) async -> String?
+    /// 精确「还有更早历史」判定（快照尾窗 firstRowId 驱动——上游 rowsWindow.firstRowId
+    /// 【实证·上游仓 snapshot.ts:511-520】；nil = 快照未携/未知 → UI 回退探针语义。
+    /// requirement 声明理由同上：any 存在类型下动态分派）。目标/计划/workflow/子代理/
+    /// 后台任务面板数据源 = 快照 state 投影（A 区顶层字段，snapshot.ts:560-592），与
+    /// rows 尾窗独立——行窗口化不影响它们。
+    func hasOlderRows(in conversationID: String) async -> Bool?
     /// 纯内存会话摘要（P0 缓存先行：无 RPC——首屏标题等元数据即时投影；默认 nil，
     /// 远程实现=bootstrap/sessions-index/task 索引合并表的即时读取，全量对账由
     /// conversations() 后台完成）
     func cachedConversation(_ conversationID: String) async -> Conversation?
     /// workspace 级配置目录只读投影（ChatView chips 数据源；nil = 无数据）
     func workspaceConfig() async -> WorkspaceConfigInfo?
+    /// composer `$` 技能候选（skills 频道 list {workspacePath}【实证·上游仓 skills.ts:16-22
+    /// + 手机 allowlist windowHostAttachmentRpcPolicy.ts:61】；过滤=enabled+glm 源+同名
+    /// scope 折叠 workspace>plugin>user【skillsMentionProvider.ts:22-38 同规】。requirement
+    /// 声明理由同「本期接入面」——any 存在类型下动态分派）
+    func skills() async -> [SkillInfo]
+    /// composer `@` 插件候选（zcode-agent getPluginReferenceCatalog【实证·上游仓
+    /// zcodeAgentService.ts:5384-5391】；只返回 enabled 且无同名冲突——冲突项上游禁选
+    /// fail closed 同规）
+    func pluginCatalog() async -> [PluginCatalogEntry]
     /// 会话级模型选择（state.modelSelection——桌面 composer 变更随会话 state delta
     /// 到达；覆盖 workspace 级 getView 作为 chips 权威显示源；provider 是 getView
     /// 失败时同模型/思考档切换的权威兜底源；nil = 无数据）
@@ -115,6 +140,7 @@ protocol ConversationStore: AnyObject, Sendable {
     /// color = save（id 在场即更新）；deleteTaskGroup = ungroup（组内任务原位提升到
     /// 顶层，幂等）。返回 nil=成功、非 nil=失败原因（写面禁止静默，UI 必须如实提示）。
     func moveConversationToGroup(_ conversationID: String, groupName: String) async -> String?
+    func createTaskGroup(title: String) async -> String?
     func renameTaskGroup(groupId: String, title: String) async -> String?
     func updateTaskGroupColor(groupId: String, color: String) async -> String?
     /// G36 组置顶排序（move 组节点 wire——实现处注释含取证）
@@ -148,6 +174,20 @@ protocol ConversationStore: AnyObject, Sendable {
     func subagentSessions(in conversationID: String) async -> [SubagentSessionSummary]
     /// G28 头像叠组数据源（v4 subagentProjectionState running/ended 完整投影；nil = 无数据）
     func subagentProjection(in conversationID: String) async -> SubagentProjectionState?
+    /// `state.activitySummaryDismissed`（v4.0.0 活动摘要忽略集；nil = 无数据）
+    func activitySummaryDismissed(in conversationID: String) async -> ActivitySummaryDismissed?
+    /// `state.activityAvatarDismissed`（v4.2.0 活动计数与头像组共用边界；nil = 无数据）
+    func activityAvatarDismissed(in conversationID: String) async -> ActivitySummaryDismissed?
+    /// `state.completedActivityCount`（v4.0.0 完整历史独立 child + Workflow 数；nil = 缺席/旧桌面）
+    func completedActivityCount(in conversationID: String) async -> Int?
+    /// `state.latestFileChanges`（v4.2.0 最近一轮文件变更摘要；nil = 缺席/无变更）
+    func latestFileChanges(in conversationID: String) async -> TurnFileChanges?
+    /// 单轮文件变更明细（`conversationFileChangesV4`；失败抛出真实 RPC 拒因）
+    func turnFileChanges(
+        in sessionID: String,
+        targetRowId: Int,
+        targetEntityId: String
+    ) async throws -> [TurnFileChangeItem]
 
     /// 本轮 Hook 汇总（`hookInvocation` 行派生；默认空 = 不渲染入口）
     func hookInvocations(in conversationID: String) async -> [HookInvocationInfo]
@@ -157,9 +197,14 @@ protocol ConversationStore: AnyObject, Sendable {
     /// 目标暂停/继续（pauseGoal / resumeGoal；桌面代执行；返回命令回执供失败反馈）
     @discardableResult
     func setGoalPaused(_ paused: Bool, conversationID: String) async -> JSONValue?
-    /// 取消后台工作（cancelBackgroundWork {workId}；返回命令回执供失败反馈）
+    /// 停止当前运行中的 turn（stop {expectedForegroundExecutionId?}）
+    @discardableResult
+    func stopTurn(sessionId: String) async -> JSONValue?
     @discardableResult
     func cancelWork(_ conversationID: String, workId: String) async -> JSONValue?
+    /// 停止运行中/parked 的后台子代理（stopSubagent {taskId, executionId}）
+    @discardableResult
+    func stopSubagent(_ conversationID: String, taskId: String, executionId: String) async -> JSONValue?
     /// 恢复工作流运行（resumeWorkflowRun {workId, name?}；返回命令回执供失败反馈）
     @discardableResult
     func resumeWorkflowRun(_ conversationID: String, workId: String, name: String?) async -> JSONValue?
@@ -365,6 +410,13 @@ struct AttachmentRPCError: Error {
 }
 
 extension ConversationStore {
+    /// 会话列表级读面失败文本（nil = 正常）。
+    ///
+    /// 2026-11-28：会话列表页此前**没有错误态**（`RemoteConversationStore.conversationsLoadFailure()`
+    /// 全仓零调用点），同步失败与真空态共用同一屏。抽到协议层（默认 nil，远端 store 覆写），
+    /// 列表页据此区分「没会话」与「没同步上」。
+    func conversationsLoadFailure() -> String? { nil }
+
     var isReadOnly: Bool { false }
 
     // MARK: 以下能力仅远端实现覆写；默认实现让 mock 演示无需感知（演示行为不变）
@@ -387,12 +439,23 @@ extension ConversationStore {
     /// 向上分页：取更早历史行（拼接去重由实现负责）；返回是否还有更早数据。
     func loadOlder(conversationID: String) async -> Bool { false }
 
+    // 投影错误/重试态的默认实现（要求在本体声明 `:49-56`；此处供 Empty/Mock 回退）。
+    // **必须两处都有**：本体 requirement 决定动态分派走子类型实现，extension 默认
+    // 决定未覆写者的合法兜底——只留其一都会出问题（前者=静默丢弃，后者=静态分派）。
+    func sessionError(in conversationID: String) async -> SessionErrorInfo? { nil }
+    func apiRetryState(in conversationID: String) async -> ApiRetryState? { nil }
+
     /// 加载失败透出（演示态无失败面，恒 nil——空会话按正常空态呈现）
     func conversationLoadFailure(in conversationID: String) async -> String? { nil }
+
+    /// 精确「还有更早历史」默认 nil（演示态无翻页面——探针语义由调用方回退）
+    func hasOlderRows(in conversationID: String) async -> Bool? { nil }
     func cachedConversation(_ conversationID: String) async -> Conversation? { nil }
 
     /// workspace 级配置目录只读投影（ChatView chips 数据源；nil = 无数据）
     func workspaceConfig() async -> WorkspaceConfigInfo? { nil }
+    func skills() async -> [SkillInfo] { [] }
+    func pluginCatalog() async -> [PluginCatalogEntry] { [] }
 
     /// 桌面端模型选择只读视图（model-selection.getView；nil = 无数据）
     func modelSelectionView() async -> ModelSelectionInfo? { nil }
@@ -447,6 +510,10 @@ extension ConversationStore {
     func moveConversationToGroup(_ conversationID: String, groupName: String) async -> String? {
         String(localized: "未连接桌面端，分组未同步")
     }
+    func createTaskGroup(title: String) async -> String? {
+        String(localized: "未连接桌面端，分组未创建")
+    }
+
     func renameTaskGroup(groupId: String, title: String) async -> String? {
         String(localized: "未连接桌面端，分组未同步")
     }
@@ -487,10 +554,21 @@ extension ConversationStore {
     func backgroundWorks(in conversationID: String) async -> [BackgroundWorkSummary] { [] }
     func subagentSessions(in conversationID: String) async -> [SubagentSessionSummary] { [] }
     func subagentProjection(in conversationID: String) async -> SubagentProjectionState? { nil }
+    func activitySummaryDismissed(in conversationID: String) async -> ActivitySummaryDismissed? { nil }
+    func activityAvatarDismissed(in conversationID: String) async -> ActivitySummaryDismissed? { nil }
+    func completedActivityCount(in conversationID: String) async -> Int? { nil }
+    func latestFileChanges(in conversationID: String) async -> TurnFileChanges? { nil }
+    func turnFileChanges(
+        in sessionID: String,
+        targetRowId: Int,
+        targetEntityId: String
+    ) async throws -> [TurnFileChangeItem] { [] }
     func hookInvocations(in conversationID: String) async -> [HookInvocationInfo] { [] }
     func lastCommandErrorText() async -> String? { nil }
     func setGoalPaused(_ paused: Bool, conversationID: String) async -> JSONValue? { nil }
+    func stopTurn(sessionId: String) async -> JSONValue? { nil }
     func cancelWork(_ conversationID: String, workId: String) async -> JSONValue? { nil }
+    func stopSubagent(_ conversationID: String, taskId: String, executionId: String) async -> JSONValue? { nil }
     func resumeWorkflowRun(_ conversationID: String, workId: String, name: String?) async -> JSONValue? { nil }
     func amendWorkflowRunSettings(
         _ conversationID: String, workId: String,
@@ -592,6 +670,33 @@ struct WorkspaceConfigInfo: Equatable {
     }
     var options: [Option] = []
     var slashCommands: [SlashCommand] = []
+}
+
+/// composer `$` 技能候选行（skills 频道 list 的 SkillSummary 移动投影；字段词表
+/// 【实证·上游仓 skills-types.ts:10-36】：id/name/description/path/scope/enabled/pluginName?。
+/// scope = workspace|user|plugin；pluginName 仅 plugin scope 携带）。
+struct SkillInfo: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let description: String
+    let path: String
+    let scope: String
+    let enabled: Bool
+    let pluginName: String?
+}
+
+/// composer `@` 插件候选行（zcode-agent getPluginReferenceCatalog 回执投影；字段词表
+/// 【实证·上游仓 zcode-protocol/index.ts:3247-3270】：pluginId（`name@marketplace` 稳定
+/// 身份）/name/marketplace/description?/enabled/conflictingPluginIds[]。插入载体
+/// `[@名称](plugin://pluginId)`——身份只在 destination【mentionMarkdown.ts 同规】）。
+struct PluginCatalogEntry: Equatable, Identifiable {
+    let pluginId: String
+    let name: String
+    let marketplace: String
+    let description: String
+    let enabled: Bool
+    let conflicted: Bool
+    var id: String { pluginId }
 }
 
 /// model-selection.getView 只读投影（桌面端可选模型/思考档 + 当前绑定）
@@ -754,6 +859,17 @@ protocol FileStore: AnyObject, Sendable {
     func fileTree() async -> [FileNode]
     func diffFiles() async -> [DiffFile]
     func content(of path: String) async -> String
+    /// 按绝对路径读图片字节（`file.readMediaPreview`）。
+    ///
+    /// 2026-11-27 用户「这种读取图片的看 web 怎么实现，应该要允许我点击查看图片」：
+    /// Read 工具读图时**行里没有图片本体**——CLI 把 image block 拍平成占位文本
+    /// `[Attached image/jpeg: Read image]`，字节只落成 session artifact，而 v4 投影层
+    /// （`projection-rows.ts:187-206`）不把 artifact 带进 toolCall 行。web 因此改走按
+    /// **路径**取的 `file.readMediaPreview`（PreviewPane 点开 chip 后同款；手机白名单
+    /// `windowHostAttachmentRpcPolicy.ts:22` 已放行 File 通道）。回执
+    /// `FileMediaPreview {path, mediaType, dataBase64, totalBytes}`（shared/protocol.ts:51-56）；
+    /// 上限默认 4MiB / 最大 8MiB（fileService.ts:34-35），超限抛错 → 返回 nil 由 UI 如实降级。
+    func mediaPreview(path: String) async -> FileMediaPreview?
     /// 逐文件决定（连接态=git.stagePaths/unstagePaths 桌面代执行；path=DiffFile.stagePath
     /// ?? path）。**返回 nil=成功；非 nil=可直接上屏的错误文案（含服务端 reason）**——
     /// 写面禁止静默吞错（2026-10-06 回归纪律）。
@@ -792,6 +908,10 @@ protocol FileStore: AnyObject, Sendable {
     /// 空串（含空提交 nothing to commit）一律失败，errorMessage 必带可读原因
     ///（含服务端 reason，UI 如实上屏）——绝不把未生效提交渲染成「已提交」。
     func commit(message: String) async -> GitCommitOutcome
+    /// git.push {workspacePath}：推送当前分支到远端
+    func gitPush() async -> GitPushOutcome
+    /// 最近一次 branch comparison 标签（"base → head"）
+    func branchComparisonLabel() async -> String?
     /// 检查点清单（git-checkpoint.diffCheckpoints，按时间倒序）；
     /// nil = 拉取失败（区别于空清单）。
     func checkpoints() async -> [CheckpointInfo]?
@@ -809,6 +929,10 @@ extension FileStore {
 
     /// 服务端搜索（file.searchWorkspaceFiles）；仅远端实现，演示态返回空走本地过滤。
     func searchFiles(_ query: String, limit: Int) async -> [FileNode] { [] }
+
+    /// 按路径读图片预览（file.readMediaPreview）；仅远端实现。
+    /// 演示/未连接态返回 nil —— UI 不渲染图片块（禁造假面，§5-13）。
+    func mediaPreview(path: String) async -> FileMediaPreview? { nil }
 
     /// git.getChanges 是否有超出有界展示（20 条）的更多变更（「更多」提示判定）
     func hasMoreChanges(sourceId: String) async -> Bool { false }
@@ -844,6 +968,10 @@ extension FileStore {
     func commit(message: String) async -> GitCommitOutcome {
         GitCommitOutcome(hash: nil, errorMessage: nil)
     }
+    func gitPush() async -> GitPushOutcome {
+        GitPushOutcome(target: nil, errorMessage: nil)
+    }
+    func branchComparisonLabel() async -> String? { nil }
     func checkpoints() async -> [CheckpointInfo]? { nil }
     func createCheckpoint(note: String?) async -> Bool { false }
     func restoreCheckpoint(_ checkpoint: CheckpointInfo) async -> Bool { false }
@@ -853,6 +981,11 @@ extension FileStore {
 /// 失败 hash=nil，errorMessage 必带可读原因（服务端 fault message 优先——写面禁止静默）。
 struct GitCommitOutcome {
     var hash: String?
+    var errorMessage: String?
+}
+
+struct GitPushOutcome: Equatable {
+    var target: String?
     var errorMessage: String?
 }
 
@@ -891,6 +1024,22 @@ struct FileContentPage {
     var content: String
     var totalBytes: Int
     var isTruncated: Bool
+}
+
+/// `file.readMediaPreview` 回执（shared/protocol.ts:51-56 `FileMediaPreview`）投影。
+struct FileMediaPreview: Equatable {
+    var path: String
+    var mediaType: String
+    var dataBase64: String
+    var totalBytes: Int
+
+    /// 解码后的字节（公差：忽略换行/空白；非法 base64 返回 nil 不崩）
+    var data: Data? {
+        let cleaned = dataBase64.filter { !$0.isWhitespace }
+        return Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters)
+    }
+
+    var isImage: Bool { mediaType.hasPrefix("image/") }
 }
 
 /// 设置存储协议（UserDefaults 持久化）

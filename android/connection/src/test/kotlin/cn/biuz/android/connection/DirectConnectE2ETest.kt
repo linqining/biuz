@@ -86,7 +86,7 @@ class DirectConnectE2ETest {
                 "host 宣告 workflowRunDeltas=true → clientHello 回显（A5 单向宣告）",
             )
             assertEquals(
-                setOf("workflowRunDeltas"), claimedCaps?.keys,
+                setOf("workspaceHookReviewUi", "workflowRunDeltas"), claimedCaps?.keys,
                 "clientHello capabilities 键集封闭（transport.ts .strict()）",
             )
 

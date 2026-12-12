@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.biuz.android.connection.AppSession
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WifiOff
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
@@ -59,6 +62,8 @@ fun ReconnectGateScreen(
     session: AppSession,
     mode: AppSession.Mode,
     onBrowseOffline: () -> Unit,
+    onOpenLogin: () -> Unit = {},
+    onScanPair: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -71,19 +76,58 @@ fun ReconnectGateScreen(
         else -> null
     }
     val connecting = mode is AppSession.Mode.Connecting
-    val failure = (mode as? AppSession.Mode.ConnectFailed)?.error?.headline
+    // 真机反馈 2026-11-26「去掉专业术语」：detail 只留电脑名；失败原因走
+    // ConnectError.friendlyLine 人话表（原 headline「无法建立 WebSocket」/ mono
+    // hostname 术语直出撤除——raw 词表留开发者模式面，本轮门页无 dev 入口全撤）
+    val failureLine = when {
+        connecting -> ""
+        mode is AppSession.Mode.ConnectFailed -> (mode.error as? cn.biuz.android.connection.ConnectError)?.friendlyLine.orEmpty()
+        mode is AppSession.Mode.Disconnected -> stringResource(R.string.gate_drop_generic)
+        else -> ""
+    }
+    // 2026-11-26 用户裁决：令牌失效（401）/中继需登录 → 主 CTA 跳登录页而非重连
+    val error = (mode as? AppSession.Mode.ConnectFailed)?.error
+    val tokenInvalid = (error is cn.biuz.android.connection.ConnectError.Http &&
+        error.status == 401) || error is cn.biuz.android.connection.ConnectError.RelayAuthRequired
+    // 裁决 C：断开页显示「上次连接：今天 21:04」帮助判断电脑是否在身边
+    val lastConnectedLine = server?.lastConnectedAt?.takeIf { it > 0 }?.let { ts ->
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = ts }
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            .format(cal.time)
+        val now = java.util.Calendar.getInstance()
+        val yesterday = java.util.Calendar.getInstance().apply {
+            timeInMillis = System.currentTimeMillis()
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        fun sameDay(a: java.util.Calendar, b: java.util.Calendar) =
+            a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) &&
+                a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+        val day = when {
+            sameDay(cal, now) -> stringResource(R.string.gate_day_today)
+            sameDay(cal, yesterday) -> stringResource(R.string.gate_day_yesterday)
+            else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault())
+                .format(cal.time)
+        }
+        stringResource(R.string.gate_last_connected_fmt, day + " " + time)
+    }
+    // 裁决 A：连败 2 次自动弹「换一种方式」sheet（每轮失败只弹一次）
+    var showSwitchSheet by remember { mutableStateOf(false) }
+    var sheetShownFor by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(mode, session.consecutiveConnectFailures) {
+        if (!connecting &&
+            session.consecutiveConnectFailures >= 2 &&
+            sheetShownFor != session.consecutiveConnectFailures
+        ) {
+            showSwitchSheet = true
+            sheetShownFor = session.consecutiveConnectFailures
+        }
+    }
     val title = when {
         connecting -> stringResource(R.string.gate_connecting)
         mode is AppSession.Mode.ConnectFailed -> stringResource(R.string.gate_failed)
         else -> stringResource(R.string.gate_disconnected)
     }
-    val detail = buildString {
-        server?.displayName?.takeIf { it.isNotBlank() }?.let { append(it) }
-        if (!failure.isNullOrBlank()) {
-            if (isNotEmpty()) append(" · ")
-            append(failure)
-        }
-    }
+    val detail = server?.displayName?.takeIf { it.isNotBlank() } ?: ""
 
     Column(
         modifier = modifier
@@ -108,17 +152,37 @@ fun ReconnectGateScreen(
                 strokeWidth = 2.dp,
                 color = BiuZSeal,
             )
+        } else {
+            // 失败/断开图标位（iOS wifi.exclamationmark 同位——26pt light text3）
+            androidx.compose.material3.Icon(
+                imageVector = Icons.Outlined.WifiOff,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(26.dp),
+            )
         }
         Spacer(Modifier.height(BiuZSpacing.md))
         Text(title, fontSize = BiuZFont.subtitle.sp, fontWeight = FontWeight.SemiBold, color = BiuZText)
-        if (detail.isNotEmpty()) {
+        if (failureLine.isNotEmpty()) {
             Spacer(Modifier.height(BiuZSpacing.xs))
+            Text(
+                text = failureLine,
+                fontSize = BiuZFont.micro.sp,
+                color = BiuZText2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .padding(horizontal = BiuZSpacing.md)
+                    .testTag("13-gate-detail"),
+            )
+        }
+        if (detail.isNotEmpty()) {
+            Spacer(Modifier.height(BiuZSpacing.xxs))
             Text(
                 text = detail,
                 fontSize = BiuZFont.micro.sp,
                 color = BiuZText3,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("13-gate-detail"),
+                modifier = Modifier.testTag("13-gate-server"),
             )
         }
         Spacer(Modifier.height(BiuZSpacing.xl))
@@ -142,29 +206,63 @@ fun ReconnectGateScreen(
                     .testTag("13-gate-cancel"),
             )
         } else {
-            Text(
-                text = stringResource(R.string.gate_reconnect),
-                fontSize = BiuZFont.subtitle.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZOnSeal,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .background(BiuZSeal, BiuZRadius.medium)
-                    .ctaPress(interaction)
-                    .androidxClickable(interaction) {
-                        val target = server
-                        if (target != null) {
-                            busy = true
-                            scope.launch {
-                                session.connect(target)
-                                busy = false
+            // 主 CTA 随原因切换（2026-11-26 裁决：令牌失效跳登录页不走注定失败的重连）
+            if (tokenInvalid) {
+                Text(
+                    text = stringResource(R.string.gate_login),
+                    fontSize = BiuZFont.subtitle.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZOnSeal,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .background(BiuZSeal, BiuZRadius.medium)
+                        .ctaPress(interaction)
+                        .androidxClickable(interaction) { onOpenLogin() }
+                        .padding(top = BiuZSpacing.md)
+                        .testTag("13-gate-login"),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.gate_reconnect),
+                    fontSize = BiuZFont.subtitle.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZOnSeal,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .background(BiuZSeal, BiuZRadius.medium)
+                        .ctaPress(interaction)
+                        .androidxClickable(interaction) {
+                            val target = server
+                            if (target != null) {
+                                busy = true
+                                scope.launch {
+                                    session.connect(target)
+                                    busy = false
+                                }
                             }
                         }
-                    }
-                    .padding(top = BiuZSpacing.md)
-                    .testTag("13-gate-reconnect"),
+                        .padding(top = BiuZSpacing.md)
+                        .testTag("13-gate-reconnect"),
+                )
+            }
+            // 次级退路恒显（裁决 B：重新扫码保留旧记录——扫描成功后覆盖同一台电脑条目）
+            Spacer(Modifier.height(BiuZSpacing.sm))
+            Text(
+                text = stringResource(R.string.gate_rescan),
+                fontSize = BiuZFont.bodyCompact.sp,
+                color = BiuZText2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .height(44.dp)
+                    .androidxClickable(remember {
+                        androidx.compose.foundation.interaction.MutableInteractionSource()
+                    }) { onScanPair() }
+                    .padding(top = BiuZSpacing.sm)
+                    .testTag("13-gate-rescan"),
             )
         }
         Spacer(Modifier.height(BiuZSpacing.sm))
@@ -181,6 +279,63 @@ fun ReconnectGateScreen(
                 .padding(top = BiuZSpacing.sm)
                 .testTag("13-gate-offline"),
         )
+        // 裁决 C：上次连接时间（断开/失败态呈现；连接中无意义）
+        if (!connecting && lastConnectedLine != null) {
+            Spacer(Modifier.height(BiuZSpacing.sm))
+            Text(
+                text = lastConnectedLine,
+                fontSize = BiuZFont.micro.sp,
+                color = BiuZText3,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("13-gate-last-connected"),
+            )
+        }
+    }
+    // 裁决 A：连败 2 次自动弹「换一种方式」sheet
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    if (showSwitchSheet) {
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showSwitchSheet = false },
+            containerColor = cn.biuz.android.app.ui.theme.BiuZBgElevated,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = BiuZSpacing.lg)
+                    .padding(bottom = BiuZSpacing.lg),
+            ) {
+                Text(
+                    text = stringResource(R.string.gate_switch_title),
+                    fontSize = BiuZFont.bodyCompact.sp,
+                    color = BiuZText3,
+                    modifier = Modifier.padding(horizontal = BiuZSpacing.sm),
+                )
+                Spacer(Modifier.height(BiuZSpacing.sm))
+                GateSwitchRow(stringResource(R.string.gate_reconnect)) {
+                    showSwitchSheet = false
+                    val target = server
+                    if (target != null) {
+                        busy = true
+                        scope.launch {
+                            session.connect(target)
+                            busy = false
+                        }
+                    }
+                }
+                GateSwitchRow(stringResource(R.string.gate_rescan)) {
+                    showSwitchSheet = false
+                    onScanPair()
+                }
+                GateSwitchRow(stringResource(R.string.gate_login)) {
+                    showSwitchSheet = false
+                    onOpenLogin()
+                }
+                GateSwitchRow(stringResource(R.string.gate_offline)) {
+                    showSwitchSheet = false
+                    onBrowseOffline()
+                }
+            }
+        }
     }
 }
 
@@ -193,3 +348,21 @@ private fun Modifier.androidxClickable(
     indication = null,
     onClick = onClick,
 )
+
+/** 「换一种方式」sheet 动作行（44dp 热区；14sp 单色文字行，无触觉）。 */
+@Composable
+private fun GateSwitchRow(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        fontSize = 14.sp,
+        color = BiuZText,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .androidxClickable(
+                remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            ) { onClick() }
+            .padding(vertical = BiuZSpacing.md, horizontal = BiuZSpacing.sm)
+            .testTag("13-gate-switch-row"),
+    )
+}

@@ -1125,7 +1125,7 @@ private var _recordedPinned: [String: Bool] = [:]
         ]
         let blockedTerminal: Set<String> = ["create", "write", "resize", "dispose"]
         let fileReadCommands: Set<String> = [
-            "readdir", "readTextFile", "stat", "searchWorkspaceFiles", "readBinaryPreview",
+            "readdir", "readTextFile", "stat", "searchWorkspaceFiles", "readBinaryPreview", "readMediaPreview",
         ]
         let isBlockedWrite =
             (channelName == "zcode-task" && blockedTask.contains(command))
@@ -2793,7 +2793,10 @@ private var _recordedPinned: [String: Bool] = [:]
                     "logEpoch": "epoch-conv-1",
                     "seq": 0,
                     "revision": 42,
-                    "rows": [],
+                    // 快照 rows 尾窗对象形（2026-11-26 长会话首帧根修对齐真实 wire——
+                    // 上游 snapshot.ts:511-520 rowsWindowSchema；历史行经 rowsRange 分页）
+                    "rows": ["window": [] as [[String: Any]], "totalCount": 0,
+                             "firstRowId": NSNull()] as [String: Any],
                     "state": snapshotState,
                 ]],
             ],

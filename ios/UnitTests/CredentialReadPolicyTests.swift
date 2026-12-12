@@ -108,4 +108,97 @@ final class CredentialReadPolicyTests: XCTestCase {
     func testDecodingFailureIsCorrupt() {
         XCTAssertEqual(CredentialReadPolicy.classifyDecodingFailure(), .failed(.corrupt))
     }
+
+    // MARK: ⑥ 镜像脱敏与 OAuth state 掩码（C0-2 / C0-3）
+
+    func testServerRegistryMirrorStripsTokenAndPassHash() throws {
+        let suiteName = "CredentialReadPolicyTests.mirror.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let config = ServerConfig(
+            id: "srv-1",
+            name: "Mac Studio",
+            host: "192.168.1.24",
+            port: 3000,
+            useTLS: false,
+            token: "secret-lan-token-xyz",
+            lastConnectedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            preferredWorkspacePath: "/Users/mac/project",
+            relay: RelayLinkConfig(
+                wssURL: "wss://zcode.z.ai/api/v1/remote/ws2",
+                machineName: "Mac Studio",
+                deviceSid: "sid-abc",
+                passHash: "secret-relay-hash-999",
+                desktopAppVersion: "4.2.0",
+                protocolVersion: 2,
+                deviceMid: "mid-xyz"
+            )
+        )
+
+        ServerRegistry.syncMirror([config], defaults: defaults)
+        let rawData = try XCTUnwrap(defaults.data(forKey: "server.configs.mirror.v1"))
+        let rawJSON = try XCTUnwrap(String(data: rawData, encoding: .utf8))
+        XCTAssertFalse(rawJSON.contains("secret-lan-token-xyz"), "UserDefaults 镜像禁止存明文 token")
+        XCTAssertFalse(rawJSON.contains("secret-relay-hash-999"), "UserDefaults 镜像禁止存明文 passHash")
+        XCTAssertFalse(rawJSON.contains("\"token\""), "脱敏镜像 schema 不得包含 token 字段")
+        XCTAssertFalse(rawJSON.contains("\"passHash\""), "脱敏镜像 schema 不得包含 passHash 字段")
+
+        let restored = ServerRegistry.mirroredServers(defaults: defaults)
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(restored[0].id, "srv-1")
+        XCTAssertEqual(restored[0].host, "192.168.1.24")
+        XCTAssertEqual(restored[0].token, "")
+        XCTAssertEqual(restored[0].relay?.deviceSid, "sid-abc")
+        XCTAssertEqual(restored[0].relay?.deviceMid, "mid-xyz")
+        XCTAssertNil(restored[0].relay?.passHash)
+    }
+
+    func testServerRegistryMirroredServersScrubsLegacyPlaintextBlob() throws {
+        let suiteName = "CredentialReadPolicyTests.legacy.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let legacyConfig = ServerConfig(
+            id: "srv-legacy",
+            name: "Legacy",
+            host: "10.0.0.2",
+            port: 3000,
+            useTLS: false,
+            token: "legacy-secret-token",
+            lastConnectedAt: nil,
+            preferredWorkspacePath: nil,
+            relay: RelayLinkConfig(
+                wssURL: "wss://zcode.z.ai/ws?mid=1",
+                machineName: "Legacy",
+                deviceSid: "sid-old",
+                passHash: "legacy-pass-hash",
+                desktopAppVersion: nil,
+                protocolVersion: 1,
+                deviceMid: nil
+            )
+        )
+        let legacyData = try JSONEncoder().encode([legacyConfig])
+        defaults.set(legacyData, forKey: "server.configs.mirror.v1")
+
+        let restored = ServerRegistry.mirroredServers(defaults: defaults)
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(restored[0].token, "")
+        XCTAssertNil(restored[0].relay?.passHash)
+
+        // 读过之后旧明文镜像应就地清洗为脱敏版
+        let scrubbedData = try XCTUnwrap(defaults.data(forKey: "server.configs.mirror.v1"))
+        let scrubbedJSON = try XCTUnwrap(String(data: scrubbedData, encoding: .utf8))
+        XCTAssertFalse(scrubbedJSON.contains("legacy-secret-token"))
+        XCTAssertFalse(scrubbedJSON.contains("legacy-pass-hash"))
+    }
+
+    func testOAuthStateMaskPrefixSuffix() {
+        XCTAssertEqual(OAuthCredentialStore.maskPrefixSuffix(""), "—")
+        XCTAssertEqual(OAuthCredentialStore.maskPrefixSuffix("short123"), "••••••••t123")
+        XCTAssertEqual(
+            OAuthCredentialStore.maskPrefixSuffix("st_abcdef1234567890wxyz"),
+            "st_abc••••wxyz"
+        )
+    }
 }

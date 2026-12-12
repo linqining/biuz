@@ -22,7 +22,7 @@ enum CommandSchemas {
     /// COMMANDS_REQUIRING_BASE_REVISION，逐字】
     static let commandsRequiringBaseRevision: Set<String> = [
         "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-        "setAssistantFeedback", "sendQueuedNow", "editQueueItem", "reorderQueueItem",
+        "setAssistantFeedback", "sendQueuedNow", "reorderQueueItem",
         "deleteQueueItem", "setAutoDrain", "switchModelConfig",
         "switchCollaborationMode", "setFollowupMode", "pauseGoal", "resumeGoal",
     ]
@@ -52,13 +52,15 @@ enum CommandSchemas {
     /// 信封 type 已知词表（commandTypeSchema 子集=已移植面）。未列入的 type 不硬拒
     /// （词表不完整是常态——上游全集大于移植面），仅告警提示核对。
     static let knownTypes: Set<String> = [
-        "sendText", "stop", "createSession", "switchModelConfig",
+        "sendText", "stop", "stopSubagent", "createSession", "createSelectionSideSession",
+        "renameSession", "switchModelConfig",
         "switchCollaborationMode", "setFollowupMode", "setAssistantFeedback",
         "editUserQuery", "resolveInteraction", "pauseGoal", "resumeGoal", "compact",
         "snoozeInteractionAutoResolution", "cancelBackgroundWork",
-        "amendWorkflowRunSettings", "sendQueuedNow", "editQueueItem",
+        "amendWorkflowRunSettings", "sendQueuedNow", "lockQueueItemEdit",
+        "releaseQueueItemEdit", "editQueueItem", "applyQueueItemsConfig",
         "reorderQueueItem", "deleteQueueItem", "setAutoDrain", "retryTurn",
-        "forkAssistant",
+        "forkAssistant", "discardSharedContext",
         // 未移植 payload 但已在发送面的 type（信封层放行）
         "sendGoalCommand", "startSavedWorkflow", "deleteSession",
         "requestWorkspaceHookReview", "respondWorkspaceHookReview",
@@ -98,6 +100,20 @@ enum CommandSchemas {
             return .object(PObjectShape(fields: [
                 "expectedForegroundExecutionId": .optional(.nonEmptyString),
             ]))
+        case "stopSubagent":
+            return .object(PObjectShape(fields: [
+                "taskId": .required(.nonEmptyString),
+                "executionId": .required(.nonEmptyString),
+            ], strict: true, deny: []))
+        case "createSelectionSideSession":
+            return .object(PObjectShape(fields: [
+                "firstInput": .required(.object(PObjectShape(fields: [
+                    "text": .required(.string),
+                    "modelSelection": .optional(.object(modelSelectionShape())),
+                ]))),
+            ]))
+        case "discardSharedContext":
+            return .object(PObjectShape.empty())
         case "createSession":
             return .object(createSessionShape())
         case "switchModelConfig":
@@ -124,7 +140,18 @@ enum CommandSchemas {
             return .object(PObjectShape(fields: [
                 "target": .required(rowTarget()),
                 "newText": .required(.string),
+                "replacementKind": .optional(.enumeration(
+                    "sendText", "sendGoalCommand", "compact", "resumeGoal",
+                    "createSelectionSideSession")),
+                "contextAttachmentCount": .optional(.integer(min: 0, max: nil)),
+                "genUiContext": .optional(.anyJSON),
+                "context_refs": .optional(.anyJSON),
+                "source": .optional(.anyJSON),
+                "conversationQuotes": .optional(.anyJSON),
                 "attachments": attachmentsField(),
+                "modelSelection": .optional(.object(modelSelectionShape())),
+                "mode": .optional(.enumeration("build", "edit", "plan", "yolo", "guarded")),
+                "planEnabled": .optional(.boolean),
                 "workspaceMode": .optional(.enumeration("preserve", "rewind")),
             ]))
         case "resolveInteraction":
@@ -154,7 +181,21 @@ enum CommandSchemas {
                 "subagentModel": .optionalNullable(.nonEmptyString), // "providerId/modelId[$level]"，null=回会话模型
                 "maxConcurrency": .optionalNullable(.integer(min: 1, max: nil)),
             ]))
-        case "sendQueuedNow", "deleteQueueItem":
+        case "sendQueuedNow":
+            return .object(PObjectShape(fields: [
+                "queueItemId": .required(.string),
+                "modelSelection": .optional(.object(modelSelectionShape())),
+            ]))
+        case "deleteQueueItem":
+            return .object(PObjectShape(fields: [
+                "queueItemId": .required(.string),
+            ]))
+        case "lockQueueItemEdit":
+            return .object(PObjectShape(fields: [
+                "queueItemId": .required(.string),
+                "editorId": .required(.nonEmptyString),
+            ]))
+        case "releaseQueueItemEdit":
             return .object(PObjectShape(fields: [
                 "queueItemId": .required(.string),
             ]))
@@ -162,6 +203,18 @@ enum CommandSchemas {
             return .object(PObjectShape(fields: [
                 "queueItemId": .required(.string),
                 "newText": .required(.string),
+                "editorId": .optional(.nonEmptyString),
+                "attachments": attachmentsField(),
+                "conversationQuotes": .optional(.anyJSON),
+                "modelSelection": .optional(.object(modelSelectionShape())),
+                "mode": .optional(.enumeration("build", "edit", "plan", "yolo", "guarded")),
+                "planEnabled": .optional(.boolean),
+            ]))
+        case "applyQueueItemsConfig":
+            return .object(PObjectShape(fields: [
+                "queueItemIds": .required(.array(.string, maxItems: nil)),
+                "modelSelection": .optional(.object(modelSelectionShape())),
+                "mode": .optional(.enumeration("build", "edit", "plan", "yolo", "guarded")),
             ]))
         case "reorderQueueItem":
             return .object(PObjectShape(fields: [
@@ -172,9 +225,14 @@ enum CommandSchemas {
             return .object(PObjectShape(fields: [
                 "autoDrain": .required(.boolean),
             ]))
-        case "retryTurn", "forkAssistant":
+        case "retryTurn":
             return .object(PObjectShape(fields: [
                 "target": .required(rowTarget()),
+            ]))
+        case "forkAssistant":
+            return .object(PObjectShape(fields: [
+                "target": .required(rowTarget()),
+                "targetCwd": .optional(.anyJSON),
             ]))
         default:
             return nil // 未移植：信封层校验 + 构造告警（strip 语义不阻断）
@@ -233,18 +291,23 @@ enum CommandSchemas {
             "heldQueueDisposition": .optional(
                 .enumeration("clearQueueAndSend", "keepQueueAndSend")),
             "expectedHeldQueueItemIds": .optional(.array(.nonEmptyString, maxItems: nil)),
+            "source": .optional(.anyJSON),
+            "conversationQuotes": .optional(.anyJSON),
+            "context_refs": .optional(.anyJSON),
+            "genUiContext": .optional(.anyJSON),
         ])
-        // 上游另有 browserAmbientContext/context_refs/automationId/offPeak*/botDeliveryTarget/
-        // toolDisallowlist/modelExecution 及三条 superRefine 互斥（command.ts:81-134）——
-        // 移动端发送面不含这些键，未移植；接入时按上游补。
     }
 
     private static func createSessionShape() -> PObjectShape {
         PObjectShape(fields: [
             "workspaceId": .required(.nonEmptyString),
+            "sessionId": .optional(.nonEmptyString),
+            "cwd": .optional(.nonEmptyString),
+            "additionalDirectories": .optional(.array(.nonEmptyString, maxItems: nil)),
             "firstInput": .optional(.object(PObjectShape(fields: [
                 "text": .required(.string),
                 "attachments": attachmentsField(),
+                "source": .optional(.anyJSON),
                 "modelSelection": .optional(.object(modelSelectionShape())),
                 "mode": .optional(.enumeration("build", "edit", "plan", "yolo", "guarded")),
                 "planEnabled": .optional(.boolean),

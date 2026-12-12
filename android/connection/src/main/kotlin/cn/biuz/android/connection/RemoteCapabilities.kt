@@ -24,12 +24,15 @@ import java.util.Locale
  */
 enum class CapabilityKind { memory, skills, mcp, plugins, offPeak }
 
-/** 能力清单行（`badge` 为右缀状态词，nil = 不显示）。 */
+/** 能力清单行（`badge` 为右缀状态词，nil = 不显示；MCP 可附带工作区信任元数据）。 */
 data class CapabilityRow(
     val id: String,
     val title: String,
     val subtitle: String,
     val badge: String? = null,
+    val mcpServerName: String? = null,
+    val mcpTrustDigest: String? = null,
+    val mcpTrusted: Boolean? = null,
 )
 
 /** 读面失败分类：未连接与读失败要分开叙事（U-7：未连接是引导，不是失败）。 */
@@ -175,14 +178,21 @@ private suspend fun AppSession.readMcp(workspacePath: String?): List<CapabilityR
     json?.get("statuses")?.objectValue?.let { statuses ->
         return statuses.map { (rawId, value) ->
             val d = value.objectValue
+            val trustObj = d?.get("workspaceTrust")?.objectValue ?: d?.get("trust")?.objectValue
+            val digest = trustObj?.get("declarationDigest")?.stringValue?.takeIf { it.isNotEmpty() }
+            val trusted = trustObj?.get("trusted")?.boolValue
             CapabilityRow(
                 id = rawId,
                 title = displayMcpName(rawId),
                 subtitle = listOfNotNull(
                     d?.get("transport")?.stringValue,
                     d?.get("toolCount")?.intValue?.let { "$it 个工具" },
+                    if (digest != null) (if (trusted == true) "已信任" else "待信任审核") else null,
                 ).joinToString(" · ").ifEmpty { "MCP 服务器" },
                 badge = mcpStatusLabel(d?.get("status")?.stringValue),
+                mcpServerName = d?.get("serverName")?.stringValue ?: rawId,
+                mcpTrustDigest = digest,
+                mcpTrusted = trusted,
             )
         }
     }
@@ -199,6 +209,9 @@ private suspend fun AppSession.readMcp(workspacePath: String?): List<CapabilityR
         val rawStatus = d["status"]?.stringValue
             ?: d["state"]?.stringValue
             ?: d["connectionState"]?.stringValue
+        val trustObj = d["workspaceTrust"]?.objectValue ?: d["trust"]?.objectValue
+        val digest = trustObj?.get("declarationDigest")?.stringValue?.takeIf { it.isNotEmpty() }
+        val trusted = trustObj?.get("trusted")?.boolValue
         CapabilityRow(
             id = name,
             title = name,
@@ -206,8 +219,27 @@ private suspend fun AppSession.readMcp(workspacePath: String?): List<CapabilityR
                 ?: d["transport"]?.stringValue
                 ?: "MCP 服务器",
             badge = mcpStatusLabel(rawStatus),
+            mcpServerName = d["serverName"]?.stringValue ?: name,
+            mcpTrustDigest = digest,
+            mcpTrusted = trusted,
         )
     }
+}
+
+/** 工作区 MCP 声明信任切换（mcp-sync.setWorkspaceMcpTrust；桌面端 M16 同形）。 */
+suspend fun AppSession.setWorkspaceMcpTrust(
+    serverName: String,
+    declarationDigest: String,
+    trusted: Boolean,
+) {
+    val ws = storeSurface.value.workspace
+    val fields = LinkedHashMap<String, JSONValue>()
+    ws?.path?.takeIf { it.isNotEmpty() }?.let { fields["workspacePath"] = JSONValue.Str(it) }
+    ws?.workspaceIdentity?.takeIf { it.isNotEmpty() }?.let { fields["workspaceIdentity"] = JSONValue.Str(it) }
+    fields["serverName"] = JSONValue.Str(serverName)
+    fields["declarationDigest"] = JSONValue.Str(declarationDigest)
+    fields["trusted"] = JSONValue.Bool(trusted)
+    connection.call("mcp-sync", "setWorkspaceMcpTrust", RPCValue.json(JSONValue.Obj(fields)))
 }
 
 /** 桌面回执的状态词 → 中文后缀（未知词原样透传，不吞信息）。 */

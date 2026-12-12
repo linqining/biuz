@@ -45,6 +45,7 @@ class MotionAndPaletteTest {
         // 用户看 iOS 实机报「太深」裁定回退 #F7F3EC，品牌档同步回写——≥30 阶门随裁决撤销
         // （用户明知该值偏浅仍选择它；「读作白」再报时走卡面描边另案，不再动纸基值）。
         assertEquals(Color(0xFFF7F3EC), BiuZLightPalette.bg, "纸（2026-11-25 回退品牌原值）")
+        assertEquals(Color(0x2417181A), BiuZLightPalette.border, "浅档纸卡描边应为 14% 墨")
         // 钤灰没有独立令牌位（由 text2/text3 的墨/纸 alpha 承载），此处只锁前三色
     }
 

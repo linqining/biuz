@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ＋ 附件「拍照」临时产物（cache/camera/；TakePicture FileProvider 专用） -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+</paths>

@@ -3,55 +3,107 @@ package cn.biuz.android.app.ui.screen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.draw.clip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import cn.biuz.android.connection.AppSession
-import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.chat.ChatViewModel
+import cn.biuz.android.app.ui.chat.InteractionActions
+import cn.biuz.android.app.ui.chat.InteractionCard
+import cn.biuz.android.app.ui.chat.SealStamp
+import cn.biuz.android.app.ui.chat.freeTextAnswer
+import cn.biuz.android.app.ui.chat.optionAnswer
+import cn.biuz.android.app.ui.chat.permissionAnswerWithFeedback
+import cn.biuz.android.app.ui.chat.planAnswer
+import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
-import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.BiuZOrange
 import cn.biuz.android.app.ui.theme.BiuZRadius
+import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
+import cn.biuz.android.connection.AppSession
+import cn.biuz.android.protocol.CommandAck
+import cn.biuz.android.protocol.JSONValue
+import cn.biuz.android.protocol.RemotePendingInteraction
+import cn.biuz.android.store.ConversationStore
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * R1 待批收件箱（2026-11-25 与 iOS PendingApprovalsView R1 同构；移动端 v1 = 跨会话
- * 摘要收件箱）：sessions-index pendingApprovalCount>0 的会话逐行呈现（会话级摘要行
- * + 点按进会话展开审批卡——iOS 手风琴按需订阅的 Android 等效承载：进会话即挂
- * 会话订阅与审批卡，不在此页做逐会话订阅，避免冷启挂多路帧流焐热 revision
- * ——iOS test15 同教训）。
- * 数据源 = sessionsIndex.currentConversations()（装配面只读快照；3s 轻轮询随
- * sessions-index 帧更新）。未连接 = 如实空态。
+ * R2 待批收件箱（2026-11-25 Android↔iOS 一致性收敛轮 D13/D14；iOS
+ * PendingApprovalsView.swift 全量对位）：摘要行手风琴展开后**内联渲染决议卡**。
+ *
+ * 订阅纪律（iOS test15 血泪教训移植，Android 必须保持同构）：
+ * - **挂载零订阅**——摘要层 = sessions-index 只读快照 3s 轻轮询（无会话订阅）；
+ * - **展开才订阅**——行点开 = [ApprovalSessionHolder.start]（唯一订阅入口，
+ *   store.messages(in:) 幂等触发 subscribeConversationV4 + pendingInteractions 投影）；
+ * - **收起即退订**——collapse 调 [ApprovalSessionHolder.stop]（store.closeConversation
+ *   keep-warm 30s 由 store 自管，窗口内重开展开 = 缓存命中）；单开手风琴（展开新的
+ *   收起旧的，屏面与订阅成本都有界，iOS :262 expandedID 单值同构）；
+ * - 慢加载看门狗 6s 置 loadSlow（订阅本身不取消——到货仍会刷新，iOS :54-59 同构）；
+ * - **>8 上限**（iOS inlineLimit :266 同数）：前 8 行可展开内联，超限行退化为摘要行
+ *   （点按直接跳会话处理——iOS summaryRow :448-475 同构，无卡不做假按钮）；
+ * - 摘要刷新后差量对齐：掉出列表/超上限的展开态收起（订阅不悬挂，iOS syncModels
+ *   :520-528 同构）；离页 teardown 全部展开态（iOS onDisappear :315 同构）。
+ *
+ * 决议卡 = 会话页同一套组件（InteractionCard 族 + InteractionActions）与同一决议
+ * 链路（store.resolveInteractionRaw 唯一出口）与落印停驻（SealStamp + StampHold
+ * 700ms——ChatViewModel.beginStampHold 同构；失败不落印 U-5）。
+ * D13a（2026-11-25）snooze 补齐（iOS ApprovalSessionModel.snoozeInteraction :180-204
+ * 同构）：权限卡「稍后处理」第三动作（snoozeInteractionAutoResolution {interactionId}；
+ * 命令本体未取证、payload 键照 resolveInteraction 先例）——成功依赖桌面回流撤卡
+ * （>1s 未至本地遮罩兜底），旧桌面 unknown 回执降级为「关闭」纯本地收起；hint 在
+ * 展开区间一行反馈（成功 3s 自动清除，失败常驻 §5-12）。
  */
+/// 展开上限（超出者仅摘要行 + 跳会话处理；订阅成本有界——iOS PendingApprovalsView
+/// .inlineLimit :266 同数）
+private const val APPROVALS_INLINE_LIMIT = 8
+
+/// 慢加载看门狗（订阅超时/失败的兜底出口——iOS start() :54-59 6s 同值）
+private const val APPROVALS_SLOW_LOAD_MS = 6_000L
+
 @Composable
 fun PendingApprovalsScreen(
     session: AppSession,
@@ -63,19 +115,51 @@ fun PendingApprovalsScreen(
     val connected = mode is AppSession.Mode.Connected
 
     var rows by remember { mutableStateOf(listOf<cn.biuz.android.protocol.Conversation>()) }
+    // 首屏同步态（iOS isLoading :263 同构；首帧快照到达即翻面——不做常驻假空态）
+    var isSyncing by remember { mutableStateOf(true) }
 
     LaunchedEffect(connected, surface.epoch) {
         if (!connected) {
             rows = emptyList()
+            isSyncing = false
             return@LaunchedEffect
         }
         while (true) {
             val snapshot = runCatching {
                 surface.sessionsIndex?.currentConversations().orEmpty()
             }.getOrDefault(emptyList())
-            rows = snapshot.filter { it.pendingApprovalCount > 0 }
+            rows = snapshot.filter { it.pendingApprovalCount > 0 && !it.isArchived }
                 .sortedByDescending { it.updatedAt }
+            isSyncing = false
             delay(3000)
+        }
+    }
+
+    // 手风琴状态（单开；holder 按展开差量启停——iOS models/modelsTask :259-260 同构）
+    var expandedId by remember { mutableStateOf<String?>(null) }
+    val holders = remember { mutableStateMapOf<String, ApprovalSessionHolder>() }
+    val scope = rememberCoroutineScope()
+
+    fun collapse(id: String) {
+        if (expandedId == id) expandedId = null
+        holders.remove(id)?.stop()
+    }
+
+    /** 摘要刷新后差量对齐：掉出列表/超上限的展开态收起（订阅不悬挂——iOS :520-528）。 */
+    LaunchedEffect(rows) {
+        if (rows.isEmpty() && holders.isEmpty()) return@LaunchedEffect
+        val wanted = rows.take(APPROVALS_INLINE_LIMIT).map { it.id }.toSet()
+        for (id in holders.keys.toList()) {
+            if (id !in wanted) collapse(id)
+        }
+        expandedId?.takeIf { it !in wanted }?.let { collapse(it) }
+    }
+
+    // 离页 teardown（iOS onDisappear :315 teardownModels 同构：订阅全退、展开全收）
+    DisposableEffect(Unit) {
+        onDispose {
+            for (holder in holders.values.toList()) holder.stop()
+            holders.clear()
         }
     }
 
@@ -85,7 +169,7 @@ fun PendingApprovalsScreen(
             .background(BiuZBg)
             .statusBarsPadding(),
     ) {
-        // 顶栏（返回 + 标题 + 摘要）
+        // 顶栏（返回 + 标题 + 计数胶囊——iOS toolbar principal :291-304 同构）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -95,7 +179,7 @@ fun PendingApprovalsScreen(
         ) {
             Text(
                 text = "‹",
-                fontSize = 26.sp,
+                fontSize = 22.sp,
                 color = BiuZText,
                 modifier = Modifier
                     .clickable { onBack() }
@@ -103,84 +187,657 @@ fun PendingApprovalsScreen(
                     .testTag("11-act-back"),
             )
             Text(
-                text = "待批",
+                text = stringResource(R.string.pending_tab_title),
                 fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = BiuZText,
                 modifier = Modifier.weight(1f),
             )
             if (rows.isNotEmpty()) {
+                // 计数胶囊：朱磦实底 + 纸字 + 等宽（印色只给「要你落笔」的位置）
                 Text(
-                    text = "${rows.size} 个会话待处理",
+                    text = rows.size.toString(),
                     fontSize = 12.sp,
-                    color = BiuZOrange,
-                    modifier = Modifier.padding(end = BiuZSpacing.md)
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = BiuZOnSeal,
+                    modifier = Modifier
+                        .background(BiuZSeal, RoundedCornerShape(999.dp))
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs)
                         .testTag("11-pending-summary"),
                 )
             }
+            Spacer(Modifier.size(BiuZSpacing.md))
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = BiuZSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-        ) {
-            if (!connected) {
+        when {
+            !connected -> {
                 Text(
-                    text = "未连接桌面端 · 连接后同步各会话的待审批",
+                    text = stringResource(R.string.pending_not_connected),
                     fontSize = 13.sp,
                     color = BiuZText3,
-                    modifier = Modifier.padding(vertical = BiuZSpacing.lg)
+                    modifier = Modifier
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.lg)
                         .testTag("11-pending-not-connected"),
                 )
-            } else if (rows.isEmpty()) {
-                Text(
-                    text = "没有待审批的会话",
-                    fontSize = 13.sp,
-                    color = BiuZText3,
-                    modifier = Modifier.padding(vertical = BiuZSpacing.lg)
-                        .testTag("11-pending-empty"),
-                )
-            } else {
-                rows.forEach { conversation ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(BiuZRadius.medium)
-                            .background(BiuZBgCard)
-                            .clickable { onOpenChat(conversation.id) }
-                            .padding(BiuZSpacing.md)
-                            .testTag("11-pending-row-${conversation.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = conversation.title,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = BiuZText,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "进入会话处理审批",
-                                fontSize = 11.sp,
-                                color = BiuZText3,
-                            )
-                        }
-                        Text(
-                            text = "${conversation.pendingApprovalCount} 项待批",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BiuZAccent,
-                        )
-                    }
+            }
+
+            isSyncing -> {
+                // 同步态（iOS CenterLoadingView「正在同步待批操作…」:271 同构）
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("09-loading-center"),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 3.dp,
+                        color = BiuZSeal,
+                    )
+                    Spacer(Modifier.height(BiuZSpacing.sm))
+                    Text(
+                        text = stringResource(R.string.pending_syncing),
+                        fontSize = 12.sp,
+                        color = BiuZText3,
+                    )
                 }
             }
+
+            rows.isEmpty() -> {
+                // 空态（iOS EmptyStateView checkmark.seal + 结论 + 解释 :274-278 同构）
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = BiuZSpacing.xl)
+                        .testTag("09-approvals-empty"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .background(BiuZSeal.copy(alpha = BiuZAlpha.faint), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(text = "✓", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = BiuZSeal)
+                    }
+                    Spacer(Modifier.height(BiuZSpacing.md))
+                    Text(
+                        text = stringResource(R.string.pending_empty_title),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZText,
+                    )
+                    Spacer(Modifier.height(BiuZSpacing.xs))
+                    Text(
+                        text = stringResource(R.string.pending_empty_detail),
+                        fontSize = 13.sp,
+                        color = BiuZText3,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = BiuZSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                ) {
+                    rows.forEachIndexed { index, conversation ->
+                        if (index < APPROVALS_INLINE_LIMIT) {
+                            ApprovalAccordionSection(
+                                conversation = conversation,
+                                isExpanded = expandedId == conversation.id,
+                                holder = holders[conversation.id],
+                                onToggle = {
+                                    val id = conversation.id
+                                    if (expandedId == id) {
+                                        collapse(id)
+                                    } else {
+                                        // 单开：展开新的收起旧的（iOS :499-502 同构）
+                                        expandedId?.let { collapse(it) }
+                                        expandedId = id
+                                        val holder = ApprovalSessionHolder(
+                                            scope = scope,
+                                            store = surface.conversation,
+                                            conversationId = id,
+                                        )
+                                        holders[id] = holder
+                                        holder.start()
+                                    }
+                                },
+                                onOpenChat = onOpenChat,
+                            )
+                        } else {
+                            // 摘要行（>8 名次：无卡不做假按钮——直接跳会话处理，
+                            // iOS summaryRow :448-475 同构）
+                            PendingSummaryRow(conversation = conversation, onOpenChat = onOpenChat)
+                        }
+                    }
+                    // 底部缓冲（收起明细/键盘避让下的滚动余量）
+                    Spacer(Modifier.height(BiuZSpacing.lg))
+                }
+            }
+        }
+    }
+}
+
+/** 手风琴段：头行（展开/收起开关）+ 展开时的载入行与决议卡（iOS :336-369 同构）。 */
+@Composable
+private fun ApprovalAccordionSection(
+    conversation: cn.biuz.android.protocol.Conversation,
+    isExpanded: Boolean,
+    holder: ApprovalSessionHolder?,
+    onToggle: () -> Unit,
+    onOpenChat: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(BiuZRadius.medium)
+                .background(BiuZBgCard)
+                .clickable { onToggle() }
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                .testTag("09-approvals-row-${conversation.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+        ) {
+            Text(
+                text = "✓",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = BiuZSeal,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = conversation.displayTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(BiuZSpacing.xxs))
+                Text(
+                    // 副行（iOS expandSubtitle :371-379 同构：展开态「收起明细」，
+                    // 其余「N 项待确认 · 点开处理」/「点开处理」二分）
+                    text = if (isExpanded) {
+                        stringResource(R.string.pending_expand_collapse)
+                    } else if (conversation.pendingApprovalCount > 0) {
+                        stringResource(R.string.pending_row_subtitle_fmt, conversation.pendingApprovalCount)
+                    } else {
+                        stringResource(R.string.pending_row_subtitle_open)
+                    },
+                    fontSize = 11.sp,
+                    color = BiuZText3,
+                )
+            }
+            Text(
+                text = "›",
+                fontSize = 16.sp,
+                color = BiuZText3,
+                // 展开态右转 90°（iOS rotationEffect :357-359 同构）
+                modifier = Modifier.graphicsLayer {
+                    rotationZ = if (isExpanded) 90f else 0f
+                },
+            )
+        }
+        if (isExpanded && holder != null) {
+            ExpandedCards(
+                holder = holder,
+                conversationId = conversation.id,
+                onOpenChat = onOpenChat,
+            )
+        }
+    }
+}
+
+/** 展开态：载入行（慢加载出口常显）→ 决议卡族 + 落印（iOS expandedCards :383-445 同构）。 */
+@Composable
+private fun ExpandedCards(
+    holder: ApprovalSessionHolder,
+    conversationId: String,
+    onOpenChat: (String) -> Unit,
+) {
+    // 决议卡应答（会话页 ChatScreen 同一套 InteractionActions 形状；决议经 holder
+    // 下发 store 唯一出口，失败/未知态由卡内错误行如实呈现不撤卡）
+    val actions = remember(holder) {
+        InteractionActions(
+            onPermissionOption = { interaction, optionId, feedback ->
+                holder.resolve(interaction, permissionAnswerWithFeedback(optionId, feedback))
+            },
+            onPlanAction = { interaction, action, feedback ->
+                holder.resolve(interaction, planAnswer(action, feedback))
+            },
+            onQuestionFreeText = { interaction, text ->
+                holder.resolve(interaction, freeTextAnswer(text))
+            },
+            onQuestionOption = { interaction, option ->
+                holder.resolve(interaction, optionAnswer(option.id))
+            },
+            onQuestionAnswer = { interaction, answer ->
+                holder.resolve(interaction, answer)
+            },
+            onHookTrust = { interaction, itemIds ->
+                holder.respondHookReview(interaction, itemIds)
+            },
+            // D13a「稍后处理」（权限卡第三动作；与 ChatScreen 装配同构——holder 同款链路）
+            onSnooze = { interaction ->
+                holder.snoozeInteraction(interaction)
+            },
+            isSnoozeUnsupported = { holder.snoozeUnsupported },
+            onDismissInteractionLocally = { interaction ->
+                holder.dismissInteractionLocally(interaction)
+            },
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 展开区留边（用户实机截图：InteractionCard 贴满白色容器边缘）——内容整体
+            // 内缩：水平 BiuZSpacing.md + 容器底部留白；多卡间垂直 spacedBy(BiuZSpacing.xs)
+            .padding(
+                top = BiuZSpacing.xs,
+                start = BiuZSpacing.md,
+                end = BiuZSpacing.md,
+                bottom = BiuZSpacing.sm,
+            ),
+        verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+    ) {
+        if (holder.isLoading) {
+            // 载入行：spinner + 文案（慢加载换行）。摘要行与展开区其余内容不被整段
+            // 塌成 spinner——载入只是展开区里的一行，投影到货即时换卡（快照对账链
+            // 见 messages/observeConversations 挂载次序修复）
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = BiuZSpacing.tiny)
+                    .testTag("09-approvals-loading-${holder.conversationId}"),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 2.dp,
+                    color = BiuZSeal,
+                )
+                Text(
+                    text = stringResource(
+                        if (holder.loadSlow) R.string.pending_loading_slow else R.string.pending_loading,
+                    ),
+                    fontSize = 12.sp,
+                    color = BiuZText3,
+                )
+            }
+        }
+        holder.interactions.forEach { interaction ->
+            // 决议卡 + 落印停驻（ChatScreen 常驻交互卡区同构：hold 在场时卡面落印
+            // 「照办/不准」，停驻期满 holder 摘除；失败不落印 U-5）
+            Box(modifier = Modifier.fillMaxWidth()) {
+                InteractionCard(
+                    interaction = interaction,
+                    actions = actions,
+                    modifier = Modifier.heightIn(max = 320.dp),
+                )
+                holder.stampHolds[interaction.id]?.let { hold ->
+                    SealStamp(
+                        approved = hold.approved,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+        }
+        // D13a「稍后处理」反馈行（卡外存活——卡片可能随即被回流撤下；成功 3s 自动
+        // 清除/失败常驻 §5-12。iOS :436-443 「09-approval-snooze-hint-<id>」同构）
+        holder.snoozeHint?.let { hint ->
+            Text(
+                text = when (hint) {
+                    ChatViewModel.SnoozeHint.Accepted ->
+                        stringResource(R.string.chat_snooze_hint_accepted)
+                    is ChatViewModel.SnoozeHint.Failed -> {
+                        val failure = hint.failure
+                        stringResource(
+                            R.string.chat_snooze_hint_failed,
+                            when (failure) {
+                                is ChatViewModel.InteractionFailure.Rejected -> failure.text
+                                ChatViewModel.InteractionFailure.Undelivered ->
+                                    stringResource(R.string.chat_decision_undelivered)
+                                ChatViewModel.InteractionFailure.UnknownState ->
+                                    stringResource(R.string.chat_decision_unknown)
+                            },
+                        )
+                    }
+                },
+                fontSize = 11.sp,
+                color = BiuZOrange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = BiuZSpacing.xs)
+                    .testTag("09-approval-snooze-hint-$conversationId"),
+            )
+        }
+        // 「在会话中查看」出口**展开态恒显**（用户裁决 2026-11-26「没有入口跳到具体会话」；
+        // 此前只在 6s 慢加载行里才有——加载完成即消失。iOS PendingApprovalsView :384-407
+        // 出口常显同语义）：安静的文字动作行，13sp medium + 行尾「›」，44dp 热区
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(BiuZRadius.medium)
+                .clickable { onOpenChat(holder.conversationId) }
+                .padding(horizontal = BiuZSpacing.xs)
+                .testTag("09-approvals-open-chat-${holder.conversationId}"),
+        ) {
+            Text(
+                text = stringResource(R.string.pending_open_in_chat),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = BiuZText2,
+                modifier = Modifier.weight(1f),
+            )
+            Text(text = "›", fontSize = 16.sp, color = BiuZText3)
+        }
+    }
+}
+
+/** 摘要行（>8 名次或不可展开；iOS summaryRow :448-475 同构）。 */
+@Composable
+private fun PendingSummaryRow(
+    conversation: cn.biuz.android.protocol.Conversation,
+    onOpenChat: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(BiuZRadius.medium)
+            .background(BiuZBgCard)
+            .clickable { onOpenChat(conversation.id) }
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+            .testTag("09-approvals-open-${conversation.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+    ) {
+        Text(
+            text = "✓",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = BiuZSeal,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = conversation.displayTitle,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(BiuZSpacing.xxs))
+            Text(
+                text = stringResource(R.string.pending_summary_overflow),
+                fontSize = 11.sp,
+                color = BiuZText3,
+            )
+        }
+        Text(text = "›", fontSize = 16.sp, color = BiuZText3)
+    }
+}
+
+/**
+ * 单个待批会话的内联决议持有器（iOS ApprovalSessionModel :21-245 同构）：与
+ * ChatViewModel 决议族同构（store 调用是唯一出口；U-5 失败口径/落印停驻一致）。
+ * 不含消息流/面板/composer 面——待批页只消费 pendingInteractions 投影。
+ *
+ * 生命周期：[start] = 唯一订阅入口（messages 幂等触发 subscribe + 投影观察循环）；
+ * [stop] = 取消观察 + closeConversation（keep-warm 30s 窗口内重开展开 = 缓存命中）。
+ */
+internal class ApprovalSessionHolder(
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val store: ConversationStore,
+    val conversationId: String,
+) {
+    var isLoading by mutableStateOf(true)
+        private set
+
+    /** 慢加载标记：订阅超时/失败兜底（6s 看门狗置位；订阅本身不取消——到货仍刷新）。 */
+    var loadSlow by mutableStateOf(false)
+        private set
+
+    /** 待处理交互投影（停驻顶住 + 增量刷新——ChatViewModel 口径同构）。 */
+    var interactions by mutableStateOf<List<RemotePendingInteraction>>(emptyList())
+        private set
+
+    /** 盖章停驻（ChatViewModel.StampHold 复用；id 键控）。 */
+    var stampHolds by mutableStateOf<Map<String, ChatViewModel.StampHold>>(emptyMap())
+        private set
+
+    /**
+     * 本地决议遮罩（真机反馈 2026-11-26「批准/拒绝后不消失」根修）：权威成功即入账，
+     * 投影回流不依赖——store 投影延迟/订阅窗内未回流时，refreshInteractions 仍按本集
+     * 过滤撤卡（ChatViewModel.decidedInteractionIds :1783-1790 同构语义）。
+     */
+    private val resolvedLocally = HashSet<String>()
+
+    // MARK: D13a「稍后处理」（ChatViewModel snooze 族同构；iOS ApprovalSessionModel :35-41 同源）
+
+    /** 本地遮罩（回流 >1s 未至兜底 + 降级「关闭」纯本地收起共用；仅过滤投影）。 */
+    private var snoozedIds by mutableStateOf(emptySet<String>())
+
+    /** 旧桌面无 snooze 命令（回执 unknown 宽容判定）→ 卡上按钮降级纯关闭。 */
+    var snoozeUnsupported by mutableStateOf(false)
+        private set
+
+    /** 「稍后处理」反馈（展开区间一行 hint；成功 3s 自动清除，失败常驻 §5-12）。 */
+    var snoozeHint by mutableStateOf<ChatViewModel.SnoozeHint?>(null)
+        private set
+
+    private var snoozeHintJob: Job? = null
+
+    private var observeJob: Job? = null
+
+    /** 展开该会话（唯一订阅入口）：messages 幂等触发订阅并保持投影刷新。 */
+    fun start() {
+        if (observeJob != null) return
+        observeJob = scope.launch {
+            // 慢加载看门狗：6s 未取到投影就置 loadSlow（iOS :54-59 同构）
+            val watchdog = launch {
+                delay(APPROVALS_SLOW_LOAD_MS)
+                if (isLoading) loadSlow = true
+            }
+            // 缓存投影先行（真机反馈 2026-11-26「审批卡详情加载慢」①）：keep-warm
+            // 窗口内重开展开，pendingInteractions 投影还在 store 内存——立即出卡不等
+            // messages 订阅往返
+            refreshInteractions()
+            if (interactions.isNotEmpty()) {
+                isLoading = false
+                loadSlow = false
+            }
+            // 事件循环先挂载（真机反馈「重进会话缺追加消息」同根因③）：store 事件流
+            // 无 replay（DROP_OLDEST）——重新订阅的快照合并事件落在 collect 挂载前会被
+            // 静默丢弃；先挂收集器再读，挂载前的合并由下面的全量重读兜住
+            val eventsJob = launch {
+                store.observeConversations().collect {
+                    refreshInteractions()
+                }
+            }
+            runCatching { store.messages(conversationId) }
+            watchdog.cancel()
+            refreshInteractions()
+            isLoading = false
+            loadSlow = false
+            eventsJob.join()
+        }
+    }
+
+    /** 收起该会话：取消观察 + 关闭订阅（keep-warm 30s 窗口内重开展开 = 缓存命中）。 */
+    fun stop() {
+        observeJob?.cancel()
+        observeJob = null
+        scope.launch { runCatching { store.closeConversation(conversationId) } }
+    }
+
+    /** 待处理交互投影刷新（停驻顶住 + snooze 遮罩过滤——iOS :98-107 同构）。 */
+    private suspend fun refreshInteractions() {
+        val all = runCatching { store.pendingInteractionList(conversationId) }
+            .getOrDefault(emptyList())
+            .filter { it.id !in resolvedLocally }
+        // 停驻中的卡由本地副本顶住（投影已撤但落印未满——ChatViewModel 同构）；
+        // D13a「稍后处理」遮罩过滤投影（store 原始投影不动），桌面已移除的 id 出账
+        val masked = all.filter { it.id !in snoozedIds }
+        snoozedIds = snoozedIds.filterTo(HashSet()) { id -> all.any { it.id == id } }
+        val held = stampHolds.values.map { it.interaction }
+            .filter { hold -> masked.none { it.id == hold.id } }
+        val merged = masked + held
+        if (merged != interactions) interactions = merged
+    }
+
+    /**
+     * 交互应答（A-3 对象分形由调用方构造）。权威成功 → 落印停驻并排期满摘除
+     * （失败/未知态不落印 U-5——iOS beginStampIfAuthoritative :111-123 同构）。
+     */
+    suspend fun resolve(
+        interaction: RemotePendingInteraction,
+        answer: JSONValue,
+    ): ChatViewModel.InteractionFailure? {
+        val ack = runCatching {
+            store.resolveInteractionRaw(
+                conversationId = conversationId,
+                interactionId = interaction.id,
+                answer = answer,
+            )
+        }.getOrNull()
+        val commandAck = CommandAck(ack)
+        val failure = when {
+            ack == null -> ChatViewModel.InteractionFailure.Undelivered
+            commandAck.isFailure -> ChatViewModel.InteractionFailure.Rejected(
+                commandAck.failureText ?: "桌面端拒绝",
+            )
+            commandAck.isAuthoritativeSuccess -> {
+                resolvedLocally.add(interaction.id)
+                beginStampHold(interaction, approved = ChatViewModel.stampAnswerApproved(answer))
+                null
+            }
+            else -> ChatViewModel.InteractionFailure.UnknownState
+        }
+        refreshInteractions()
+        return failure
+    }
+
+    /** workspace hook 信任审核应答（reviewItemId 列表逐字回传；信任 = 朱印「照办」）。 */
+    suspend fun respondHookReview(
+        interaction: RemotePendingInteraction,
+        reviewItemIds: List<String>,
+    ): ChatViewModel.InteractionFailure? {
+        val ack = runCatching {
+            store.respondWorkspaceHookReview(conversationId, reviewItemIds)
+        }.getOrNull()
+        val commandAck = CommandAck(ack)
+        val failure = when {
+            ack == null -> ChatViewModel.InteractionFailure.Undelivered
+            commandAck.isFailure -> ChatViewModel.InteractionFailure.Rejected(
+                commandAck.failureText ?: "桌面端拒绝",
+            )
+            commandAck.isAuthoritativeSuccess -> {
+                resolvedLocally.add(interaction.id)
+                beginStampHold(interaction, approved = true)
+                null
+            }
+            else -> ChatViewModel.InteractionFailure.UnknownState
+        }
+        refreshInteractions()
+        return failure
+    }
+
+    /**
+     * 落印 + 停驻 700ms → 期满摘除（ChatViewModel.beginStampHold :1659-1667 同构；
+     * 去重：首印定案，duplicate 不重置）。停驻期挂起的卡在 [refreshInteractions] 顶住。
+     */
+    private fun beginStampHold(interaction: RemotePendingInteraction, approved: Boolean) {
+        if (stampHolds.containsKey(interaction.id)) return
+        stampHolds = stampHolds + (interaction.id to ChatViewModel.StampHold(interaction, approved))
+        scope.launch {
+            delay(700)
+            stampHolds = stampHolds - interaction.id
+            refreshInteractions()
+        }
+    }
+
+    // MARK: D13a「稍后处理」（ChatViewModel.snoozeInteraction 同构；iOS
+    // ApprovalSessionModel.snoozeInteraction :180-204 同源）
+
+    /**
+     * 「稍后处理」下发（snoozeInteractionAutoResolution {interactionId}）。成功：优先
+     * 依赖桌面回流撤卡，>1s 未至本地遮罩兜底。返回失败（null = 成功）；成功/失败
+     * hint 由本方法经 [snoozeHint] 给出（3s 自动清除——卡片可能随即被回流撤下）。
+     */
+    suspend fun snoozeInteraction(interaction: RemotePendingInteraction): ChatViewModel.InteractionFailure? {
+        val ack = runCatching {
+            store.snoozeInteractionAutoResolution(
+                conversationId = conversationId,
+                interactionId = interaction.id,
+            )
+        }.getOrNull()
+        val commandAck = CommandAck(ack)
+        val failure = when {
+            ack == null -> ChatViewModel.InteractionFailure.Undelivered
+            commandAck.isFailure -> {
+                // 旧桌面端无 snooze 命令 → 回执 reasonCode/message 宽容匹配 unknown
+                //【未取证降级判定】置降级位，卡上按钮退化为纯关闭
+                val reason = (commandAck.reasonCode ?: "") + " " + (commandAck.failureText ?: "")
+                if (reason.lowercase().contains("unknown")) snoozeUnsupported = true
+                ChatViewModel.InteractionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            }
+            commandAck.isAuthoritativeSuccess -> null
+            else -> ChatViewModel.InteractionFailure.UnknownState
+        }
+        showSnoozeHint(
+            if (failure == null) ChatViewModel.SnoozeHint.Accepted
+            else ChatViewModel.SnoozeHint.Failed(failure),
+        )
+        if (failure != null) {
+            refreshInteractions()
+            return failure
+        }
+        // 回流撤卡优先：立即刷新仍在场 → 1s 后再刷一次 → 仍未至本地遮罩兜底
+        refreshInteractions()
+        if (interactions.any { it.id == interaction.id }) {
+            scope.launch {
+                delay(1_000)
+                refreshInteractions()
+                if (interactions.any { it.id == interaction.id }) {
+                    snoozedIds = snoozedIds + interaction.id
+                    refreshInteractions()
+                }
+            }
+        }
+        return null
+    }
+
+    /** 纯本地收起（降级路径「关闭」：仅 UI 遮罩，不下发命令、不改桌面挂起态）。 */
+    fun dismissInteractionLocally(interaction: RemotePendingInteraction) {
+        snoozedIds = snoozedIds + interaction.id
+        scope.launch { refreshInteractions() }
+    }
+
+    private fun showSnoozeHint(hint: ChatViewModel.SnoozeHint) {
+        snoozeHintJob?.cancel()
+        snoozeHintJob = null
+        snoozeHint = hint
+        if (hint !is ChatViewModel.SnoozeHint.Accepted) return
+        snoozeHintJob = scope.launch {
+            delay(3_000)
+            if (snoozeHint === hint) snoozeHint = null
         }
     }
 }

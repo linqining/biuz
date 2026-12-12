@@ -186,7 +186,7 @@ struct SharePreviewSheet: View {
                                         Text(owner).font(T.font(11)).foregroundColor(T.text3)
                                     }
                                     if let created = meta.createdAtText {
-                                        Text(created).font(T.mono(10.5)).foregroundColor(T.text3)
+                                        Text(created).font(T.mono(11)).foregroundColor(T.text3)
                                     }
                                     StatusPill(text: String(localized: "只读分享"), kind: .tag, compact: true)
                                 }
@@ -417,14 +417,14 @@ struct AutomationsView: View {
                             .foregroundColor(T.text)
                             .lineLimit(1)
                         Text(record.scheduleText)
-                            .font(T.mono(10.5))
+                            .font(T.mono(11))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
                     Spacer()
                     if let last = record.lastRunAt {
                         Text(Self.relative.localizedString(for: last, relativeTo: Date()))
-                            .font(T.font(10.5))
+                            .font(T.font(11))
                             .foregroundColor(T.text3)
                     }
                     StatusPill(
@@ -461,7 +461,7 @@ struct AutomationsView: View {
                     .foregroundColor(T.text3)
                 Spacer()
                 Text(String(localized: "已运行 \(record.runCount) 次"))
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
             }
             let runs = store.runHistory[record.id] ?? []
@@ -478,13 +478,13 @@ struct AutomationsView: View {
                             .foregroundColor(run.tint)
                         if let started = run.startedAt {
                             Text(Self.formatter.string(from: started))
-                                .font(T.mono(10.5))
+                                .font(T.mono(11))
                                 .foregroundColor(T.text3)
                         }
                         Spacer()
                         if let summary = run.summary, !summary.isEmpty {
                             Text(summary)
-                                .font(T.font(10.5))
+                                .font(T.font(11))
                                 .foregroundColor(T.text3)
                                 .lineLimit(1)
                         }

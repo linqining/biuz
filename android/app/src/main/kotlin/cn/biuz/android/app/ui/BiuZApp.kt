@@ -1,5 +1,11 @@
 package cn.biuz.android.app.ui
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.BadgedBox
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,10 +17,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -91,6 +101,21 @@ fun BiuZApp(
         LaunchedEffect(session) {
             session.bootstrap()
         }
+        // 前台恢复（2026-11-28 根修「后台回来卡正在同步会话」；iOS
+        // ZCodeMobileApp.swift .onChange(of: scenePhase) 同构）：Android 此前 App 层
+        // **零生命周期处理**。进程被系统挂起后 LAN WebSocket 半开，OkHttp onFailure
+        // 不回调 → mode 停在 Connected、isActive 恒 true → UI 全程「以为已连接」，
+        // 此后任何 RPC 都排在死 socket 后面。切回前台做一次短超时探活，失败即重连。
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
+                    uiScope.launch { session.probeAndRecoverIfNeeded() }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
         val mode by session.mode.collectAsStateWithLifecycle()
         // 连接闸门（2026-11-25 与 iOS RootView 同裁决）：已配对但没连上时整屏接管，
         // 不再给「三 tab 空列表」；唯一出口是「查看离线缓存」，连上即复位。
@@ -101,7 +126,10 @@ fun BiuZApp(
             if (mode is AppSession.Mode.Connected) allowOfflineBrowsing = false
         }
         // 连接引导页（Routes.CONNECT）自带上手流程，闸门不接管它
-        val onConnectRoute = navController.currentDestination?.route == Routes.CONNECT
+        // 2026-11-26 裁决：令牌失效主 CTA 跳登录页——LOGIN 也视为连接引导族路由
+        // （闸门不接管，否则登录页永远到不了）
+        val onConnectRoute = navController.currentDestination?.route == Routes.CONNECT ||
+            navController.currentDestination?.route == Routes.LOGIN
         val gateActive = !allowOfflineBrowsing && !onConnectRoute && when (mode) {
             is AppSession.Mode.Disconnected, is AppSession.Mode.ConnectFailed -> true
             is AppSession.Mode.Connecting -> true
@@ -160,9 +188,38 @@ fun BiuZApp(
                 },
             )
         }
+        // tab 角标（2026-11-25 Android↔iOS 一致性轮；iOS RootView.swift:218-219/:501-509
+        // 同构）：会话 tab = 未读合计（橙）、待批 tab = 待批合计（朱磦——印色只给
+        // 「要你落笔」的位置）。数据 = sessions-index 装配面只读快照 3s 轻轮询
+        // （PendingApprovalsScreen 同口径，不在此挂订阅防 revision 焐热）。
+        var unreadBadge by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+        var pendingBadge by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+        androidx.compose.runtime.LaunchedEffect(mode, session) {
+            if (mode !is AppSession.Mode.Connected) {
+                unreadBadge = 0
+                pendingBadge = 0
+                return@LaunchedEffect
+            }
+            while (true) {
+                val snapshot = runCatching {
+                    session.storeSurface.value.sessionsIndex?.currentConversations().orEmpty()
+                }.getOrDefault(emptyList())
+                unreadBadge = snapshot.sumOf { it.unreadCount }
+                pendingBadge = snapshot.sumOf { it.pendingApprovalCount }
+                kotlinx.coroutines.delay(3000)
+            }
+        }
         // 009 分享深链：有 code 即导航到只读预览（不要求先连接桌面）
         androidx.compose.runtime.LaunchedEffect(initialShareCode) {
             if (initialShareCode != null) navController.navigate(Routes.share(initialShareCode))
+        }
+        // D18 显示思考过程（iOS ChatView.swift:141 随装配写入 remote.showThinkingProcess
+        // 同口径）：装配面（epoch 换源）落持久化偏好初值——新 Store 默认 true，不回写
+        // 会让「关闭思考过程」在重连后失守；开关变更即时写入由设置页 toggle 承担
+        val surfaceForThinking by session.storeSurface.collectAsStateWithLifecycle()
+        androidx.compose.runtime.LaunchedEffect(surfaceForThinking.epoch) {
+            (surfaceForThinking.conversation as? cn.biuz.android.store.RemoteConversationStore)
+                ?.setShowThinkingProcessInPlace(settings.showThinkingProcess.value)
         }
         // APP-DIFF[D002] platform: 系统返回由 NavController 默认 pop 承接（web 为
         // history.pushState + popstate，浏览器历史无原生对应，映射为系统返回语义）
@@ -178,6 +235,12 @@ fun BiuZApp(
                 session = session,
                 mode = mode,
                 onBrowseOffline = { allowOfflineBrowsing = true },
+                onOpenLogin = {
+                    navController.navigate(Routes.LOGIN) { launchSingleTop = true }
+                },
+                onScanPair = {
+                    navController.navigate(Routes.SCAN) { launchSingleTop = true }
+                },
             )
             return@CompositionLocalProvider
         }
@@ -194,7 +257,28 @@ fun BiuZApp(
                                     restoreState = true
                                 }
                             },
-                            icon = { androidx.compose.material3.Text("🗂", fontSize = 17.sp) },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (unreadBadge > 0) {
+                                            Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZOrange) {
+                                                androidx.compose.material3.Text(
+                                                    unreadBadge.toString(),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cn.biuz.android.app.ui.theme.BiuZOnOrange,
+                                                )
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            },
                             label = { androidx.compose.material3.Text("会话") },
                             modifier = androidx.compose.ui.Modifier.testTag("14-tab-sessions"),
                         )
@@ -207,7 +291,32 @@ fun BiuZApp(
                                     restoreState = true
                                 }
                             },
-                            icon = { androidx.compose.material3.Text("🖊", fontSize = 17.sp) },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (pendingBadge > 0) {
+                                            Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZSeal) {
+                                                androidx.compose.material3.Text(
+                                                    pendingBadge.toString(),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cn.biuz.android.app.ui.theme.BiuZOnSeal,
+                                                )
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    // 待批 tab 用品牌印形（iOS tab seal-check 同语义；
+                                    // emoji 🖊 与单色描边系风格不符——真机反馈 2026-11-26）
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(
+                                            cn.biuz.android.app.R.drawable.brand_seal,
+                                        ),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            },
                             label = { androidx.compose.material3.Text("待批") },
                             modifier = androidx.compose.ui.Modifier.testTag("14-tab-pending"),
                         )
@@ -220,7 +329,13 @@ fun BiuZApp(
                                     restoreState = true
                                 }
                             },
-                            icon = { androidx.compose.material3.Text("⚙", fontSize = 17.sp) },
+                            icon = {
+                                androidx.compose.material3.Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
                             label = { androidx.compose.material3.Text("设置") },
                             modifier = androidx.compose.ui.Modifier.testTag("14-tab-settings"),
                         )
@@ -252,6 +367,9 @@ fun BiuZApp(
                     session = session,
                     onClose = { navController.popBackStack() },
                     onLoggedIn = { navController.navigate(Routes.DEVICES) },
+                    onScanPair = {
+                        navController.navigate(Routes.SCAN) { launchSingleTop = true }
+                    },
                 )
             }
             // 003-设备列表（登录后自动发现已配对电脑；点选即连 V2）
@@ -267,6 +385,10 @@ fun BiuZApp(
                 DevicesScreen(
                     session = session,
                     onBack = { navController.popBackStack() },
+                    // 空态扫码入口（2026-11-27）：一台都没配对时直达取景器
+                    onOpenScan = {
+                        navController.navigate(Routes.SCAN) { launchSingleTop = true }
+                    },
                     onConnected = {
                         navController.navigate(Routes.SESSIONS) {
                             popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
@@ -303,6 +425,20 @@ fun BiuZApp(
             composable(Routes.APPEARANCE) {
                 AppearanceScreen(settings = settings, onBack = { navController.popBackStack() })
             }
+            // D18 模型设置（连接态 model-selection.getView 只读清单；H12 绑定由桌面端决定）
+            composable(Routes.MODEL) {
+                cn.biuz.android.app.ui.screen.ModelSettingsScreen(
+                    session = session,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            // D18 诊断与日志（connect.log 导出 + 系统分享；凭据防御脱敏同口径）
+            composable(Routes.DIAGNOSTICS) {
+                cn.biuz.android.app.ui.screen.DiagnosticsScreen(
+                    session = session,
+                    onBack = { navController.popBackStack() },
+                )
+            }
             // 019 归档管理（web settings/archives；文案对齐 archives.* 键）
             composable(Routes.ARCHIVES) {
                 ArchivesScreen(
@@ -326,25 +462,31 @@ fun BiuZApp(
                 SessionsScreen(
                     session = session,
                     onOpenChat = { sessionId -> navController.navigate(Routes.chat(sessionId)) },
-                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onBackToConnect = {
                         navController.navigate(Routes.CONNECT) {
                             popUpTo(0) { inclusive = true }
                         }
                     },
-                    onOpenFiles = { navController.navigate(Routes.FILES) },
                     onOpenDevices = { navController.navigate(Routes.DEVICES) },
                     onOpenPendingApprovals = { navController.navigate(Routes.PENDING_APPROVALS) },
-                    onOpenCommandCenter = { navController.navigate(Routes.COMMAND_CENTER) },
+                    // R4 D6：列表尾「工具」组撤除——统一搜索/文件改由 chat ⋯ 菜单承载
+                    // （ChatScreen onOpenCommandCenter/onOpenFiles），设置由底栏设置 tab 承载
                 )
             }
             // 文件页（Diff 审查根 → 目录树 → 文件预览；iOS FileTreeView/
-            // DiffReviewView 直译对位）
-            composable(Routes.FILES) {
+            // DiffReviewView 直译对位。D22：source/sessionId 查询参数可选——
+            // 会话页 ⋯「更改」直达会话变更源并显式锚定 sessionId）
+            composable(Routes.FILES) { backStackEntry ->
+                val sourceArg = backStackEntry.arguments?.getString("source")
+                val sessionIdArg = backStackEntry.arguments?.getString("sessionId")
                 FilesScreen(
                     session = session,
                     onBack = { navController.popBackStack() },
                     onOpenTree = { navController.navigate(Routes.FILES_TREE) },
+                    initialSource =
+                        cn.biuz.android.app.ui.screen.DiffSource.entries
+                            .firstOrNull { it.id == sourceArg },
+                    initialSessionId = sessionIdArg,
                 )
             }
             composable(Routes.FILES_TREE) {
@@ -379,7 +521,29 @@ fun BiuZApp(
                 ChatScreen(
                     sessionId = sessionId,
                     onBack = { navController.popBackStack() },
+                    onOpenConversation = { targetId -> navController.navigate(Routes.chat(targetId)) },
                     onOpenTaskOutput = { navController.navigate(Routes.taskOutput(sessionId)) },
+                    // D22 ⋯「更改」：会话变更集页（显式 sessionId 预设——iOS
+                    // SessionChangesSheet「本次会话」默认档同位）
+                    onOpenSessionChanges = { navController.navigate(Routes.filesWithSession(sessionId)) },
+                    // R4 B8/B7 ⋯「文件」「统一搜索」：iOS ChatView :577-589 同位——
+                    // 文件 = 会话内嵌 sheet 的等效承载（全页文件树，显式带 sessionId）；
+                    // 统一搜索 = CommandCenter（当前能力无会话上下文入参，按现状承载）
+                    onOpenFiles = {
+                        navController.navigate("files?sessionId=${android.net.Uri.encode(sessionId)}")
+                    },
+                    onOpenCommandCenter = { navController.navigate(Routes.COMMAND_CENTER) },
+                    // G24 MCP 待审核「去审核」（iOS 同口径：切设置 tab 纯导航不发 RPC
+                    // ——MCP 信任审核面在桌面/设置能力清单，导航即达意）。tab 同款
+                    // 导航语义（saveState/restoreState）落设置 tab；R5 复检补线——
+                    // 此前漏接，横幅「去审核」点按无响应（假 affordance）
+                    onOpenMcpReview = {
+                        navController.navigate(Routes.SETTINGS) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                 )
             }
             composable(Routes.COMMAND_CENTER) {
@@ -387,6 +551,11 @@ fun BiuZApp(
                     session = session,
                     onBack = { navController.popBackStack() },
                     onOpenChat = { sessionId -> navController.navigate(Routes.chat(sessionId)) },
+                    onOpenFile = { node ->
+                        navController.navigate(
+                            Routes.filesPreview(path = node.path, name = node.name, size = node.size?.toLong()),
+                        )
+                    },
                 )
             }
             composable(Routes.BEHAVIOR_SETTINGS) {
@@ -420,6 +589,8 @@ fun BiuZApp(
                     onOpenArchives = { navController.navigate(Routes.ARCHIVES) },
                     onOpenCapability = { kind -> navController.navigate(Routes.capability(kind)) },
                     onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
+                    onOpenModel = { navController.navigate(Routes.MODEL) },
+                    onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                     onOpenDesktopSettings = { navController.navigate(Routes.DESKTOP_SETTINGS) },
                     onOpenBehavior = { navController.navigate(Routes.BEHAVIOR_SETTINGS) },
                     onOpenAutoArchive = { navController.navigate(Routes.AUTO_ARCHIVE) },
@@ -429,6 +600,12 @@ fun BiuZApp(
                     onOpenHooks = { navController.navigate(Routes.HOOKS) },
                     onOpenProjects = { navController.navigate(Routes.PROJECTS) },
                     onOpenLogin = { navController.navigate(Routes.LOGIN) },
+                    onOpenDevices = { navController.navigate(Routes.DEVICES) },
+                    onOpenConnect = {
+                        navController.navigate(Routes.CONNECT) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    },
                 )
             }
             // 027 个性化（web 同口径「仅本地桌面端」指引页，零服务调用）

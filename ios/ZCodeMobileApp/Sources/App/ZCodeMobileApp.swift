@@ -6,15 +6,10 @@ struct ZCodeMobileApp: App {
     @State private var badges = TabBadges()
     @State private var appSettings: AppSettingsModel
     @State private var session = AppSession()
-    // 装配策略（对齐修复）：未连接默认空实现（无假数据）；连接成功后由
-    // AppSession 驱动切换真实 Store。-ZCodeDemoData（E2E 演示开关）下初值/回退为
-    // Mock——用户裁决「Mock 假数据全部移除，仅测试用例允许」
-    @State private var conversationStore: any ConversationStore =
-        AppSession.isDemoDataEnabled ? MockConversationStore() : EmptyConversationStore()
-    @State private var taskStore: any TaskStore =
-        AppSession.isDemoDataEnabled ? MockTaskStore() : EmptyTaskStore()
-    @State private var fileStore: any FileStore =
-        AppSession.isDemoDataEnabled ? MockFileStore() : EmptyFileStore()
+    // 装配策略：未连接默认空实现（无任何假数据）；连接成功后由 AppSession 驱动切换真实 Store。
+    @State private var conversationStore: any ConversationStore = EmptyConversationStore()
+    @State private var taskStore: any TaskStore = EmptyTaskStore()
+    @State private var fileStore: any FileStore = EmptyFileStore()
     /// G-015：分享链接入口（zcode://share/<code> 或 https://…/share/<code>）
     @State private var sharePreviewCode: String?
 
@@ -22,6 +17,9 @@ struct ZCodeMobileApp: App {
         let settingsStore = UserDefaultsSettingsStore()
         _appSettings = State(initialValue: AppSettingsModel(store: settingsStore))
     }
+
+    /// 前后台相位（前台恢复探活的触发源；此前全仓无任何生命周期处理）
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -47,6 +45,15 @@ struct ZCodeMobileApp: App {
                 }
                 .tint(T.accent)
                 .task { await bootstrapIfNeeded() }
+                // 前台恢复（2026-11-28 根修「后台回来卡正在同步会话」）：iOS 挂起后
+                // LAN WebSocket 半开而 isActive 恒 true，此前**全仓零生命周期钩子**
+                // （无 scenePhase/didBecomeActive）。切回前台做一次短超时探活：
+                // 活着不打扰；死了调 reconnect() 重建链路+Store。
+                // 详见 AppSession.probeAndRecoverIfNeeded 的根因注释。
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active else { return }
+                    Task { await session.probeAndRecoverIfNeeded() }
+                }
                 .task(id: session.mode) { await syncStoresWithSession() }
                 // P3-10 多工作区切换：同 .connected 内换工作区不改变 mode（Equatable 只含
                 // ServerConfig），由 AppSession.storeEpoch（assemble/teardown 时 +1）驱动
@@ -124,8 +131,7 @@ struct ZCodeMobileApp: App {
     /// 装配换源（对齐修复）：
     /// - .connected → 真实 Store（AppSession.connectToSaved → assembleRemoteStores 装配）
     /// - .disconnected / .connecting → 保留现有引用不动（断线保留最后快照、连接中不闪空）
-    /// - .demo / .connectFailed → 空实现（connectFailed 已 teardown，引用为 nil）；
-    ///   E2E 演示开关 -ZCodeDemoData 下回退 Mock 三件（仅测试用例允许，正式路径不装配）
+    /// - .demo / .connectFailed → 空实现（connectFailed 已 teardown，引用为 nil）。
     private func syncStoresWithSession() async {
         switch session.mode {
         case .connected:
@@ -139,15 +145,9 @@ struct ZCodeMobileApp: App {
         case .connecting, .disconnected:
             break
         case .demo, .connectFailed:
-            if AppSession.isDemoDataEnabled {
-                conversationStore = MockConversationStore()
-                taskStore = MockTaskStore()
-                fileStore = MockFileStore()
-            } else {
-                conversationStore = EmptyConversationStore()
-                taskStore = EmptyTaskStore()
-                fileStore = EmptyFileStore()
-            }
+            conversationStore = EmptyConversationStore()
+            taskStore = EmptyTaskStore()
+            fileStore = EmptyFileStore()
         }
     }
 }

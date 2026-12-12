@@ -506,3 +506,9 @@ v1.12（附件形状）、v1.17（订阅寻址）、v1.20（getView 词表）、
 | 每轮 Hook 详情（web 在**消息流内** `ConversationRowView.tsx:1515`） | `HookDetailsRow` 在**面板区** | 内容同构、承载位置不同（触屏把行内小按钮提到面板区更易点） |
 
 - **未验证/遗留**：③ web 历史目录入口（子代理目录/工作流目录）移动端无对应页，`hasDirectoryTargets=false` 恒不出；④ 移动端未实现 web 的头像叠图，用状态色点 + 计数承载等价信息；⑤ **timelineMarker 行渲染未真机目检**（当前桌面会话无 marker 事件可触发；解析由 5 例单测锁定，渲染层只有编译期保证）；⑥ ~~`hookInvocation` 行未渲染~~ **已补**（本轮：解析 + 「本轮 Hook 详情」入口，真机见 `Hook 3`/`Hook 2` chip；行本身仍不进消息流，与 web 同口径）。⑦ **测试污染留痕**：本轮真机验收在桌面留下 6 个测试会话（标题 `hi`/`Say`/`新会话`，2026-11-24 05:04–09:24）；其中一次因未及时切换会话，向**主任务会话**（`修复 web-to-app 项目命名空间`）发送过一条 `hi` 测试消息——后续所有验收已改为仅在新会话中执行（用户 2026-11-24 明示「如果你要测试，在新会话测试，避免影响主任务」）。
+
+### 13.11 Android↔iOS 登录后一致性收敛 R1–R5（2026-11-25，用户裁决「每次派一个 agent 和 ios 对比发现差异并修复，重复 5 轮」）
+
+五轮独立 agent 循环（iOS 只读基准、只改 Android、每轮门禁绿）：R1 四屏盘点+头部 8 项（列表顶栏三层收敛/待批三态/底栏双角标/设置「电脑与账户」组）；R2 待批手风琴内联决议卡（**挂载零订阅/展开才订阅/收起退订**——test15 纪律移植，ApprovalSessionHolder=iOS ApprovalSessionModel 同构+落印 700ms/>8 上限+6s 看门狗）+设置用户卡/额度区/模型与诊断子页/显示思考过程全链；R3 会话顶栏真实化（真实标题/运行胶囊/检索+命中计数+loadOlder 扩页/⋯菜单 8 项同序）+snooze 双面（**顺带真修 store snooze 接口默认 null 假未送达根因**）；R4 已归档分区（批量 deleteArchivedTasks）/来源 chips/长按菜单/下拉刷新/工具组撤除（自创组 iOS 无）/deleteTask 协议哑失败真修；R5 终检 7 修（G6 待办胶囊脱项目行条件/MCP 横幅「去审核」HEAD 起漏接线/GROUPED 分支漏 snooze 回调/死路由/死键 4 枚/ArchivesScreen 拒因上屏+结果行词表）+令牌终扫零违例。
+
+**门禁**：终轮 `--rerun-tasks` 全量重跑五模块 **570 测试 0 失败**（app 208/store 197/protocol 82/connection 71/relay 12）+ assembleDebug + 安装 + 冷启无崩溃。**遗留（如实）**：连接态 UI（列表/归档分区/手风琴展开）未实机目检（模拟器无已配对桌面——编译+单测门禁覆盖）；snooze/deleteTask/deleteArchivedTasks 首击回执待真机取证；「移入分组」不做（store 无 moveConversationToGroup）；IM Bot/通知行不做（数据源缺，不造假）；25 枚 pre-R1 死键登记 cleanup backlog。差异台账与逐轮明细见 AGENTS.md §6 同名条目（权威记录）。

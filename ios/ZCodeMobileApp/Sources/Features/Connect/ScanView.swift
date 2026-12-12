@@ -50,6 +50,28 @@ struct ScanView: View {
         .task { await checkPermission() }
     }
 
+    /// 扫码诊断落盘（`diag.scan.last`）：只记**参数名集合 + 判定结果**，不记值
+    /// （sid/hash 属凭据面，与 §11「诊断键不得含令牌」一致）。
+    private func recordScanDiag(_ text: String, parsed: ConnectURLParser.ParsedLink?) {
+        let lower = text.lowercased()
+        let paramNames: [String] = ["sid", "hash", "t", "mid", "name", "app_version", "token"]
+            .filter { lower.contains("\($0)=") }
+        let verdict: String
+        switch parsed {
+        case .relay(let link):
+            verdict = link.isV2 ? "relay-v2(ws2)" : "relay-v1(/ws)"
+        case .direct:
+            verdict = "direct"
+        case nil:
+            verdict = "invalid"
+        }
+        let hasRemotePath = lower.contains("/remote/")
+        UserDefaults.standard.set(
+            "verdict=\(verdict) remotePath=\(hasRemotePath) params=[\(paramNames.joined(separator: ","))]"
+                + " host=\(URLComponents(string: text)?.host ?? "?")",
+            forKey: "diag.scan.last")
+    }
+
     private func closeTapped() {
         if let onClose {
             onClose()
@@ -90,7 +112,7 @@ struct ScanView: View {
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 Text("识别 http(s)://<host>:<port>/?token=…")
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
             }
             Spacer()
@@ -117,7 +139,7 @@ struct ScanView: View {
                 closeTapped()
             } label: {
                 Label("改用手动输入连接", systemImage: "server.rack")
-                    .font(T.font(13.5, .semibold))
+                    .font(T.font(14, .semibold))
                     .foregroundColor(T.text)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(T.bgCard.opacity(0.9))
@@ -126,7 +148,7 @@ struct ScanView: View {
             }
             .accessibilityIdentifier("l1-s-btn-manual") // 跨帧共用选择器（L1-S 与 L1-S-D）
             Text("桌面端未出码？先在终端运行 zcode --web 获取链接")
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
         }
         .padding(.horizontal, T.sp6)
@@ -151,7 +173,7 @@ struct ScanView: View {
                         .font(T.font(15, .bold))
                         .foregroundColor(T.text)
                     Text("扫码需要在 系统设置 → 朱批 中开启相机；\n也可以不扫码，直接输入桌面端地址连接")
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                         .multilineTextAlignment(.center)
                         .lineSpacing(3)
@@ -162,7 +184,7 @@ struct ScanView: View {
                     }
                 } label: {
                     Label("去系统设置开启", systemImage: "shield.lefthalf.filled")
-                        .font(T.font(13.5, .semibold))
+                        .font(T.font(14, .semibold))
                         .foregroundColor(T.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background(T.accent)
@@ -174,7 +196,7 @@ struct ScanView: View {
                         closeTapped()
                     } label: {
                         Label("改用手动输入连接", systemImage: "server.rack")
-                            .font(T.font(13.5, .semibold))
+                            .font(T.font(14, .semibold))
                             .foregroundColor(T.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
@@ -204,10 +226,21 @@ struct ScanView: View {
 
     private func handleRecognized(_ text: String) {
         guard !submitting else { return }
+        // 扫码诊断（§11 键表：diag.scan.last）——此前扫码路径零诊断，2026-11-27
+        // 「扫码链接失败」排查只能靠 diag.lastConnect 反推，绕了很大弯：
+        // 解析阶段返回 nil 时连接根本没发起，lastConnect 停在旧值，无法区分
+        // 「码不对」与「解析器不认」。凭据不落盘：只记参数名集合与判定结果。
+        recordScanDiag(text, parsed: nil)
         guard let parsed = ConnectURLParser.extractLink(from: text) else {
-            inlineError = "未识别到有效连接链接，请对准二维码后重试"
+            // 分诊文案（2026-11-27）：扫码失败最常见两种成因——扫到了非配对码，
+            // 或码是配对码但形态不被识别（历史 bug：带 t 无 hash 被判无效）。
+            // 不暴露凭据，只提示去桌面「远程控制」页重新出示。
+            inlineError = text.lowercased().contains("/remote/")
+                ? "配对码形态无法识别，请在电脑端「远程控制」重新生成二维码后重试"
+                : "未识别到有效连接链接，请对准桌面端「远程控制」二维码后重试"
             return
         }
+        recordScanDiag(text, parsed: parsed)
         submitting = true
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         Task {
@@ -229,8 +262,14 @@ struct ScanView: View {
                         id: UUID().uuidString, name: nil, host: parsed.host, port: parsed.port,
                         useTLS: parsed.useTLS, token: parsed.token ?? "", lastConnectedAt: nil,
                         preferredWorkspacePath: nil, relay: nil)
-                    if let existing = session.savedServer,
-                       existing.host == parsed.host, existing.port == parsed.port {
+                    // 去重范围 = 全部已存服务器（2026-11-27：此前只比 savedServer 一台，
+                    // 已配 A 再扫 B 时若 B 与 A 地址不同必然新建——正确；但重复扫 A 之外
+                    // 的第二台 B 每次都新建 UUID 记录，多设备场景列表堆重复项）。
+                    // 同 host:port:useTLS 就地复用记录（保留 id/名称/偏好工作区），只更新令牌。
+                    if let existing = ServerRegistry.servers.first(where: {
+                        $0.relay == nil && $0.host == parsed.host && $0.port == parsed.port
+                            && $0.useTLS == parsed.useTLS
+                    }) {
                         server.id = existing.id
                         server.name = existing.name
                         server.preferredWorkspacePath = existing.preferredWorkspacePath

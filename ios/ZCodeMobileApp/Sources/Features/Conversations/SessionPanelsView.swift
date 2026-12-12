@@ -45,65 +45,29 @@ struct SessionPanelsView: View {
     /// 336pt+composer 超过屏高，VStack 溢出后面板与 safeAreaInset 层重叠、点击
     /// 被上层吞（真机反馈 2026-10-07「键盘打开后 workflow 不能收起、键盘收不起」）
     @Binding var expanded: SessionPanelKind?
+    /// 点击最近变更胶囊时打开会话变更详情
+    var onOpenChanges: (() -> Void)? = nil
     // 控制命令反馈（失败原因一行提示；3 秒自动清除）
     @State private var controlFeedback: String?
     @State private var feedbackClearTask: Task<Void, Never>?
     // 转录下钻（工作流 actor 行 / 子代理面板行共用）
-    @State private var transcriptTitle: String?
+    @State private var transcriptActor: WorkflowActorSummary?
     @State private var transcriptMessages: [ChatMessage] = []
     @State private var transcriptLoading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
+            if viewModel.activitySummaryModel.visible {
+                ActivitySummaryRow(model: viewModel.activitySummaryModel)
+            }
             // 本轮 Hook 详情入口（`hookInvocation` 行不进消息流，与桌面同口径；数据原本被
             // 字符串层面直接丢弃，用户无处可看）。放在 chips 之上——它是「本轮发生了什么」
             // 的摘要，不是可展开面板。
             if !viewModel.hookInvocations.isEmpty {
                 hookDetailsRow
             }
-            chipsRow
-            if let kind = expanded, availableKinds.contains(kind) {
-                VStack(spacing: T.sp2) {
-                    // 面板自带收起头（用户实测 2026-10-06「展开后再次点击不能收起」：
-                    // chips 行在消息滚动流内，面板展开 320pt 后常被推出可视区，
-                    // 点 chip 收起不可达——收起动作必须在面板本体上）
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) { expanded = nil }
-                    } label: {
-                        HStack(spacing: T.sp1) {
-                            Image(systemName: kind.icon)
-                                .font(.system(size: 10))
-                                .foregroundColor(T.seal)
-                            Text(kind.label)
-                                .font(T.font(11.5, .semibold))
-                                .foregroundColor(T.seal)
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(T.text3)
-                        }
-                        .contentShape(Rectangle())
-                        .accessibilityIdentifier("05-panel-act-collapse-\(kind.rawValue)")
-                    }
-                    .buttonStyle(.plain)
-                    // 自适应高度滚动窗（用户实测 2026-10-06 二次报障「内容不能滚动」：
-                    // 上一版 ScrollView.fixedSize + 外层 VStack frame(maxHeight) 居中裁切
-                    // ——fixedSize 让 ScrollView 按内容全高撑开自认无需滚动，外层 320
-                    // 帧再居中把收起头挤出可视区。正确顺序：先 frame(maxHeight:) 出
-                    // 有界提案，再 fixedSize 取 ideal（= min(内容高, 上限)）——小内容
-                    // 收缩贴合、大内容 320 封顶且 ScrollView 收到有界提案会真正滚动）
-                    ScrollView {
-                        panelBody(kind)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 292)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(T.sp3)
-                .background(T.bgCard)
-                .clipShape(RoundedRectangle(cornerRadius: T.rM))
-                .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.seal.opacity(0.35), lineWidth: 1))
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            if !availableKinds.isEmpty || viewModel.latestFileChanges != nil {
+                chipsRow
             }
             if let message = controlFeedback {
                 Text(message)
@@ -113,25 +77,74 @@ struct SessionPanelsView: View {
                     .accessibilityIdentifier("05-panel-feedback")
             }
         }
-        // 展开面板即收起键盘（用户实测「展开工作流面板后键盘不能收起」）——
-        // UIApplication.sendFirstResponder 链路在 iOS 26 不可靠，改由宿主 ChatView
-        // 经 FocusState 精确失焦（onExpansionChange 回调下行）
+        // 展开面板即收起键盘（FocusState 精确失焦，onExpansionChange 回调下行）
         .onChange(of: expanded) { _, newValue in
             onExpansionChange(newValue != nil)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-session-panels")
-        // P2-5 编辑目标 sheet（下发与反馈都走 showControlFeedback 既有通道；
-        // isPresented 手工 Binding——viewModel 为引用类型 let 属性，免 @Bindable 改签名）
-        .sheet(isPresented: Binding(
-            get: { viewModel.editingGoalActive },
-            set: { viewModel.editingGoalActive = $0 })) {
-            GoalEditSheet(
-                initialText: viewModel.goalSummary?.text ?? "",
-                onSend: { text in await viewModel.sendGoal(text) },
-                onSuccess: {
-                    showControlFeedback(String(localized: "目标已下发 · 桌面端将按新目标继续"))
-                })
+        // Batch 3：状态面板改半屏 Sheet 承载（chipsRow 保持轻巧单行，消息阅读区不再被面板挤压）
+        .sheet(item: Binding(
+            get: {
+                guard let kind = expanded, availableKinds.contains(kind) else { return nil }
+                return kind
+            },
+            set: { expanded = $0 })) { kind in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: T.sp3) {
+                        if let message = controlFeedback {
+                            Text(message)
+                                .font(T.font(11))
+                                .foregroundColor(T.orange)
+                                .accessibilityIdentifier("05-panel-feedback")
+                        }
+                        panelBody(kind)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(T.sp4)
+                }
+                .background(T.bgElevated)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        HStack(spacing: T.sp1) {
+                            Image(systemName: kind.icon)
+                                .font(.system(size: 12))
+                                .foregroundColor(T.seal)
+                            Text(kind.label)
+                                .font(T.font(15, .semibold))
+                                .foregroundColor(T.text)
+                        }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "收起")) {
+                            expanded = nil
+                        }
+                        .accessibilityIdentifier("05-panel-act-collapse-\(kind.rawValue)")
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            // P2-5 编辑目标 sheet（挂在面板 sheet 树内，避免宿主双 .sheet 竞态）
+            .sheet(isPresented: Binding(
+                get: { viewModel.editingGoalActive },
+                set: { viewModel.editingGoalActive = $0 })) {
+                GoalEditSheet(
+                    initialText: viewModel.goalSummary?.text ?? "",
+                    onSend: { text in await viewModel.sendGoal(text) },
+                    onSuccess: {
+                        showControlFeedback(String(localized: "目标已下发 · 桌面端将按新目标继续"))
+                    })
+            }
+            // SubagentsPanelView 转录 sheet（挂在面板 sheet 树内，避免双 .sheet 竞态死点）
+            .sheet(item: $transcriptActor) { actor in
+                ActorTranscriptSheet(
+                    actor: actor,
+                    messages: transcriptMessages,
+                    isLoading: transcriptLoading)
+            }
         }
         .onAppear {
             // 诊断钩子：-ZCodePanelExpand <kind> 冷启自动展开对应面板
@@ -265,12 +278,63 @@ struct SessionPanelsView: View {
     // MARK: chips 行（默认收起态的全部可见面；每 chip 附紧凑进度徽标）
 
     private var chipsRow: some View {
-        HStack(spacing: T.sp2) {
-            ForEach(availableKinds) { kind in
-                chip(kind)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: T.sp2) {
+                ForEach(availableKinds) { kind in
+                    chip(kind)
+                }
+                if let latest = viewModel.latestFileChanges {
+                    latestChangesCapsule(latest)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
         }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func latestChangesCapsule(_ changes: TurnFileChanges) -> some View {
+        let label = Button {
+            onOpenChanges?()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 10))
+                    .foregroundColor(T.text2)
+                Text(String(localized: "\(changes.files) 个文件"))
+                    .font(T.font(12, .semibold))
+                    .foregroundColor(T.text2)
+                if changes.reverted {
+                    Text("已撤销")
+                        .font(T.font(10, .medium))
+                        .foregroundColor(T.text3)
+                } else if changes.discontinuous {
+                    Text("独立修改片段")
+                        .font(T.font(10, .medium))
+                        .foregroundColor(T.text3)
+                } else {
+                    if changes.additions > 0 {
+                        Text("+\(changes.additions)")
+                            .font(T.mono(10, .semibold))
+                            .foregroundColor(T.green)
+                    }
+                    if changes.deletions > 0 {
+                        Text("-\(changes.deletions)")
+                            .font(T.mono(10, .semibold))
+                            .foregroundColor(T.red)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(T.bgCard)
+            .overlay(Capsule().stroke(T.borderStrong, lineWidth: 1))
+            .clipShape(Capsule())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled(onOpenChanges == nil)
+        .accessibilityIdentifier("05-latest-changes-capsule")
+        label
     }
 
     private var availableKinds: [SessionPanelKind] {
@@ -294,10 +358,10 @@ struct SessionPanelsView: View {
                 Image(systemName: kind.icon)
                     .font(.system(size: 10))
                 Text(kind.label)
-                    .font(T.font(11.5, .semibold))
+                    .font(T.font(12, .semibold))
                 if let badge = badgeText(kind) {
                     Text(badge)
-                        .font(T.mono(9.5, .semibold))
+                        .font(T.mono(10, .semibold))
                         .foregroundColor(selected ? T.accentText : T.text3)
                 }
             }
@@ -433,9 +497,11 @@ struct SessionPanelsView: View {
             }
         case .subagents:
             SubagentsPanelView(subagents: viewModel.subagentSessions) { sub in
-                await openTranscript(
-                    title: sub.name ?? sub.agentType ?? String(localized: "子代理"),
-                    sessionId: sub.childSessionId)
+                await openTranscript(sub: sub)
+            } onStop: { sub in
+                if let message = await viewModel.stopSubagent(sub) {
+                    showControlFeedback(message)
+                }
             }
         }
     }
@@ -444,7 +510,7 @@ struct SessionPanelsView: View {
     private var historyCaption: some View {
         HStack(spacing: T.sp1) {
             Text(String(localized: "历史 run"))
-                .font(T.mono(9.5, .semibold))
+                .font(T.mono(10, .semibold))
                 .foregroundColor(T.text3)
             Rectangle().fill(T.border).frame(height: 1)
         }
@@ -452,11 +518,18 @@ struct SessionPanelsView: View {
         .accessibilityIdentifier("05-wf-history-caption")
     }
 
-    private func openTranscript(title: String, sessionId: String) async {
-        transcriptTitle = title
+    private func openTranscript(sub: SubagentSessionSummary) async {
+        transcriptActor = WorkflowActorSummary(
+            id: sub.childSessionId,
+            name: sub.name ?? sub.agentType ?? String(localized: "子代理"),
+            rawStatus: sub.rawStatus ?? "running",
+            phaseName: nil,
+            sessionId: sub.childSessionId,
+            tasksTotal: nil,
+            tasksSettled: nil)
         transcriptMessages = []
         transcriptLoading = true
-        transcriptMessages = await viewModel.storeActorTranscript(sessionId: sessionId)
+        transcriptMessages = await viewModel.storeActorTranscript(sessionId: sub.childSessionId)
         transcriptLoading = false
     }
 }
@@ -476,7 +549,7 @@ struct GoalPanelView: View {
                     .font(.system(size: 12))
                     .foregroundColor(T.seal)
                 Text(String(localized: "当前目标"))
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 Spacer(minLength: 0)
                 // 编辑目标（暂停/继续左侧；面板小钮同暂停钮 Capsule 语言）
@@ -582,7 +655,7 @@ struct GoalEditSheet: View {
                                 SpinnerView(color: T.onAccent, size: 13)
                             }
                             Text(sending ? String(localized: "下发中…") : String(localized: "下发目标"))
-                                .font(T.font(13.5, .semibold))
+                                .font(T.font(14, .semibold))
                         }
                         .foregroundColor(T.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -593,7 +666,7 @@ struct GoalEditSheet: View {
                     .accessibilityIdentifier("05-goal-edit-act-send")
                     if let errorText {
                         Text(errorText)
-                            .font(T.font(11.5, .semibold))
+                            .font(T.font(12, .semibold))
                             .foregroundColor(T.red)
                             .accessibilityIdentifier("05-goal-edit-error")
                     }
@@ -653,7 +726,7 @@ struct PlanPanelView: View {
                     .font(.system(size: 12))
                     .foregroundColor(T.seal)
                 Text(plan.title ?? String(localized: "当前计划"))
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -817,12 +890,12 @@ struct WorkflowPanelContent: View {
             StatusPill(text: Self.runStatusText(run), kind: Self.runPillKind(run), compact: true)
             if run.truncated {
                 Text(String(localized: "已截断"))
-                    .font(T.mono(9.5))
+                    .font(T.mono(10))
                     .foregroundColor(T.orange)
             }
             Spacer(minLength: 0)
             Text("\(run.doneCount)/\(run.nodes.count)")
-                .font(T.mono(10.5, .semibold))
+                .font(T.mono(11, .semibold))
                 .foregroundColor(run.status == .done ? T.accentText : T.text3)
         }
     }
@@ -852,10 +925,10 @@ struct WorkflowPanelContent: View {
                 .font(.system(size: 9))
                 .foregroundColor(T.text3)
             Text(text)
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
             Text(ref)
-                .font(T.mono(9.5))
+                .font(T.mono(10))
                 .foregroundColor(T.text2)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -878,7 +951,7 @@ struct WorkflowPanelContent: View {
                     .font(.system(size: 9))
                 let remaining = Int(until.timeIntervalSinceNow.rounded(.up))
                 Text(String(localized: "并发限流冷却 \(remaining)s"))
-                    .font(T.mono(9.5, .semibold))
+                    .font(T.mono(10, .semibold))
             }
             .foregroundColor(T.orange)
             .padding(.horizontal, T.sp2)
@@ -898,7 +971,7 @@ struct WorkflowPanelContent: View {
             if run.rawStatus == "completed", let preview = run.resultPreview, !preview.isEmpty {
                 terminalBlock(icon: "checkmark.seal.fill", tint: T.accentText) {
                     Text(preview)
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text2)
                         .lineLimit(6)
                 }
@@ -909,7 +982,7 @@ struct WorkflowPanelContent: View {
             if run.rawStatus == "errored", let errorText = run.error, !errorText.isEmpty {
                 terminalBlock(icon: "exclamationmark.triangle.fill", tint: T.red) {
                     Text(errorText)
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text2)
                         .lineLimit(8)
                 }
@@ -919,7 +992,7 @@ struct WorkflowPanelContent: View {
                    run.stopReason != nil, reasonText != run.stopReason {
                     terminalBlock(icon: "stop.circle.fill", tint: T.text3) {
                         Text(String(localized: "停止原因：\(reasonText)"))
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                     }
                     .accessibilityIdentifier("05-wf-stopreason")
@@ -927,7 +1000,7 @@ struct WorkflowPanelContent: View {
                 if let errorText = run.error, !errorText.isEmpty {
                     terminalBlock(icon: "exclamationmark.triangle.fill", tint: T.red) {
                         Text(errorText)
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.text2)
                             .lineLimit(8)
                     }
@@ -974,7 +1047,7 @@ struct WorkflowPanelContent: View {
                                 Image(systemName: "arrow.clockwise.circle.fill")
                                     .font(.system(size: 11))
                                 Text(String(localized: "再次运行"))
-                                    .font(T.font(11.5, .semibold))
+                                    .font(T.font(12, .semibold))
                             }
                         }
                         .buttonStyle(.plain)
@@ -983,7 +1056,7 @@ struct WorkflowPanelContent: View {
                         .accessibilityIdentifier("05-wf-act-rerun")
                     }
                     Text(String(localized: "已保存"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 } else if onSaveRun != nil {
                     Button {
@@ -993,7 +1066,7 @@ struct WorkflowPanelContent: View {
                             Image(systemName: "square.and.arrow.down")
                                 .font(.system(size: 11))
                             Text(String(localized: "保存为工作流"))
-                                .font(T.font(11.5, .semibold))
+                                .font(T.font(12, .semibold))
                         }
                     }
                     .buttonStyle(.plain)
@@ -1003,7 +1076,7 @@ struct WorkflowPanelContent: View {
                 Spacer(minLength: 0)
                 if let notice = saveNotice {
                     Text(notice)
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(saveNoticeIsError ? T.red : T.text3)
                         .lineLimit(2)
                 }
@@ -1027,7 +1100,7 @@ struct WorkflowPanelContent: View {
                     .font(.system(size: 10))
                     .foregroundColor(T.orange)
                 Text(String(localized: "留白"))
-                    .font(T.font(10.5, .semibold))
+                    .font(T.font(11, .semibold))
                     .foregroundColor(T.text3)
             }
             ForEach(run.holes) { hole in
@@ -1037,18 +1110,18 @@ struct WorkflowPanelContent: View {
                         .foregroundColor(hole.isWaiting ? T.orange : T.text3)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(hole.name)
-                            .font(T.font(11.5, .medium))
+                            .font(T.font(12, .medium))
                             .foregroundColor(hole.isWaiting ? T.text : T.text3)
                         if let prompt = hole.prompt, !prompt.isEmpty, hole.isWaiting {
                             Text(prompt)
-                                .font(T.font(10.5))
+                                .font(T.font(11))
                                 .foregroundColor(T.text3)
                                 .lineLimit(2)
                         }
                     }
                     Spacer(minLength: 0)
                     Text(hole.isWaiting ? String(localized: "等待补全") : String(localized: "已补全"))
-                        .font(T.font(9.5))
+                        .font(T.font(10))
                         .foregroundColor(hole.isWaiting ? T.orange : T.text3)
                 }
             }
@@ -1092,13 +1165,13 @@ struct WorkflowPanelContent: View {
                         } label: {
                             HStack(spacing: T.sp2) {
                                 Text(node.label)
-                                    .font(T.font(12.5, node.status == .running ? .semibold : .regular))
+                                    .font(T.font(13, node.status == .running ? .semibold : .regular))
                                     .foregroundColor(node.status == .done ? T.text3 : T.text)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                                 if !actors.isEmpty {
                                     Text("\(actors.filter { $0.status == .done }.count)/\(actors.count)")
-                                        .font(T.mono(10.5, .semibold))
+                                        .font(T.mono(11, .semibold))
                                         .foregroundColor(T.text3)
                                 }
                                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
@@ -1153,7 +1226,7 @@ struct WorkflowPanelContent: View {
                     .lineLimit(1)
                 if let total = actor.tasksTotal {
                     Text(String(format: String(localized: "%lld 个任务"), total))
-                        .font(T.mono(9.5))
+                        .font(T.mono(10))
                         .foregroundColor(T.text3)
                 }
                 Spacer(minLength: 0)
@@ -1414,7 +1487,7 @@ struct WorkflowSaveFormSheet: View {
                 if let errorText {
                     Section {
                         Text(errorText)
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.red)
                     }
                 }
@@ -1546,7 +1619,7 @@ struct WorksPanelView: View {
                             .foregroundColor(T.text3)
                             .rotationEffect(.degrees(historyExpanded ? 90 : 0))
                         Text(String(localized: "已完成与已停止（\(history.count)）"))
-                            .font(T.mono(9.5, .semibold))
+                            .font(T.mono(10, .semibold))
                             .foregroundColor(T.text3)
                         Spacer(minLength: 0)
                     }
@@ -1599,15 +1672,15 @@ struct WorksPanelView: View {
                     // blocked = 桌面忙等（上游 backgroundWorkSummarySchema.blocked）
                     if work.blocked {
                         Text(String(localized: "已阻塞"))
-                            .font(T.mono(9.5))
+                            .font(T.mono(10))
                             .foregroundColor(T.orange)
                     }
-                    Text(work.statusText)
-                        .font(T.mono(9.5))
+                    Text(work.parked ? String(localized: "等待后台任务") : work.statusText)
+                        .font(T.mono(10))
                         .foregroundColor(T.text3)
                     if let duration = Self.durationText(work) {
                         Text("· \(duration)")
-                            .font(T.mono(9.5))
+                            .font(T.mono(10))
                             .foregroundColor(T.text3)
                     }
                 }
@@ -1668,47 +1741,70 @@ struct WorksPanelView: View {
 struct SubagentsPanelView: View {
     let subagents: [SubagentSessionSummary]
     var onOpen: (SubagentSessionSummary) async -> Void
+    var onStop: ((SubagentSessionSummary) async -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp1) {
             ForEach(subagents) { sub in
-                Button {
-                    Task { await onOpen(sub) }
-                } label: {
-                    HStack(spacing: T.sp2) {
-                        Image(systemName: "cpu")
-                            .font(.system(size: 11))
-                            .foregroundColor(sub.status == .running ? T.blue : T.text3)
-                        Text(sub.name ?? sub.agentType ?? String(localized: "子代理"))
-                            .font(T.font(12, .medium))
-                            .foregroundColor(T.text)
-                            .lineLimit(1)
-                        if let type = sub.agentType, !type.isEmpty {
-                            Text(type)
-                                .font(T.mono(9.5))
-                                .foregroundColor(T.text3)
+                HStack(spacing: T.sp1) {
+                    Button {
+                        Task { await onOpen(sub) }
+                    } label: {
+                        HStack(spacing: T.sp2) {
+                            Image(systemName: "cpu")
+                                .font(.system(size: 11))
+                                .foregroundColor(sub.status == .running ? T.blue : T.text3)
+                            Text(sub.name ?? sub.agentType ?? String(localized: "子代理"))
+                                .font(T.font(12, .medium))
+                                .foregroundColor(T.text)
                                 .lineLimit(1)
+                            if let type = sub.agentType, !type.isEmpty {
+                                Text(type)
+                                    .font(T.mono(10))
+                                    .foregroundColor(T.text3)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(T.text3)
+                            if sub.parked {
+                                Text(String(localized: "等待后台任务"))
+                                    .font(T.mono(10))
+                                    .foregroundColor(T.text3)
+                            } else if sub.status == .running {
+                                SpinnerView(color: T.blue, size: 11)
+                            } else {
+                                Image(systemName: sub.status == .failed
+                                    ? "xmark.circle" : "checkmark.circle")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(sub.status == .failed ? T.red : T.accentText)
+                            }
                         }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(T.text3)
-                        if sub.status == .running {
-                            SpinnerView(color: T.blue, size: 11)
-                        } else {
-                            Image(systemName: sub.status == .failed
-                                ? "xmark.circle" : "checkmark.circle")
-                                .font(.system(size: 12))
-                                .foregroundColor(sub.status == .failed ? T.red : T.accentText)
-                        }
+                        .padding(.horizontal, T.sp2)
+                        .padding(.vertical, 5)
+                        .background(T.blueDim.opacity(0.5))
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
                     }
-                    .padding(.horizontal, T.sp2)
-                    .padding(.vertical, 5)
-                    .background(T.blueDim.opacity(0.5))
-                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("05-subagents-row-\(sub.id)")
+                    if let onStop, sub.status == .running,
+                       sub.stopTaskId != nil, sub.stopExecutionId != nil {
+                        Button {
+                            Task { await onStop(sub) }
+                        } label: {
+                            Text(String(localized: "停止"))
+                                .font(T.font(11, .semibold))
+                                .foregroundColor(T.red)
+                                .padding(.horizontal, T.sp2)
+                                .padding(.vertical, 5)
+                                .background(T.redDim)
+                                .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("05-subagents-stop-\(sub.id)")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("05-subagents-row-\(sub.id)")
             }
         }
         .accessibilityElement(children: .contain)
@@ -1758,24 +1854,24 @@ struct BackgroundBashOutputSheet: View {
                                 .textSelection(.enabled)
                         } else {
                             Text("（暂无输出）")
-                                .font(T.font(11.5))
+                                .font(T.font(12))
                                 .foregroundColor(T.text3)
                         }
                         if info.truncated {
                             Text(String(localized: "输出过长，仅显示末尾部分"))
-                                .font(T.font(10.5))
+                                .font(T.font(11))
                                 .foregroundColor(T.orange)
                         }
                         if let path = info.outputPath, !path.isEmpty {
                             Text(path)
-                                .font(T.mono(9.5))
+                                .font(T.mono(10))
                                 .foregroundColor(T.text3)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                     } else if let errorText {
                         Text(errorText)
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.red)
                     } else {
                         SpinnerView(size: 14)
@@ -1812,6 +1908,158 @@ struct BackgroundBashOutputSheet: View {
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
+        }
+    }
+}
+
+// MARK: - 活动摘要行（对齐 Android `ActivitySummaryRow` & web `ConversationStatusPanel`）
+
+struct ActivitySummaryRow: View {
+    let model: ActivitySummaryModel
+    @State private var expanded = false
+
+    private var labelText: String {
+        if model.isRunningAny { return String(localized: "运行中") }
+        switch model.result {
+        case .failed: return String(localized: "失败")
+        case .stopped: return String(localized: "已停止")
+        case .completed: return String(localized: "已完成")
+        }
+    }
+
+    private var accentColor: Color {
+        if model.isRunningAny { return T.accentText }
+        switch model.result {
+        case .failed: return T.red
+        case .stopped: return T.text3
+        case .completed: return T.green
+        }
+    }
+
+    private var countText: String? {
+        guard let count = model.count else {
+            return String(localized: "已完成 若干")
+        }
+        if count == 0 && !model.isRunningAny { return nil }
+        return "\(count)"
+    }
+
+    private var hasDetails: Bool {
+        !model.running.isEmpty || !model.ended.isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: T.sp1) {
+            Button {
+                guard hasDetails else { return }
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    if !model.avatarSubagents.isEmpty {
+                        HStack(spacing: 0) {
+                            ForEach(Array(model.avatarSubagents.prefix(3).enumerated()),
+                                    id: \.element.childSessionId) { index, avatar in
+                                SubagentAvatarFace(avatar: avatar)
+                                    .offset(x: -4 * CGFloat(index))
+                                    .zIndex(Double(index))
+                            }
+                        }
+                    } else if model.isRunningAny {
+                        SpinnerView(color: accentColor, size: 10)
+                    } else {
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(labelText)
+                        .font(T.font(12, .semibold))
+                        .foregroundColor(model.isRunningAny ? T.accentText : T.text2)
+                    if let countText {
+                        Text(countText)
+                            .font(T.mono(10, .semibold))
+                            .foregroundColor(accentColor)
+                    }
+                    if model.isRunningAny && model.failedCount > 0 {
+                        Text("· ✕ \(model.failedCount)")
+                            .font(T.mono(10, .semibold))
+                            .foregroundColor(T.red)
+                    }
+                    if hasDetails {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10))
+                            .foregroundColor(T.text3)
+                    }
+                }
+                .padding(.horizontal, T.sp2)
+                .padding(.vertical, T.sp1)
+                .background(T.bgCard)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(T.border, lineWidth: 1))
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityIdentifier("05-activity-summary")
+
+            if expanded && hasDetails {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(model.running) { item in
+                        ActivityDetailLine(kind: item.kind, title: item.title, result: nil, summary: nil)
+                    }
+                    ForEach(model.ended) { item in
+                        ActivityDetailLine(kind: item.kind, title: item.title, result: item.result, summary: item.summary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, T.sp2)
+                .padding(.vertical, T.sp1)
+                .background(T.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .accessibilityIdentifier("05-activity-summary-details")
+            }
+        }
+    }
+}
+
+private struct ActivityDetailLine: View {
+    let kind: ActivityKind
+    let title: String
+    let result: ActivityResult?
+    let summary: String?
+
+    private var iconName: String {
+        switch kind {
+        case .bash: return "terminal"
+        case .workflow: return "flowchart"
+        case .subagent: return "person.crop.circle"
+        }
+    }
+
+    private var statusColor: Color {
+        guard let result else { return T.accentText }
+        switch result {
+        case .completed: return T.green
+        case .failed: return T.red
+        case .stopped: return T.text3
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: iconName)
+                .font(.system(size: 10))
+                .foregroundColor(statusColor)
+            Text(title)
+                .font(T.font(11, .medium))
+                .foregroundColor(T.text)
+                .lineLimit(1)
+            if let summary, !summary.isEmpty {
+                Text(summary)
+                    .font(T.font(10))
+                    .foregroundColor(T.text3)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
     }
 }

@@ -44,7 +44,7 @@ final class RelayLinkTests: XCTestCase {
         XCTAssertEqual(link?.protocolVersion, 1)
     }
 
-    /// 3.16.2 起的 V2 配对链接：无 hash/t，JWT 换 token 后连 ws2。
+    /// 3.16.2 起的 V2 配对链接：无 hash，JWT 换 token 后连 ws2。
     func testParseRelayLinkV2() {
         let link = ConnectURLParser.parseRelayLink(
             "https://zcode.z.ai/remote/v4?sid=d_v2_sid&mid=mid-1&name=MacBook&app_version=3.16.2")
@@ -57,12 +57,33 @@ final class RelayLinkTests: XCTestCase {
         XCTAssertEqual(link?.desktopAppVersion, "3.16.2")
     }
 
+    /// 新版桌面二维码带 `t`（生成时间戳）但**没有 hash**——仍必须是 V2。
+    ///
+    /// 2026-11-27 用户报「iOS 扫码链接失败」的回归锁：旧实现把 `t != nil` 也算作
+    /// 「有旧凭据」（`hasLegacyCredential = hash != nil || t != nil`），随后
+    /// `guard let hash else { return nil }` 把整条链接判无效 → 扫码只得到
+    /// 「未识别到有效连接链接」，根本走不到连接阶段。
+    /// **t 不参与 V1/V2 判定**，只有 hash 在场才是 V1。
+    func testParseRelayLinkV2WithTimestampParam() {
+        let link = ConnectURLParser.parseRelayLink(
+            "https://zcode.z.ai/remote/v4?sid=d_v2_sid&t=1791033721496&mid=mid-1"
+                + "&name=MacBook-Pro-9.local&app_version=4.0.0")
+        XCTAssertNotNil(link, "带 t 无 hash 的新版二维码必须解析成功（2026-11-27 扫码失败根因）")
+        XCTAssertEqual(link?.protocolVersion, 2, "t 只是时间戳，不得把链接判成 V1")
+        XCTAssertEqual(link?.passHash, nil)
+        XCTAssertEqual(link?.deviceMid, "mid-1")
+        XCTAssertEqual(link?.wssURL, "wss://zcode.z.ai/api/v1/remote/ws2")
+        XCTAssertEqual(link?.machineName, "MacBook-Pro-9.local")
+        XCTAssertEqual(link?.desktopAppVersion, "4.0.0")
+    }
+
     func testParseRelayLinkRejectsNonRelayInputs() {
         XCTAssertNil(ConnectURLParser.parseRelayLink("http://zcode.z.ai/remote/v4?sid=s&hash=h")) // 非 https
         XCTAssertNil(ConnectURLParser.parseRelayLink("https://zcode.z.ai/other?sid=s&hash=h"))    // 非 /remote/
         XCTAssertNil(ConnectURLParser.parseRelayLink("https://zcode.z.ai/remote/v4?hash=h"))      // 缺 sid
-        XCTAssertNil(ConnectURLParser.parseRelayLink("https://zcode.z.ai/remote/v4?sid=s&t=1"))   // 只有 t 缺 hash（V1 残缺）
-        XCTAssertNil(ConnectURLParser.parseRelayLink(""))
+        XCTAssertNil(ConnectURLParser.parseRelayLink(""))                                        // 空串
+        // 注：`sid=s&t=1`（只有 t 缺 hash）**不再**判无效——见
+        // testParseRelayLinkV2WithTimestampParam：那是新版桌面二维码的正常形态。
     }
 
     func testDirectTokenLinkNotMisreadAsRelay() {

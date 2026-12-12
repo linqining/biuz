@@ -27,19 +27,13 @@ struct SettingsView: View {
                 // 关于区 · 桌面宿主（P3-11B system.info；连接态呈现，含失败态文案）
                 if let desktopHostLine {
                     Text(desktopHostLine)
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .accessibilityIdentifier("12-desktop-host")
                 }
-                // H9 连带：正式口径恒定描述执行边界；演示页脚仅在
-                // -ZCodeDemoData（E2E 演示开关）装配 Mock 时保留（兼容 test06 断言）。
-                // 「文件保持只读」表述已移除（2026-10-08 用户裁决：git/设置等桌面代
-                // 执行写族已开放，只读描述不准确且对用户无价值）
-                Text(session.isDemo
-                     ? "朱批 for iOS · 演示数据由本地 Mock 提供"
-                     : "朱批 for iOS · 指令经桌面端执行")
-                    .font(T.font(10.5))
+                Text("朱批 for iOS · 指令经桌面端执行")
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.top, T.sp2)
@@ -50,7 +44,7 @@ struct SettingsView: View {
                 // 同名会触发 Swift 前端断言崩溃，2026-10-08 构建实证）
                 if let announcement = developerModeAnnouncement {
                     Text(announcement)
-                        .font(T.font(10.5, .semibold))
+                        .font(T.font(11, .semibold))
                         .foregroundColor(T.accentText)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .accessibilityIdentifier("12-dev-announce")
@@ -61,7 +55,7 @@ struct SettingsView: View {
                 }
                 // 品牌名独立可测锚点（e2e 断言 App 自我指称，works-with 桌面端描述性引用另行表述）
                 Text("朱批 · 为 ZCode 社区版桌面端打造的移动遥控台")
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityIdentifier("12-brand-name")
@@ -235,14 +229,14 @@ struct SettingsView: View {
                 // 查表（zh 回退键原文不变；en 命中 "Devices & pairing"）。subtitle 为
                 // 动态值保持直出（包装会把动态值当键查，误命中风险）。
                 Text(LocalizedStringKey(title))
-                    .font(T.font(14.5))
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                 HStack(spacing: 4) {
                     if let online {
                         ProbeDot(reachable: online)
                     }
                     Text(subtitle)
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }
@@ -311,20 +305,22 @@ struct SettingsView: View {
             HStack(spacing: T.sp3) {
                 AgentAvatar(size: 56)
                 VStack(alignment: .leading, spacing: 4) {
-                    // G-020 + H10：连接态绑定 OAuth displayName（真实数据）；兜底改
-                    // 「未登录」（原「Zai 开发者」为演示假名，永久移除）
-                    Text(session.oauthUserInfo?.displayName ?? String(localized: "未登录"))
+                    let displayName = session.oauthUserInfo?.displayName ?? String(localized: "未登录")
+                    Text(displayName)
                         .font(T.font(17, .bold))
                         .foregroundColor(T.text)
-                    if let username = session.oauthUserInfo?.username {
-                        Text("@\(username) · \(String(localized: "已登录"))")
-                            .font(T.mono(10.5))
+                    if let username = session.oauthUserInfo?.username, !username.isEmpty {
+                        let subtitle = username.caseInsensitiveCompare(displayName) == .orderedSame
+                            ? "Z.ai · \(String(localized: "已登录"))"
+                            : "@\(username) · \(String(localized: "已登录"))"
+                        Text(subtitle)
+                            .font(T.mono(11))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
                     HStack(spacing: 4) {
                         Image(systemName: "bolt.fill").font(.system(size: 9))
-                        Text("Coding Plan").font(T.font(10.5, .semibold))
+                        Text("Coding Plan").font(T.font(11, .semibold))
                     }
                     .foregroundColor(T.onAccent)
                     .padding(.horizontal, T.sp2)
@@ -339,7 +335,7 @@ struct SettingsView: View {
                 if hasRealUsage {
                     HStack {
                         Text("剩余额度")
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                         Spacer()
                         Text(usagePercentText)
@@ -349,20 +345,16 @@ struct SettingsView: View {
                     ThinProgressBar(progress: usagePercentRemaining, height: 5, tint: T.accent)
                 }
                 Text(usageDetailText)
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
         }
         .card(padding: T.sp4)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rL))
-        .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
         .accessibilityIdentifier("12-usercard")
         .task(id: session.isConnected) {
-            // 进入设置页补拉一次（连接态下拉刷新口径：refreshable 不覆盖根 ScrollView，
-            // 以 task(id:) 在连接态切换时刷新）
             if session.isConnected {
-                await session.refreshDesktopReadonlyInfo()
+                await session.refreshCodingPlanUsage()
+                session.refreshDesktopReadonlyInfoInBackground()
             }
         }
     }
@@ -382,15 +374,22 @@ struct SettingsView: View {
             let json = result.jsonValue
             let platform = json?["platform"]?.stringValue
             let homedir = json?["homedir"]?.stringValue
-            if platform == nil, homedir == nil {
-                desktopHostLine = String(localized: "桌面宿主信息未返回")
+            if platform == nil, (homedir == nil || !settings.effectiveDeveloperMode) {
+                desktopHostLine = platform.map(Self.platformLabel(_:)).map {
+                    String(localized: "桌面宿主 \($0)")
+                } ?? String(localized: "桌面宿主信息未返回")
             } else {
-                let parts = [platform.map(Self.platformLabel(_:)), homedir]
-                    .compactMap { $0 }
+                // 普通用户隐藏本机 /Users/... 绝对路径，开发者模式才展示 homedir 与底层错误原文
+                let parts = [
+                    platform.map(Self.platformLabel(_:)),
+                    settings.effectiveDeveloperMode ? homedir : nil,
+                ].compactMap { $0 }
                 desktopHostLine = String(localized: "桌面宿主 \(parts.joined(separator: " · "))")
             }
         } catch {
-            desktopHostLine = String(localized: "桌面宿主信息未获取 · \(String(String(describing: error).prefix(120)))")
+            desktopHostLine = settings.effectiveDeveloperMode
+                ? String(localized: "桌面宿主信息未获取 · \(String(String(describing: error).prefix(120)))")
+                : String(localized: "桌面宿主信息未返回")
         }
     }
 
@@ -482,10 +481,12 @@ struct SettingsView: View {
                        value: nil, identifier: "18-row-projects")
             }
             group("Agent 能力") {
-                // 027 个性化（web Agent 能力组第一项同位；「仅本地桌面端」指引页）
-                navRow(route: .personalization, icon: "person.text.rectangle", title: "个性化",
-                       subtitle: String(localized: "仅本地桌面端可设置"),
-                       value: nil, identifier: "27-row-personalization")
+                // 027 个性化：无交互仅指引页收拢为行内说明（Batch 3 减少空壳推页）
+                inlineInfoRow(
+                    icon: "person.text.rectangle",
+                    title: "个性化",
+                    subtitle: "个性化指令仅支持在本地桌面端设置，请前往本地桌面端的「个性化」设置。",
+                    identifier: "27-row-personalization")
                 navRow(route: .skills, icon: "wand.and.stars", title: "技能",
                        subtitle: String(localized: "连接后同步桌面技能"),
                        value: nil, identifier: "12-row-skills")
@@ -654,15 +655,37 @@ struct SettingsView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    private func inlineInfoRow(icon: String, title: String, subtitle: String,
+                               identifier: String) -> some View {
+        HStack(spacing: T.sp2) {
+            rowLeading(icon: icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(LocalizedStringKey(title))
+                    .font(T.font(15))
+                    .foregroundColor(T.text)
+                Text(LocalizedStringKey(subtitle))
+                    .font(T.font(12))
+                    .foregroundColor(T.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, T.sp3)
+        .padding(.vertical, T.sp2)
+        .frame(minHeight: 48)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifier)
+    }
+
     private func toggleRow(icon: String, title: String, subtitle: String,
                            isOn: Binding<Bool>, identifier: String) -> some View {
         HStack(spacing: T.sp2) {
             rowLeading(icon: icon)
             VStack(alignment: .leading, spacing: 1) {
                 // G-007：包装 LocalizedStringKey 恢复 xcstrings 查表（navRow 同口径）
-                Text(LocalizedStringKey(title)).font(T.font(14.5)).foregroundColor(T.text)
+                Text(LocalizedStringKey(title)).font(T.font(15)).foregroundColor(T.text)
                 Text(LocalizedStringKey(subtitle))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
@@ -686,11 +709,11 @@ struct SettingsView: View {
                 // 包装 LocalizedStringKey 恢复 xcstrings 查表（zh-Hans 源语言查表回退键原文，
                 // zh 断言不变；en 态命中 en 列）
                 Text(LocalizedStringKey(title))
-                    .font(T.font(14.5))
+                    .font(T.font(15))
                     .foregroundColor(T.text)
                 if let subtitle {
                     Text(LocalizedStringKey(subtitle))
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }
@@ -783,7 +806,7 @@ struct ModelSettingsView: View {
                             } label: {
                                 HStack {
                                     Text(item)
-                                        .font(T.font(14.5, .medium))
+                                        .font(T.font(15, .medium))
                                         .foregroundColor(isActiveModel(item) ? T.text : T.text2)
                                     Spacer()
                                     if isActiveModel(item) {
@@ -802,7 +825,7 @@ struct ModelSettingsView: View {
                             } label: {
                                 HStack {
                                     Text(item)
-                                        .font(T.font(14.5, .medium))
+                                        .font(T.font(15, .medium))
                                         .foregroundColor(T.text)
                                     Spacer()
                                     if isActiveModel(item) {
@@ -827,7 +850,7 @@ struct ModelSettingsView: View {
                 // H12 点按提示（3s 自动清除，ChatView switchHint 同款口径）
                 if let modelTapHint {
                     Text(modelTapHint)
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.orange)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("12-model-tap-hint")
@@ -846,7 +869,7 @@ struct ModelSettingsView: View {
                         identifierPrefix: "12-seg-thought")
                 }
                 Text("思考等级越高，Agent 推理越深入，但响应更慢、额度消耗更快。")
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
             }
             .padding(T.sp4)
@@ -854,9 +877,14 @@ struct ModelSettingsView: View {
         .background(T.bg)
         .navigationTitle("模型设置")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: ObjectIdentifier(conversationStore)) {
             guard let remote = conversationStore as? RemoteConversationStore,
-                  let info = await remote.modelSelectionView(), !info.models.isEmpty else { return }
+                  let info = await remote.modelSelectionView(), !info.models.isEmpty else {
+                remoteModels = []
+                remoteActiveModel = nil
+                usedRemoteList = false
+                return
+            }
             remoteModels = info.models
             remoteActiveModel = info.activeModel
             usedRemoteList = true
@@ -984,13 +1012,13 @@ struct ModelSettingsView: View {
                             .frame(width: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(Self.providerDisplayName(provider))
-                                .font(T.font(14.5))
+                                .font(T.font(15))
                                 .foregroundColor(T.text)
                                 .lineLimit(1)
                             if let reason = Self.unavailableReasonText(provider.unavailableReason),
                                !reason.isEmpty {
                                 Text(reason)
-                                    .font(T.font(11.5))
+                                    .font(T.font(12))
                                     .foregroundColor(T.text3)
                                     .lineLimit(1)
                             }
@@ -1004,14 +1032,14 @@ struct ModelSettingsView: View {
                 }
             } else if providersLoaded, providerLoadFailed {
                 Text(String(localized: "供应商连接状态读取失败 · 下拉或稍后重进本页重试"))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(T.sp3)
                     .accessibilityIdentifier("12-provider-failed")
             } else if providersLoaded {
                 Text(String(localized: "桌面端未返回供应商清单"))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(T.sp3)
@@ -1020,7 +1048,7 @@ struct ModelSettingsView: View {
                 HStack(spacing: T.sp2) {
                     ProgressView().scaleEffect(0.7)
                     Text(String(localized: "正在读取供应商状态…"))
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1124,7 +1152,7 @@ struct AppearanceSettingsView: View {
                     } label: {
                         HStack {
                             Text(mode.label)
-                                .font(T.font(14.5, .medium))
+                                .font(T.font(15, .medium))
                                 .foregroundColor(T.text)
                             Spacer()
                             if settings.value.appearance == mode {
@@ -1139,7 +1167,7 @@ struct AppearanceSettingsView: View {
                     .accessibilityIdentifier("12-appearance-\(mode.rawValue)")
                 }
                 Text("默认使用浅色主题；选择「跟随系统」后随系统深浅变化即时换肤，选择固定档则始终保持该主题。")
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                 // G42 残面：代码预览设置（web codePreviewSettings 三键——字号/行号/换行；
                 // 本地偏好同词面，主题双键 TinySyntax 无 shiki 面不投影）
@@ -1204,7 +1232,7 @@ struct LanguageSettingsView: View {
                             .foregroundColor(T.accentText)
                             .frame(width: 30)
                         Text("当前界面语言")
-                            .font(T.font(14.5))
+                            .font(T.font(15))
                             .foregroundColor(T.text)
                         Spacer()
                         Text(effectiveLanguageLabel)
@@ -1225,7 +1253,7 @@ struct LanguageSettingsView: View {
                         } label: {
                             HStack {
                                 Text(option.label)
-                                    .font(T.font(14.5, .medium))
+                                    .font(T.font(15, .medium))
                                     .foregroundColor(T.text)
                                 Spacer()
                                 if selection == option {

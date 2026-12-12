@@ -102,7 +102,7 @@ object ReadOnlyGate {
      * （:75-80）
      */
     private val fileReadCommands: Set<String> = setOf(
-        "readdir", "readTextFile", "stat", "searchWorkspaceFiles", "readBinaryPreview",
+        "readdir", "readTextFile", "stat", "searchWorkspaceFiles", "readBinaryPreview", "readMediaPreview",
     )
 
     /**

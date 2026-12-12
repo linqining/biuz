@@ -57,11 +57,18 @@ enum ConnectURLParser {
         guard let sid = value("sid") else { return nil }
         let mid = value("mid")
         let hash = value("hash")
-        let hasLegacyCredential = hash != nil || value("t") != nil
 
-        if hasLegacyCredential {
-            // V1：旧桌面的 hash/t 凭据；上游 V2 已删除，但移动端保留兼容。
-            guard let hash else { return nil }
+        if let hash {
+            // V1：旧桌面的 hash 凭据（同时可能带 t 时间戳）。上游 V2 已删除 V1，
+            // 移动端保留兼容。
+            //
+            // 2026-11-27 根修「iOS 扫码链接失败」：此前判定写的是
+            // `hasLegacyCredential = hash != nil || value("t") != nil`，随后
+            // `guard let hash else { return nil }`——**新版桌面二维码带 t 但没有
+            // hash**（t 是生成时间戳，buildWebRemoteControlExternalQrUrl 只清
+            // hash/t 当 base URL 含旧凭据时，桌面自身 unaware），于是整条链接被
+            // 判 Invalid 返回 nil，扫码只得到「未识别到有效连接链接」，根本走不
+            // 到连接阶段。**t 不得参与 V1/V2 判定**：只有 hash 在场才是 V1。
             var wss = URLComponents()
             wss.scheme = "wss"
             wss.host = components.host
@@ -80,7 +87,8 @@ enum ConnectURLParser {
                 deviceMid: mid)
         }
 
-        // V2：无 hash/t；token 由 JWT 在建连时换取（上游 relay-v2-pairing.md）。
+        // V2：无 hash（t 即使在场也只是生成时间戳，不影响端点选择）；token 由 JWT
+        // 在建连时换取（上游 relay-v2-pairing.md）。
         var wss = URLComponents()
         wss.scheme = "wss"
         wss.host = components.host

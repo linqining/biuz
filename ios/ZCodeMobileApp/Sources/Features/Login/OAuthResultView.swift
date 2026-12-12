@@ -46,7 +46,7 @@ struct OAuthSuccessView: View {
                         Text(String(localized: "开始使用"))
                         Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
                     }
-                    .font(T.font(15.5, .semibold))
+                    .font(T.font(15, .semibold))
                     .foregroundColor(T.onAccent)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(T.accent)
@@ -92,10 +92,10 @@ struct OAuthSuccessView: View {
                     .foregroundColor(T.accentText)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(String(localized: "已自动连接桌面端"))
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.text)
                     Text(session.savedServer?.displayName ?? String(localized: "我的 Mac"))
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }
@@ -109,10 +109,10 @@ struct OAuthSuccessView: View {
                 SpinnerView(size: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(String(localized: "正在连接我的 Mac…"))
-                        .font(T.font(12.5, .semibold))
+                        .font(T.font(13, .semibold))
                         .foregroundColor(T.text)
                     Text(source ?? String(localized: "正在发现已配对的桌面设备"))
-                        .font(T.mono(10.5))
+                        .font(T.mono(11))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }
@@ -129,7 +129,7 @@ struct OAuthSuccessView: View {
             let groups = AppSession.groupDevicesByMid(devices)
             VStack(alignment: .leading, spacing: T.sp2) {
                 Text(String(localized: "发现多个在线桌面端，选择一个连接"))
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 ForEach(groups) { group in
                     if group.needsInstanceSheet {
@@ -148,7 +148,7 @@ struct OAuthSuccessView: View {
                                     .foregroundColor(T.accentText)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(device.displayName)
-                                        .font(T.font(12.5, .medium))
+                                        .font(T.font(13, .medium))
                                         .foregroundColor(T.text)
                                     Text([device.platform, device.version]
                                         .compactMap { $0 }.joined(separator: " · "))
@@ -213,12 +213,12 @@ struct OAuthSuccessView: View {
                     .font(.system(size: 13))
                     .foregroundColor(tint)
                 Text(title)
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 Spacer()
             }
             Text(detail)
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(T.text2)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -311,7 +311,7 @@ struct OAuthSuccessView: View {
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
                 Text(String(localized: "仅存 Keychain"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
             VStack(spacing: 0) {
@@ -342,13 +342,13 @@ struct OAuthSuccessView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(T.font(13)).foregroundColor(T.text)
                 Text(detail)
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }
             Spacer()
             if let trailing {
-                Text(trailing).font(T.mono(10.5)).foregroundColor(T.text3)
+                Text(trailing).font(T.mono(11)).foregroundColor(T.text3)
             }
         }
         .padding(.horizontal, 14)
@@ -361,7 +361,7 @@ struct OAuthSuccessView: View {
                 .font(.system(size: 11))
                 .foregroundColor(T.text3)
             Text(String(localized: "后续请求携带 Authorization: Bearer {accessToken}（conversationSharePreviewClient.ts:145，转引）"))
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.text3)
         }
     }
@@ -444,7 +444,7 @@ struct OAuthFailureView: View {
                 HStack(spacing: 10) {
                     Button(action: onSwitchProvider) {
                         Label(String(localized: "改用 BigModel 登录"), systemImage: "key")
-                            .font(T.font(13.5, .semibold))
+                            .font(T.font(14, .semibold))
                             .foregroundColor(T.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
@@ -452,7 +452,7 @@ struct OAuthFailureView: View {
                     .accessibilityIdentifier("o3-btn-switch-provider")
                     Button(action: onSkip) {
                         Label(String(localized: "跳过 · 连接桌面端"), systemImage: "display")
-                            .font(T.font(13.5, .semibold))
+                            .font(T.font(14, .semibold))
                             .foregroundColor(T.text)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
@@ -463,7 +463,7 @@ struct OAuthFailureView: View {
                 comparisonList
                 Spacer(minLength: 12)
                 Text(String(localized: "重试保留发起参数（client_id / redirect_uri）并重置一次性 state\n登录非使用前提：可跳过登录直接连接局域网桌面端"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
@@ -486,7 +486,7 @@ struct OAuthFailureView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 13))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(error.title)
-                        .font(T.font(15.5, .bold))
+                        .font(T.font(15, .bold))
                         .foregroundColor(T.text)
                     HStack(spacing: 8) {
                         Text(errCode)
@@ -497,14 +497,14 @@ struct OAuthFailureView: View {
                             .background(T.bgInput)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                             .accessibilityIdentifier("o3-err-code")
-                        Text("state=\(stateValue.isEmpty ? "—" : stateValue)")
-                            .font(T.mono(10.5))
+                        Text("state=\(OAuthCredentialStore.maskPrefixSuffix(stateValue))")
+                            .font(T.mono(11))
                             .foregroundColor(T.text3)
                     }
                 }
             }
             Text(explanation)
-                .font(T.font(12.5))
+                .font(T.font(13))
                 .foregroundColor(T.text2)
                 .lineSpacing(3)
         }
@@ -574,7 +574,7 @@ struct OAuthFailureView: View {
                 .background(T.bgElevated)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(T.font(13.5, .semibold)).foregroundColor(T.text)
+                Text(title).font(T.font(14, .semibold)).foregroundColor(T.text)
                 Text(detail)
                     .font(T.font(11))
                     .foregroundColor(T.text3)

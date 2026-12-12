@@ -102,7 +102,7 @@ struct LoginFlowView: View {
     private var navigationBar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             Text(title)
-                .font(T.font(16.5, .bold))
+                .font(T.font(17, .bold))
                 .foregroundColor(T.text)
         }
         // 显式关闭：不想登录/不想连接时随时可退出（全屏 cover 无下滑手势）。
@@ -156,10 +156,10 @@ struct LoginFlowView: View {
                 .foregroundColor(T.text3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(String(localized: "授权页未响应？"))
-                    .font(T.font(11.5, .semibold))
+                    .font(T.font(12, .semibold))
                     .foregroundColor(T.text2)
                 Text(String(localized: "检查网络后关闭并重新发起"))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
             }
             Spacer()
@@ -168,7 +168,7 @@ struct LoginFlowView: View {
                 startOAuth(provider) // 重置一次性 state 重走 O1→O2-A
             } label: {
                 Label(String(localized: "关闭并重新发起"), systemImage: "arrow.clockwise")
-                    .font(T.font(12.5, .semibold))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text2)
                     .padding(.horizontal, T.sp3)
                     .frame(minHeight: 44)
@@ -377,7 +377,7 @@ struct LoginHomeView: View {
             ZCodeBrandMark(size: 84)
             VStack(spacing: 4) {
                 Text("朱批")
-                    .font(T.font(24, .heavy))
+                    .font(T.font(22, .heavy))
                     .tracking(2)
                     .foregroundColor(T.seal)
                     .accessibilityIdentifier("o1-brand-name")
@@ -738,7 +738,7 @@ struct OAuthProgressView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             VStack(alignment: .leading, spacing: 3) {
                 Text(String(localized: "已拦截授权回调"))
-                    .font(T.font(16.5, .heavy))
+                    .font(T.font(17, .heavy))
                     .foregroundColor(T.text)
                 Text(String(localized: "redirect 拦截 · 正在校验授权结果"))
                     .font(T.font(11))
@@ -761,14 +761,14 @@ struct OAuthProgressView: View {
                     Text(OAuthCredentialStore.mask(params.code ?? "…"))
                         .font(T.mono(11)).foregroundColor(T.text3)
                     Text(String(localized: "  // 或 authCode，双兼容"))
-                        .font(T.mono(10.5)).foregroundColor(T.text3)
+                        .font(T.mono(11)).foregroundColor(T.text3)
                 }
                 HStack(spacing: 4) {
                     Text("state=").font(T.mono(11)).foregroundColor(T.codeLab)
-                    Text(params.state)
+                    Text(OAuthCredentialStore.maskPrefixSuffix(params.state))
                         .font(T.mono(11)).foregroundColor(T.accentText)
                     Text(String(localized: "  // 与发起值一致 ✓"))
-                        .font(T.mono(10.5)).foregroundColor(T.text3)
+                        .font(T.mono(11)).foregroundColor(T.text3)
                 }
             }
         }
@@ -844,16 +844,16 @@ struct OAuthProgressView: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                    .font(T.font(13.5, isDone || isRunning ? .semibold : .medium))
+                    .font(T.font(14, isDone || isRunning ? .semibold : .medium))
                     .foregroundColor(isDone || isRunning ? T.text : T.text3)
                 Text(detail)
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                     .lineLimit(2)
             }
             Spacer()
             if isRunning {
-                Text("…").font(T.mono(10.5)).foregroundColor(T.text3)
+                Text("…").font(T.mono(11)).foregroundColor(T.text3)
             }
         }
         .padding(.horizontal, 14)
@@ -868,7 +868,7 @@ struct OAuthProgressView: View {
                     .font(.system(size: 12))
                     .foregroundColor(T.text3)
                 Text("oauth.log")
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                 Spacer()
                 SpinnerView(size: 12)
@@ -983,7 +983,7 @@ struct AgreementWebViewSheet: View {
                             .font(T.font(14, .bold))
                             .foregroundColor(T.text)
                         Text(String(localized: "检查网络后重试；协议内容也可在官网查看"))
-                            .font(T.font(11.5))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                         Button {
                             loadFailed = false

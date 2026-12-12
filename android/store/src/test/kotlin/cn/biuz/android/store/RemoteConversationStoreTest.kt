@@ -21,6 +21,8 @@ import cn.biuz.android.protocol.RPCError
 import cn.biuz.android.protocol.RPCValue
 import cn.biuz.android.protocol.ThinkingState
 import cn.biuz.android.protocol.ToolKind
+import cn.biuz.android.protocol.SessionErrorInfo
+import cn.biuz.android.protocol.TurnWorkStatus
 import cn.biuz.android.protocol.V4TopicFrame
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -234,9 +236,20 @@ internal class FakeConversationTransport(internal val ops: CopyOnWriteArrayList<
     var listSessionsItems: List<JSONValue> = emptyList()
     var listSessionsCallCount: Int = 0
 
+    // listPinnedTasks/listArchivedTasks（membership 逐 scope 注水；null = 抛错=未处理，
+    // 与缺省 else 分支同语义——membership 单区失败跳过不致命）
+    @Volatile
+    var listPinnedTasksReply: List<JSONValue>? = null
+    @Volatile
+    var listArchivedTasksReply: List<JSONValue>? = null
+
     // sessions-index 帧槽（会话表注水用）
     @Volatile
     var sessionsIndexFrameHandler: ((RPCValue) -> Unit)? = null
+
+    // onDynamicWorkspaceEvent 聆听槽（workspace_task_list_changed 推送注水用）
+    val workspaceEventHandlers = CopyOnWriteArrayList<(RPCValue) -> Unit>()
+    val workspaceEventArgs = CopyOnWriteArrayList<Map<String, JSONValue>>()
 
     override suspend fun call(
         channel: String,
@@ -340,6 +353,11 @@ internal class FakeConversationTransport(internal val ops: CopyOnWriteArrayList<
                 RPCValue.json(testObj("sessions" to JSONValue.Arr(listSessionsItems)))
             }
             "unsubscribeSessionsIndexV4" -> RPCValue.json(testObj())
+            "listPinnedTasks", "listArchivedTasks" -> {
+                val reply = if (command == "listPinnedTasks") listPinnedTasksReply else listArchivedTasksReply
+                reply ?: throw RPCError(message = "fake: unhandled $command", name = "ErrorObj")
+                RPCValue.json(testObj("items" to JSONValue.Arr(reply)))
+            }
             else -> throw RPCError(message = "fake: unhandled $command", name = "ErrorObj")
         }
     }
@@ -353,6 +371,10 @@ internal class FakeConversationTransport(internal val ops: CopyOnWriteArrayList<
     ): EventSubscription {
         if (event == RemoteSessionsIndexStore.EVENT_SESSIONS_INDEX_FRAME) {
             sessionsIndexFrameHandler = handler
+        }
+        if (event == RemoteConversationStore.EVENT_WORKSPACE_TASK_LIST_CHANGED) {
+            workspaceEventHandlers.add(handler)
+            workspaceEventArgs.add(arg.jsonValue?.objectValue ?: emptyMap())
         }
         return EventSubscription { }
     }
@@ -700,6 +722,151 @@ class RemoteConversationStoreTest {
         assertEquals(afterSuccess, f.transport.listTaskListArgs.size, "成功后 120s 长窗内不重发")
     }
 
+    // MARK: 置顶跨区行两路到达（2026-11-26「web 已置顶 App 看不到」根修）
+
+    @Test
+    fun membership_pinSetChange_triggersImmediateMetadataRowFetch() = runTest {
+        // membership 只产 id 集；跨项目置顶的「行」只在 listTaskList 专查回执里。
+        // 桌面刚置顶 → membership 集变化 → 必须绕过 120s 长窗立即拉行，否则新置顶
+        // 在移动端要等下一个 120s 才可见（web 是 workspace_task_list_changed 推送即拉）。
+        var clock = 1_000_000_000L
+        val f = Fixture(this, withIndex = true, nowMs = { clock })
+        // 第一轮：host 三查成功（timeline 非空 → 进 120s 长窗），membership 无替身=失败跳过
+        f.transport.listTaskListReplyByKind = { kind ->
+            if (kind == "timeline") testObj(
+                "items" to JSONValue.Arr(
+                    listOf(
+                        testObj(
+                            "taskId" to JSONValue.Str("sess-host"),
+                            "title" to JSONValue.Str("连接区任务"),
+                            "workspacePath" to JSONValue.Str("/other/proj"),
+                            "updatedAt" to testNum(1_767_000_000_000L),
+                        ),
+                    ),
+                ),
+            ) else null
+        }
+        f.store.conversations()
+        advanceUntilIdle()
+        val index = checkNotNull(f.index)
+        assertEquals(3, f.transport.listTaskListArgs.size, "首轮：host 三查（metadata 进 120s 长窗）")
+        assertEquals(emptySet<String>(), index.effectivePinnedIds)
+        // 桌面刚置顶跨项目会话：membership 逐 scope 拉到 id + host pinned 专查注水行
+        f.transport.listPinnedTasksReply = listOf(
+            testObj(
+                "taskId" to JSONValue.Str("sess-pin"),
+                "title" to JSONValue.Str("跨项目置顶"),
+                "workspacePath" to JSONValue.Str("/pin/proj"),
+                "updatedAt" to testNum(1_768_000_000_000L),
+            ),
+        )
+        f.transport.listTaskListReplyByKind = { kind ->
+            when (kind) {
+                "timeline" -> testObj("items" to JSONValue.Arr(emptyList()))
+                "pinned" -> testObj(
+                    "items" to JSONValue.Arr(
+                        listOf(
+                            testObj(
+                                "taskId" to JSONValue.Str("sess-pin"),
+                                "title" to JSONValue.Str("跨项目置顶"),
+                                "workspacePath" to JSONValue.Str("/pin/proj"),
+                                "updatedAt" to testNum(1_768_000_000_000L),
+                            ),
+                        ),
+                    ),
+                )
+                else -> null
+            }
+        }
+        // 31s：membership 30s 窗到期，但 metadata 120s 长窗**未**到期——
+        // membership 集变化必须强拉行（不强拉则本断言败：行要等 120s）
+        clock += 31_000
+        f.store.conversations() // 触发 membership 轮询（强拉在后台协程完成）
+        advanceUntilIdle()
+        val rows = f.store.conversations()
+        val pinnedRow = rows.singleOrNull { it.id == "sess-pin" }
+        assertEquals(true, pinnedRow?.isPinned, "membership 集变化 → 立即拉行，置顶行 31s 内可见")
+        assertEquals("/pin/proj", pinnedRow?.directory, "跨项目行自带归属（分组键真源）")
+        assertTrue(
+            f.transport.listTaskListArgs.size >= 6,
+            "第二轮强拉发生（首轮 3 查 + 强拉 ≥3 查；仅 31s < 120s 长窗，常规节流不会发）",
+        )
+    }
+
+    @Test
+    fun workspaceEvent_taskListChanged_pushTriggersImmediateRowFetch() = runTest {
+        // web useProjectTree.ts:385-386 同款：workspace_task_list_changed 推送 → 立即
+        // 刷新。此前该事件只有 RemoteTaskStore 消费（自己的任务清单），置顶区（会话
+        // Store）听不到——用户坐在列表页时桌面刚置顶的会话永不出现。
+        var clock = 1_000_000_000L
+        val f = Fixture(this, withIndex = true, nowMs = { clock })
+        f.store.conversations()
+        advanceUntilIdle()
+        assertTrue(
+            f.transport.workspaceEventHandlers.isNotEmpty(),
+            "conversations() 建立逐工作区事件订阅",
+        )
+        assertTrue(
+            f.transport.workspaceEventArgs.all { it["workspacePath"]?.stringValue == "/conn/ws" },
+            "订阅按 workspacePath 寻址（含连接区）",
+        )
+        // 节流戳已落（30s/120s 窗都在有效期内）——事件路径必须无视节流立即拉
+        f.transport.listPinnedTasksReply = listOf(
+            testObj("taskId" to JSONValue.Str("sess-pin"), "title" to JSONValue.Str("新置顶")),
+        )
+        f.transport.listTaskListReplyByKind = { kind ->
+            if (kind == "pinned") testObj(
+                "items" to JSONValue.Arr(
+                    listOf(
+                        testObj(
+                            "taskId" to JSONValue.Str("sess-pin"),
+                            "title" to JSONValue.Str("新置顶"),
+                            "workspacePath" to JSONValue.Str("/pin/proj"),
+                            "updatedAt" to testNum(1_768_000_000_000L),
+                        ),
+                    ),
+                ),
+            ) else null
+        }
+        val argsBefore = f.transport.listTaskListArgs.size
+        f.transport.workspaceEventHandlers.first().invoke(
+            RPCValue.json(testObj(
+                "type" to JSONValue.Str("workspace_task_list_changed"),
+                "reason" to JSONValue.Str("task_created"),
+            )),
+        )
+        advanceUntilIdle()
+        val rows = f.store.conversations()
+        assertEquals(true, rows.singleOrNull { it.id == "sess-pin" }?.isPinned, "推送即拉：新置顶行即时可见")
+        assertTrue(
+            f.transport.listTaskListArgs.size > argsBefore,
+            "事件触发绕过节流的 listTaskList 拉行",
+        )
+        // 10s 合并窗：窗内第二个事件不再重拉（running 会话高频事件防打爆）
+        val afterFirst = f.transport.listTaskListArgs.size
+        f.transport.workspaceEventHandlers.first().invoke(
+            RPCValue.json(testObj(
+                "type" to JSONValue.Str("workspace_task_list_changed"),
+                "reason" to JSONValue.Str("task_status_changed"),
+            )),
+        )
+        advanceUntilIdle()
+        assertEquals(afterFirst, f.transport.listTaskListArgs.size, "10s 合并窗内事件去重")
+        // 窗外事件恢复触发
+        clock += 11_000
+        f.transport.workspaceEventHandlers.first().invoke(
+            RPCValue.json(testObj(
+                "type" to JSONValue.Str("workspace_task_list_changed"),
+                "reason" to JSONValue.Str("task_archived"),
+            )),
+        )
+        advanceUntilIdle()
+        assertTrue(
+            f.transport.listTaskListArgs.size > afterFirst,
+            "合并窗过期后事件恢复触发",
+        )
+    }
+
     @Test
     fun rowsRange_epochMismatchDiscardsBatch_andPaginatesBackward() = runTest {
         val f = Fixture(this)
@@ -756,6 +923,133 @@ class RemoteConversationStoreTest {
         val messages2 = f.store.currentMessages("sess-1")
         assertEquals(4, messages2.size)
         assertEquals("row-9", messages2.first().id, "向旧翻页行前置")
+    }
+
+    // MARK: 快照尾窗对象形解析（2026-11-26 长会话首帧根修）
+
+    /**
+     * 上游 wire 真值 = 快照 rows 尾窗对象形 `{window,totalCount,firstRowId}`
+     * 【实证·上游仓 snapshot.ts:511-520】。旧实现按数组读恒 nil → 快照行从未上表，
+     * 每次进会话白等 600ms + 兜底 rowsRange(200) 双拉（「长会话加载慢」根因）。
+     * 本例锁：对象形行上表（快照在等待窗口内到达 → 不触发兜底拉取）+ firstRowId
+     * 精确判定（window 首行 == firstRowId ⇔ 已到顶）。
+     */
+    @Test
+    fun snapshotRowsWindowObjectForm_parsesRowsWithoutFallbackFetch() = runTest {
+        val f = Fixture(this)
+        val job = launch { f.store.messages("sess-1") }
+        runCurrent() // 订阅完成（帧 handler 在册），等待循环进入首个 delay
+        // 快照（对象形）在等待窗口内到达：firstRowId == window 首行 ⇔ 已到顶
+        f.frameSurface.emit(
+            "conversation/sess-1",
+            frame(
+                topic = "conversation/sess-1", subscriptionId = "sub-c-1",
+                fromSeq = 1, toSeq = 5,
+                snapshot = testObj(
+                    "logEpoch" to JSONValue.Str("epoch-1"),
+                    "rows" to testObj(
+                        "window" to JSONValue.Arr(
+                            listOf(
+                                row(100, "userInput", "text" to JSONValue.Str("a")),
+                                row(101, "assistantText", "text" to JSONValue.Str("b")),
+                                row(102, "assistantText", "text" to JSONValue.Str("c")),
+                            ),
+                        ),
+                        "totalCount" to JSONValue.Int(3),
+                        "firstRowId" to JSONValue.Int(100),
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        job.join()
+        // 快照尾窗行直接上表（旧实现此处恒 0——等待循环走满 + 兜底 rowsRange）
+        assertEquals(3, f.store.currentMessages("sess-1").size)
+        assertEquals(0, f.transport.rowsRangeCalls.size, "快照行已上表，不得兜底 rowsRange 双拉")
+        assertEquals(false, f.store.conversationHasOlder("sess-1"), "window 首行 == firstRowId ⇔ 已到顶")
+    }
+
+    /** firstRowId < window 首行 ⇔ 有更早；loadOlder 补到 firstRowId 后精确收敛 false（终止态）。 */
+    @Test
+    fun conversationHasOlder_preciseJudgment_andLoadOlderConverges() = runTest {
+        val f = Fixture(this)
+        f.store.messages("sess-1")
+        advanceTimeBy(1_000)
+        runCurrent()
+        f.frameSurface.emit(
+            "conversation/sess-1",
+            frame(
+                topic = "conversation/sess-1", subscriptionId = "sub-c-1",
+                fromSeq = 1, toSeq = 5,
+                snapshot = testObj(
+                    "logEpoch" to JSONValue.Str("epoch-1"),
+                    "rows" to testObj(
+                        "window" to JSONValue.Arr(
+                            listOf(
+                                row(100, "userInput", "text" to JSONValue.Str("a")),
+                                row(101, "assistantText", "text" to JSONValue.Str("b")),
+                            ),
+                        ),
+                        "totalCount" to JSONValue.Int(12),
+                        "firstRowId" to JSONValue.Int(90),
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(true, f.store.conversationHasOlder("sess-1"), "window 首行 100 > firstRowId 90")
+        // 上翻一页：rows 90..99（rowId 键控去重；hasMore=false）
+        f.transport.rowsRangeHandler = {
+            testObj(
+                "atLogEpoch" to JSONValue.Str("epoch-1"),
+                "rows" to JSONValue.Arr(listOf(row(90, "userInput", "text" to JSONValue.Str("old")))),
+                "hasMore" to JSONValue.Bool(false),
+            )
+        }
+        val hasMore = f.store.loadOlder("sess-1")
+        advanceUntilIdle()
+        assertEquals(false, hasMore)
+        assertEquals(false, f.store.conversationHasOlder("sess-1"), "最小 rowId 90 == firstRowId ⇔ 已到顶")
+        assertEquals(3, f.store.currentMessages("sess-1").size)
+        // 到顶后重复翻页：游标=90，页空无重复行（幂等终止）
+        f.transport.rowsRangeHandler = {
+            testObj(
+                "atLogEpoch" to JSONValue.Str("epoch-1"),
+                "rows" to JSONValue.Arr(listOf(row(90, "userInput", "text" to JSONValue.Str("old")))),
+                "hasMore" to JSONValue.Bool(false),
+            )
+        }
+        f.store.loadOlder("sess-1")
+        advanceUntilIdle()
+        assertEquals(3, f.store.currentMessages("sess-1").size, "到顶后再翻页不得复活重复行")
+    }
+
+    /** 平数组形（E2E 替身/未知旧桌面）→ firstRowId 未知 → conversationHasOlder 回 null（探针语义）。 */
+    @Test
+    fun snapshotRowsFlatArrayForm_hasOlderUnknown() = runTest {
+        val f = Fixture(this)
+        f.store.messages("sess-1")
+        advanceTimeBy(1_000)
+        runCurrent()
+        f.frameSurface.emit(
+            "conversation/sess-1",
+            frame(
+                topic = "conversation/sess-1", subscriptionId = "sub-c-1",
+                fromSeq = 1, toSeq = 5,
+                snapshot = testObj(
+                    "logEpoch" to JSONValue.Str("epoch-1"),
+                    "rows" to JSONValue.Arr(
+                        listOf(
+                            row(10, "userInput", "text" to JSONValue.Str("a")),
+                            row(11, "assistantText", "text" to JSONValue.Str("b")),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        assertEquals(2, f.store.currentMessages("sess-1").size, "平数组形行照常上表（双形态宽容）")
+        assertEquals(null, f.store.conversationHasOlder("sess-1"), "firstRowId 缺席 = 未知 → 探针语义")
     }
 
     // MARK: A10 键级整替 + row.delta 流式追加 + 帧序纪律
@@ -1071,10 +1365,14 @@ class RemoteConversationStoreTest {
                             row(
                                 1, "turnHeader",
                                 "state" to JSONValue.Str("completedSuccess"),
+                                // entityId：变更条点开拉明细的 RPC 游标
+                                //（conversationFileChangesV4 target；web fileChangesTarget 同款）
+                                "entityId" to JSONValue.Str("e-hdr-1"),
                                 "fileChanges" to testObj(
                                     "additions" to testNum(7),
                                     "deletions" to testNum(4),
                                     "files" to testNum(1),
+                                    "discontinuous" to JSONValue.Bool(true),
                                 ),
                             ),
                             row(2, "assistantText", "text" to JSONValue.Str("改完了"), "state" to JSONValue.Str("complete")),
@@ -1090,7 +1388,15 @@ class RemoteConversationStoreTest {
         val messages = f.store.messages("sess-1")
         val first = messages.first { it.text == "改完了" }
         val second = messages.first { it.text == "第二轮" }
-        assertEquals(cn.biuz.android.protocol.TurnFileChanges(1, 7, 4, false), first.turnChanges)
+        assertEquals(
+            cn.biuz.android.protocol.TurnFileChanges(
+                files = 1, additions = 7, deletions = 4, reverted = false,
+                discontinuous = true,
+                targetRowId = 1, targetEntityId = "e-hdr-1",
+            ),
+            first.turnChanges,
+            "fileChanges 汇总 + turnHeader 行游标成对投影（明细 RPC 的 target）",
+        )
         assertNull(second.turnChanges, "下一轮没有 fileChanges 不得继承上一轮")
     }
 
@@ -1293,6 +1599,103 @@ class RemoteConversationStoreTest {
     }
 
     /**
+     * AskUserQuestion 提问族投影（2026-11-26 实机报障「提问卡缺题面与选项」根修面）：
+     * 真实形状 = userInputRequestPayloadSchema（snapshot.ts:310-327【实证·上游仓】）——
+     * prompt 必带（题面上下文，此前 title 被 toolName "AskUserQuestion" 占位）、
+     * questions[].{question, header, options[{value,label,description?,preview?}],
+     * multiSelect?}；裸字符串 options 属未知变体宽容接收（iOS parseQuestions /
+     * 小程序 chat-model.js 同构）。待批页与会话页同走 pendingInteractionList 本投影。
+     */
+    @Test
+    fun pendingInteractionList_askUserQuestionQuestionsProjection() = runTest {
+        val f = Fixture(this)
+        f.store.messages("sess-1")
+        advanceTimeBy(1_000)
+        runCurrent()
+        f.frameSurface.emit(
+            "conversation/sess-1",
+            frame(
+                topic = "conversation/sess-1", subscriptionId = "sub-c-1",
+                fromSeq = 1, toSeq = 1,
+                snapshot = testObj(
+                    "logEpoch" to JSONValue.Str("epoch-1"),
+                    "state" to testObj(
+                        "pendingInteractions" to JSONValue.Arr(
+                            listOf(
+                                testObj(
+                                    "id" to JSONValue.Str("ask-1"),
+                                    "kind" to JSONValue.Str("userInput"),
+                                    "payload" to testObj(
+                                        "kind" to JSONValue.Str("userInput"),
+                                        // prompt = 题面上下文（必带键 snapshot.ts:312）
+                                        "prompt" to JSONValue.Str("继续部署前需要确认两件事"),
+                                        "toolName" to JSONValue.Str("AskUserQuestion"),
+                                        "freeText" to JSONValue.Bool(false),
+                                        "currentQuestionIndex" to JSONValue.Int(0),
+                                        "questions" to JSONValue.Arr(
+                                            listOf(
+                                                testObj(
+                                                    "question" to JSONValue.Str("部署到哪个环境？"),
+                                                    "header" to JSONValue.Str("部署环境"),
+                                                    "multiSelect" to JSONValue.Bool(false),
+                                                    "options" to JSONValue.Arr(
+                                                        listOf(
+                                                            // 上游元素形状：{value,label,description?,preview?}
+                                                            testObj(
+                                                                "value" to JSONValue.Str("staging"),
+                                                                "label" to JSONValue.Str("预发环境"),
+                                                                "description" to JSONValue.Str("内部验证"),
+                                                            ),
+                                                            testObj(
+                                                                "value" to JSONValue.Str("prod"),
+                                                                "label" to JSONValue.Str("生产环境"),
+                                                            ),
+                                                        ),
+                                                    ),
+                                                ),
+                                                // 变体宽容：options 裸字符串（id=label=该串）
+                                                testObj(
+                                                    "question" to JSONValue.Str("是否继续？"),
+                                                    "header" to JSONValue.Str("确认"),
+                                                    "options" to JSONValue.Arr(
+                                                        listOf(JSONValue.Str("批准"), JSONValue.Str("拒绝")),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        val list = f.store.pendingInteractionList("sess-1")
+        assertEquals(1, list.size)
+        with(list[0]) {
+            // 标题取 prompt（题面上下文），不再是工具名占位
+            assertEquals("继续部署前需要确认两件事", title)
+            // payload.freeText 显式 false → 不显输入行（有选项题）
+            assertEquals(false, freeTextEnabled)
+            assertEquals(2, questions.size)
+            val q1 = questions[0]
+            assertEquals("部署到哪个环境？", q1.question)
+            assertEquals("部署环境", q1.header)
+            assertEquals(false, q1.multiSelect)
+            assertEquals(2, q1.options.size)
+            assertEquals("staging" to "预发环境", q1.options[0].id to q1.options[0].label)
+            assertEquals("prod" to "生产环境", q1.options[1].id to q1.options[1].label)
+            val q2 = questions[1]
+            assertEquals(2, q2.options.size)
+            // 裸字符串宽容：id=label=该串
+            assertEquals("批准" to "批准", q2.options[0].id to q2.options[0].label)
+            assertEquals("拒绝" to "拒绝", q2.options[1].id to q2.options[1].label)
+        }
+    }
+
+    /**
      * 挂起交互的 delta 刷新通道（v1.31③ 面）：state.updated patch 键级整替
      * pendingInteractions——下发/撤下都走同一投影（快照携带之外的刷新路径）。
      */
@@ -1429,5 +1832,182 @@ class RemoteConversationStoreTest {
         val base = resync2["base"]?.objectValue
         assertEquals("epoch-9", base?.get("logEpoch")?.stringValue)
         assertEquals(42, base?.get("seq")?.intValue)
+    }
+
+    // MARK: 回合工时投影（turnHeader → TurnWorkStatus；iOS parseTurnWork 同构，
+    // web conversationTurnWorkSegments.ts:11-48 逐条对齐，2026-11-28）
+
+    private fun workRow(vararg pairs: Pair<String, JSONValue>): Map<String, JSONValue> =
+        mapOf("kind" to JSONValue.Str("turnHeader"), *pairs)
+
+    @Test
+    fun parseTurnWorkPrefersActiveMsOverWallClock() = runTest {
+        val row = workRow(
+            "state" to JSONValue.Str("completedSuccess"),
+            "startedAt" to JSONValue.Double(1_700_000_000_000.0),
+            "endedAt" to JSONValue.Double(1_700_000_100_000.0),
+            "activeMs" to JSONValue.Double(42_000.0),
+        )
+        val store = Fixture(this).store
+        val work = store.parseTurnWork(row)
+        assertEquals(TurnWorkStatus.State.Completed, work?.state)
+        assertEquals(42_000L, work?.durationMs, "activeMs 优先于 endedAt-startedAt")
+    }
+
+    @Test
+    fun parseTurnWorkFallsBackToWallClockSpan() = runTest {
+        val row = workRow(
+            "state" to JSONValue.Str("completedSuccess"),
+            "startedAt" to JSONValue.Double(1_700_000_000_000.0),
+            "endedAt" to JSONValue.Double(1_700_000_007_500.0),
+        )
+        val store = Fixture(this).store
+        assertEquals(7_500L, store.parseTurnWork(row)?.durationMs)
+    }
+
+    @Test
+    fun parseTurnWorkCompletedNeverUsesCurrentClock() = runTest {
+        // 完成态缺 activeMs/endedAt → durationMs null（文案退化「已处理」），
+        // 绝不按当前时钟求差（web 同注释）
+        val row = workRow(
+            "state" to JSONValue.Str("completedSuccess"),
+            "startedAt" to JSONValue.Double(1_700_000_000_000.0),
+        )
+        val store = Fixture(this).store
+        assertNull(store.parseTurnWork(row)?.durationMs)
+    }
+
+    @Test
+    fun parseTurnWorkRunningKeepsStartedAt() = runTest {
+        val row = workRow(
+            "state" to JSONValue.Str("running"),
+            "startedAt" to JSONValue.Double(1_700_000_000_000.0),
+        )
+        val store = Fixture(this).store
+        val work = store.parseTurnWork(row)
+        assertEquals(TurnWorkStatus.State.Running, work?.state)
+        assertEquals(1_700_000_000_000L, work?.startedAt)
+        assertNull(work?.durationMs)
+    }
+
+    @Test
+    fun parseTurnWorkInterruptedAndFailedMerge() = runTest {
+        val store = Fixture(this).store
+        for (raw in listOf("completedInterrupted", "failed")) {
+            val row = workRow(
+                "state" to JSONValue.Str(raw),
+                "startedAt" to JSONValue.Double(0.0),
+                "endedAt" to JSONValue.Double(3_000.0),
+            )
+            assertEquals(
+                TurnWorkStatus.State.Interrupted, store.parseTurnWork(row)?.state,
+                "$raw 应归并为 Interrupted（web 三态）",
+            )
+        }
+    }
+
+    @Test
+    fun parseTurnWorkControlOnlySuppressed() = runTest {
+        val row = workRow(
+            "state" to JSONValue.Str("completedSuccess"),
+            "executionKind" to JSONValue.Str("controlOnly"),
+            "startedAt" to JSONValue.Double(0.0),
+            "endedAt" to JSONValue.Double(9_000.0),
+        )
+        val store = Fixture(this).store
+        assertNull(store.parseTurnWork(row), "controlOnly 轮不显工时")
+    }
+
+    @Test
+    fun parseTurnWorkNoWorkInfoIsNil() = runTest {
+        val store = Fixture(this).store
+        assertNull(store.parseTurnWork(workRow("state" to JSONValue.Str("completedSuccess"))))
+    }
+
+    // MARK: 会话投影错误（control.lastError → SessionErrorInfo；iOS parseSessionError 同构）
+
+    @Test
+    fun parseSessionErrorReadsControlLastError() = runTest {
+        val control = mapOf(
+            "lastError" to JSONValue.Obj(mapOf(
+                "code" to JSONValue.Str("provider.connectionFailed"),
+                "message" to JSONValue.Str("Cannot connect to API: write EPIPE"),
+                "detail" to JSONValue.Str("at ProviderClient.send (provider.ts:412)"),
+                "traceId" to JSONValue.Str("trace-abc123"),
+                "recoverable" to JSONValue.Bool(true),
+                "source" to JSONValue.Str("provider"),
+                "at" to JSONValue.Double(1_700_000_000_000.0),
+            )),
+        )
+        val store = Fixture(this).store
+        val error = store.parseSessionError(control)
+        assertEquals("Cannot connect to API: write EPIPE", error?.message)
+        assertEquals("provider.connectionFailed", error?.code)
+        assertEquals("at ProviderClient.send (provider.ts:412)", error?.detail)
+        assertEquals("trace-abc123", error?.traceId)
+        assertEquals(true, error?.recoverable)
+        assertEquals("provider", error?.source)
+        assertEquals(1_700_000_000_000L, error?.at)
+    }
+
+    @Test
+    fun parseSessionErrorNilWhenMessageEmpty() = runTest {
+        val store = Fixture(this).store
+        assertNull(store.parseSessionError(mapOf(
+            "lastError" to JSONValue.Obj(mapOf(
+                "code" to JSONValue.Str("x"),
+                "message" to JSONValue.Str("  "),
+            )),
+        )))
+        assertNull(store.parseSessionError(emptyMap()))
+        assertNull(store.parseSessionError(null))
+    }
+
+    @Test
+    fun parseSessionErrorBlankDetailAndTraceBecomeNil() = runTest {
+        val store = Fixture(this).store
+        val error = store.parseSessionError(mapOf(
+            "lastError" to JSONValue.Obj(mapOf(
+                "message" to JSONValue.Str("failed"),
+                "detail" to JSONValue.Str("   "),
+                "traceId" to JSONValue.Str(""),
+            )),
+        ))
+        assertEquals("failed", error?.message)
+        assertNull(error?.detail, "空白 detail 视为无详情")
+        assertNull(error?.traceId, "空 traceId 视为无")
+    }
+
+    @Test
+    fun sessionErrorFingerprintMatchesWebFields() {
+        // web createSessionErrorKey（SessionPane.tsx:483-495）
+        val a = SessionErrorInfo(
+            code = "c", message = "m", detail = "d", traceId = "t",
+            recoverable = true, source = "provider", at = 100)
+        val b = SessionErrorInfo(
+            code = "c", message = "m", detail = "d", traceId = "t",
+            recoverable = false, source = "tool", at = 100)
+        assertEquals(a.fingerprint("s"), b.fingerprint("s"),
+            "指纹只看 code/at/message/traceId/detail（recoverable/source 不参与）")
+        val c = a.copy(at = 101)
+        assertTrue(a.fingerprint("s") != c.fingerprint("s"),
+            "at 变化即不同错误（新错误要能重新显示）")
+    }
+
+    @Test
+    fun parseApiRetryRequiresAttempt() = runTest {
+        val store = Fixture(this).store
+        assertEquals(2, store.parseApiRetry(mapOf(
+            "apiRetry" to JSONValue.Obj(mapOf(
+                "attempt" to JSONValue.Int(2),
+                "maxAttempts" to JSONValue.Int(5),
+                "nextRetryAt" to JSONValue.Double(1_700_000_030_000.0),
+                "reasonCode" to JSONValue.Str("rateLimited"),
+            )),
+        ))?.attempt)
+        assertNull(store.parseApiRetry(mapOf(
+            "apiRetry" to JSONValue.Obj(mapOf("maxAttempts" to JSONValue.Int(5))),
+        )), "缺 attempt = 无重试态")
+        assertNull(store.parseApiRetry(null))
     }
 }

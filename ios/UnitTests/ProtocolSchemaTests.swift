@@ -98,12 +98,12 @@ final class ProtocolSchemaTests: XCTestCase {
     func testCASVocabularyMatchesUpstream() {
         let expectedCAS: Set<String> = [
             "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-            "setAssistantFeedback", "sendQueuedNow", "editQueueItem", "reorderQueueItem",
+            "setAssistantFeedback", "sendQueuedNow", "reorderQueueItem",
             "deleteQueueItem", "setAutoDrain", "switchModelConfig",
             "switchCollaborationMode", "setFollowupMode", "pauseGoal", "resumeGoal",
         ]
         XCTAssertEqual(CommandSchemas.commandsRequiringBaseRevision, expectedCAS)
-        XCTAssertEqual(CommandSchemas.commandsRequiringBaseRevision.count, 15)
+        XCTAssertEqual(CommandSchemas.commandsRequiringBaseRevision.count, 14)
         let expectedRowTargeting: Set<String> = [
             "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
             "setAssistantFeedback",
@@ -292,5 +292,19 @@ final class ProtocolSchemaTests: XCTestCase {
         }
         XCTAssertEqual(parsedQuestion.kind, "userInput")
         XCTAssertFalse(parsedQuestion.isPlanApproval)
+    }
+
+    func testEditUserQueryAcceptsV42Fields() {
+        let schema = CommandSchemas.payloadSchema(for: "editUserQuery")!
+        let valid = JSONValue.object([
+            "target": .object(["rowId": .int(1), "entityId": .string("e-1")]),
+            "newText": .string("/goal resume"),
+            "replacementKind": .string("resumeGoal"),
+            "contextAttachmentCount": .int(0),
+            "workspaceMode": .string("preserve"),
+        ])
+        let result = PValidator.validate(valid, schema: schema)
+        XCTAssertTrue(result.isValid)
+        XCTAssertTrue(result.warnings.isEmpty)
     }
 }

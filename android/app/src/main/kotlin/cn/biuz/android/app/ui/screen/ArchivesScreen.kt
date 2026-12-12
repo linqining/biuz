@@ -255,6 +255,11 @@ fun ArchivesScreen(
     }
 
     val deleteFailedText = stringResource(R.string.archives_delete_failed)
+    // 协程内不可调 stringResource（@Composable）——带参结果文案经 context.getString
+    //（同一词表 sessions_archived_delete_done_fmt；SessionsScreen 同法）
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    fun deleteAllResultText(deleted: Int, failed: Int, skipped: Int): String =
+        appContext.getString(R.string.sessions_archived_delete_done_fmt, deleted, failed, skipped)
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -268,8 +273,13 @@ fun ArchivesScreen(
                         actionError = null
                         val ok = runCatching { store.deleteTask(target.id) }.getOrDefault(false)
                         busyId = null
-                        if (!ok) actionError = deleteFailedText
-                        else reload()
+                        if (!ok) {
+                            // §5-12：真实拒因原文优先（SessionsScreen 清理同口径），通用文案兜底
+                            // （R5 复检修正：此前恒出通用文案，桌面拒因被吞）
+                            actionError = store.lastTaskWriteFailureText().ifEmpty { deleteFailedText }
+                        } else {
+                            reload()
+                        }
                     }
                 }) { Text(stringResource(R.string.archives_delete), color = BiuZRed) }
             },
@@ -299,12 +309,15 @@ fun ArchivesScreen(
                             store.deleteArchivedTasks(snapshot.map { it.id })
                         }.getOrNull()
                         if (result == null) {
-                            actionError = "删除失败（未连接或桌面端不支持）"
+                            // 结果行与 SessionsScreen「全部删除」同词表（stringResource；
+                            // 裸中文直出在 en locale 破损——R5 复检修正）
+                            actionError = deleteFailedText
                         } else {
                             val failed = result.failedTaskIds.size
                             if (failed > 0 || result.skippedTaskIds.isNotEmpty()) {
-                                actionError = "已删 ${result.deletedTaskIds.size} 项 · " +
-                                    "失败 $failed · 跳过 ${result.skippedTaskIds.size}"
+                                actionError = deleteAllResultText(
+                                    result.deletedTaskIds.size, failed, result.skippedTaskIds.size,
+                                )
                             }
                         }
                         reload()

@@ -179,3 +179,90 @@ class RelayConnectE2ETest {
         assertEquals("zcode.z.ai", parsed.endpointHost)
     }
 }
+
+/**
+ * 扫码/中继连上后「停在哪个工作区」的排序门（2026-11-27 用户「扫码成功后没有切换工作区」）。
+ *
+ * 桌面 `workspace-list-response` 的 `activeWorkspaceKey` 指向用户当前打开的工作区，但
+ * 它**在 workspaces[] 原序里可能不是第一项**。客户端 Store 装配与切换器都读
+ * `relayWorkspaces[0]`——原实现只在 active「不在可桥列表」时才 insert(at:0)，active
+ * 本身可桥时留在原序位置，于是连上后停在别的工作区。
+ *
+ * 本门锁死：active 可桥时必须被提到首位（iOS ZCodeServerConnection 同步修复）。
+ */
+class RelayWorkspaceOrderingTest {
+
+    private val relaySid = "d-ws-order-sid"
+    private val relayPassHash = "ws-order-pass-hash"
+
+    @Test
+    fun relayConnect_activeWorkspaceIsHoistedToFirstEvenWhenBridgeable(): Unit = runBlocking {
+        val server = E2EStubServer()
+        server.start()
+        server.relayDeviceSid = relaySid
+        server.relayPassHash = relayPassHash
+        // 三工作区原序：alpha、beta、gamma；active = gamma（在末位且可桥）
+        server.relayWorkspaceEntries = listOf(
+            stubObj(
+                "workspaceKey" to JSONValue.Str("/Users/e2e/ws-alpha"),
+                "path" to JSONValue.Str("/Users/e2e/ws-alpha"),
+                "name" to JSONValue.Str("alpha"),
+                "kind" to JSONValue.Str("local"),
+            ),
+            stubObj(
+                "workspaceKey" to JSONValue.Str("/Users/e2e/ws-beta"),
+                "path" to JSONValue.Str("/Users/e2e/ws-beta"),
+                "name" to JSONValue.Str("beta"),
+                "kind" to JSONValue.Str("local"),
+            ),
+            stubObj(
+                "workspaceKey" to JSONValue.Str("/Users/e2e/ws-gamma"),
+                "path" to JSONValue.Str("/Users/e2e/ws-gamma"),
+                "name" to JSONValue.Str("gamma"),
+                "kind" to JSONValue.Str("local"),
+            ),
+        )
+        server.relayActiveWorkspaceKey = "/Users/e2e/ws-gamma"
+        server.startRelay()
+        val connection = ZCodeServerConnection(appVersion = "1.0.0-test")
+        try {
+            val result = connection.connectRelay(
+                ServerConfig(
+                    id = "relay-ws-order",
+                    name = null,
+                    host = "127.0.0.1",
+                    port = server.relayPort,
+                    useTLS = false,
+                    token = "",
+                    // V1 直连替身中继端点（parseRelayLink 只认 https 配对链接，此处直构）
+                    relay = cn.biuz.android.protocol.relay.RelayLinkConfig(
+                        wssURL = "ws://127.0.0.1:${server.relayPort}/ws",
+                        machineName = "stub-desktop",
+                        deviceSid = relaySid,
+                        passHash = relayPassHash,
+                        desktopAppVersion = null,
+                    ),
+                ),
+            )
+            assertTrue(result is ConnectResult.Success, "中继连接应成功：$result")
+            val info = (result as ConnectResult.Success).info
+            assertEquals(
+                "/Users/e2e/ws-gamma",
+                info.workspaces.firstOrNull()?.path,
+                "active 工作区必须排首位（否则扫码连上停在别的工作区），实际：${info.workspaces.map { it.path }}",
+            )
+            // 切换菜单仍应包含全部三个（提权不等于裁剪）
+            assertEquals(3, info.workspaces.size, "三个工作区都应保留：${info.workspaces.map { it.path }}")
+            // 桥接目标与 Store 装配目标同源
+            assertEquals(
+                "/Users/e2e/ws-gamma",
+                connection.workspace?.path,
+                "桥接工作区必须是 active 那台",
+            )
+        } finally {
+            connection.disconnect()
+            server.stopRelay()
+            server.stop()
+        }
+    }
+}

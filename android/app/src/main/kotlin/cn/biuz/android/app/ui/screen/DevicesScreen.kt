@@ -1,6 +1,7 @@
 package cn.biuz.android.app.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,10 +40,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
 import cn.biuz.android.app.ui.components.BiuzLoadingState
+import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
@@ -47,31 +54,64 @@ import cn.biuz.android.connection.AppSession
 import cn.biuz.android.connection.RelayDeviceCatalog
 import cn.biuz.android.connection.RelayDeviceGroup
 import cn.biuz.android.connection.RelayDeviceSummary
+import cn.biuz.android.connection.ServerConfig
 import kotlinx.coroutines.launch
 
 /**
  * 003-设备列表（对齐 web `webRemoteControlDeviceListPage.tsx:19-347`）。
  *
- * 数据源：`AppSession.loadRelayDevices()`（Relay V2 `GET /api/v1/remote/device`，Bearer JWT）。
- * 未登录/接口失败如实呈现空态或错误行（不造设备、不折叠失败）；点设备 → 连接（V2 一次性 token）。
+ * **两个数据源合并呈现**（2026-11-27 根修「扫码添加另一台设备没有添加到设备列表」）：
+ * ① **本机已配对**（`AppSession.savedServers` = ServerRegistry 持久化项）——扫码/手动
+ *    录入/云端目录连接过的设备都在这里。局域网直连二维码只可能落在这个源，
+ *    此前页面只渲染云端目录，扫码设备因此永远不出现在列表（用户报障根因）；
+ * ② **云端设备目录**（`AppSession.loadRelayDevices()`，Relay V2 `GET /api/v1/remote/device`，
+ *    Bearer JWT）——同一账号下在线的电脑，未登录时为空。
+ *
+ * 未登录/接口失败如实呈现错误行（不造设备、不折叠失败）；点行 → 连接。
+ * 长按本机已配对行 → 删除记录（Android 无服务器详情页，删除入口收在此处；
+ * iOS 同类动作在 ServerAccountConfigView 详情页）。
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+)
 @Composable
 fun DevicesScreen(
     session: AppSession,
     onBack: () -> Unit,
     onConnected: () -> Unit,
+    onOpenScan: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     var devices by remember { mutableStateOf<List<RelayDeviceSummary>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
     var connectingSid by remember { mutableStateOf<String?>(null) }
+    // 本机已配对行（按 server.id 记连接中态；与云端目录的 connectingSid 分开）
+    var connectingServerId by remember { mutableStateOf<String?>(null) }
+    var confirmDeleteFor by remember { mutableStateOf<ServerConfig?>(null) }
     // 006 多实例：同 MID ≥2 在线实例的组点击弹选择 sheet（web
     // webRemoteControlConnectionSheet 同构——「这台电脑上有 N 个 ZCode 在线」）
     var instanceSheetGroup by remember { mutableStateOf<RelayDeviceGroup?>(null) }
     var showSwitchAccount by remember { mutableStateOf(false) }
+
+    // 注册表变更代数：servers 是持久化直读计算属性（无状态流），扫码新增后必须靠
+    // 代数变化触发重组，否则页面停留期间列表不刷新（根因之二）
+    val registryRevision by session.serverRegistryRevision.collectAsStateWithLifecycle()
+    val mode by session.mode.collectAsStateWithLifecycle()
+    val pairedServers: List<ServerConfig> =
+        remember(registryRevision) { session.savedServers }
+    // 「当前这台」= 连接中/已连接/断线（可恢复态）；**不含 ConnectFailed**——失败行
+    // 必须保持可点（点按 = 重试）。与 deleteServer 的 activeServerId 四态判定刻意不同：
+    // 那处是为「删掉 mode 所指的那台要落回 Demo」，语义是「mode 是否还指向它」。
+    val connectedServerId: String? = when (val m = mode) {
+        is AppSession.Mode.Connected -> m.server.id
+        is AppSession.Mode.Connecting -> m.server.id
+        is AppSession.Mode.Disconnected -> m.server.id
+        else -> null
+    }
 
     fun refresh() {
         loading = true
@@ -81,9 +121,11 @@ fun DevicesScreen(
                 val result = session.loadRelayDevices()
                 devices = result
                 if (result == null) {
-                    errorText = session.let {
-                        if (!it.isLoggedIn) "登录 Z.ai 账号后可自动发现已配对电脑"
-                        else "无法加载设备，请检查网络后刷新。"
+                    // 失败原因资源化（2026-11-27：原为裸中文字面量，en 态直出中文）
+                    errorText = if (!session.isLoggedIn) {
+                        context.getString(R.string.devices_error_not_logged_in)
+                    } else {
+                        context.getString(R.string.devices_error_load_failed)
                     }
                 }
             } finally {
@@ -96,6 +138,34 @@ fun DevicesScreen(
 
     val online = (devices ?: emptyList()).filter { it.online }
     val offline = (devices ?: emptyList()).filterNot { it.online }
+
+    // 删除记录二次确认（iOS L5 同文案；session.deleteServer 清注册表 + 断连）
+    confirmDeleteFor?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDeleteFor = null },
+            title = { Text(stringResource(R.string.connect_delete_title)) },
+            text = { Text(stringResource(R.string.connect_delete_msg_fmt, target.displayName)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        confirmDeleteFor = null
+                        session.deleteServer(target)
+                    },
+                    modifier = Modifier.testTag("03-delete-confirm"),
+                ) {
+                    Text(
+                        stringResource(R.string.connect_delete_confirm),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmDeleteFor = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
 
     Column(
         modifier = modifier
@@ -193,22 +263,94 @@ fun DevicesScreen(
             }
         }
 
+        val hasAnyRow = pairedServers.isNotEmpty() || !(devices ?: emptyList()).isEmpty()
         when {
-            loading && devices == null -> BiuzLoadingState(
+            loading && devices == null && pairedServers.isEmpty() -> BiuzLoadingState(
                 text = stringResource(R.string.devices_loading),
                 tag = "03-loading",
                 modifier = Modifier.padding(top = BiuZSpacing.offsetXl),
             )
 
-            devices != null && devices!!.isEmpty() -> BiuzEmptyState(
-                title = stringResource(R.string.devices_empty_title),
-                hint = stringResource(R.string.devices_empty_desc),
-                tag = "03-empty",
-                modifier = Modifier.padding(top = BiuZSpacing.offsetXl),
-            )
+            devices != null && !hasAnyRow -> Column(
+                modifier = Modifier.fillMaxWidth().padding(top = BiuZSpacing.offsetXl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                BiuzEmptyState(
+                    title = stringResource(R.string.devices_empty_title),
+                    hint = stringResource(R.string.devices_empty_desc),
+                    tag = "03-empty",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(BiuZSpacing.lg))
+                // 空态唯一动作：扫码配对（iOS DevicesPage 12-devices-empty 同位，
+                // 2026-11-27 补——此前空态只有说明文字、无下一步入口）
+                androidx.compose.material3.Button(
+                    onClick = onOpenScan,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .testTag("03-empty-scan"),
+                    shape = BiuZRadius.medium,
+                ) {
+                    Text(stringResource(R.string.devices_empty_scan))
+                }
+            }
 
             else -> LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = BiuZSpacing.lg)) {
-                section("online", online) { device ->
+                // ① 本机已配对（注册表持久化项；扫码/手动录入恒在此）
+                if (pairedServers.isNotEmpty()) {
+                    item(key = "header-paired") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = BiuZSpacing.lg, bottom = BiuZSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.devices_section_paired),
+                                fontSize = BiuZFont.caption.sp,
+                                color = BiuZText3,
+                            )
+                            Spacer(Modifier.size(BiuZSpacing.sm))
+                            Text(
+                                text = "${pairedServers.size}",
+                                fontSize = BiuZFont.caption.sp,
+                                color = BiuZText3,
+                            )
+                        }
+                    }
+                    items(pairedServers.size, key = { "paired-${pairedServers[it].id}" }) { index ->
+                        val server = pairedServers[index]
+                        val isConnected = server.id == connectedServerId
+                        PairedServerRow(
+                            server = server,
+                            isConnected = isConnected,
+                            connecting = connectingServerId == server.id,
+                            onClick = {
+                                if (!isConnected && connectingServerId == null) {
+                                    connectingServerId = server.id
+                                    scope.launch {
+                                        session.connect(server)
+                                        connectingServerId = null
+                                        if (session.mode.value is AppSession.Mode.Connected) {
+                                            onConnected()
+                                        } else {
+                                            // 失败原因已在门页/失败态呈现；此处只回列表
+                                            errorText = (session.mode.value
+                                                as? AppSession.Mode.ConnectFailed)
+                                                ?.error?.friendlyLine
+                                        }
+                                    }
+                                }
+                            },
+                            onLongPress = { if (!isConnected) confirmDeleteFor = server },
+                        )
+                    }
+                }
+                // ② 云端目录（在线/离线两段）——与本机已配对可能重复（同一台电脑），
+                // 按 deviceSid 去重：本机已配对里已有同 sid 的中继项则不重复列出
+                val pairedSids = pairedServers.mapNotNull { it.relay?.deviceSid }.toSet()
+                section("online", online.filterNot { it.deviceSid in pairedSids }) { device ->
                     // 006：同 MID ≥2 在线实例 → 点击弹实例选择 sheet（不直连）；
                     // 单实例保持直连。组按 deviceMid 聚合（web 分组同参）。
                     val group = RelayDeviceCatalog.groupDevicesByMid(online)
@@ -219,21 +361,26 @@ fun DevicesScreen(
                         device = device,
                         connecting = connectingSid == device.deviceSid,
                         onClick = {
-                            if (multiInstance && group != null) {
-                                instanceSheetGroup = group
+                            // multiInstance 已隐含 group != null（Kotlin 智能转换外部 val 不可用，
+                            // 故用局部快照判空；此前多写的 `&& group != null` 是恒真条件）
+                            val sheetGroup = group
+                            if (multiInstance && sheetGroup != null) {
+                                instanceSheetGroup = sheetGroup
                             } else {
-                            connectingSid = device.deviceSid
-                            scope.launch {
-                                val outcome = session.connectRelayDevice(device)
-                                connectingSid = null
-                                if (outcome is AppSession.AutoConnectOutcome.Connected) onConnected()
-                                else errorText = "连接 ${device.displayName} 失败"
-                            }
+                                connectingSid = device.deviceSid
+                                scope.launch {
+                                    val outcome = session.connectRelayDevice(device)
+                                    connectingSid = null
+                                    if (outcome is AppSession.AutoConnectOutcome.Connected) onConnected()
+                                    else errorText = context.getString(
+                                        R.string.devices_connect_failed_fmt, device.displayName,
+                                    )
+                                }
                             }
                         },
                     )
                 }
-                section("offline", offline) { device ->
+                section("offline", offline.filterNot { it.deviceSid in pairedSids }) { device ->
                     DeviceRow(device = device, connecting = false, onClick = null)
                 }
                 item { Spacer(Modifier.height(BiuZSpacing.xl)) }
@@ -275,7 +422,9 @@ fun DevicesScreen(
                                         val outcome = session.connectRelayDevice(instance)
                                         connectingSid = null
                                         if (outcome is AppSession.AutoConnectOutcome.Connected) onConnected()
-                                        else errorText = "连接失败"
+                                        else errorText = context.getString(
+                                            R.string.devices_connect_failed_fmt, instance.displayName,
+                                        )
                                     }
                                 }
                                 .padding(vertical = BiuZSpacing.md)
@@ -359,6 +508,73 @@ private inline fun androidx.compose.foundation.lazy.LazyListScope.section(
     }
     items(devices.size, key = { "${key}-${devices[it].deviceSid}" }) { index ->
         row(devices[index])
+    }
+}
+
+@Composable
+private fun PairedServerRow(
+    server: ServerConfig,
+    isConnected: Boolean,
+    connecting: Boolean,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(BiuZRadius.medium)
+            .combinedClickable(
+                enabled = !connecting,
+                onClick = onClick,
+                onLongClick = onLongPress,
+            )
+            .padding(vertical = BiuZSpacing.md)
+            .testTag("03-paired-${server.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, BiuZRadius.medium),
+            contentAlignment = Alignment.Center,
+        ) {
+            // 中继项 = 电脑+手机语义；局域网 = 机架（iOS DevicesPage deviceRow 同源分叉）。
+            // 2026-11-27：原用 🖧 emoji —— Android 系统字体无此字形（渲染成豆腐块），
+            // 改为 Material Outlined 单色描边（与设置页图标统一口径）。
+            Icon(
+                imageVector = if (server.relay != null) Icons.Outlined.LaptopMac
+                else Icons.Outlined.Dns,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = server.displayName,
+                fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = server.displayAddress + if (server.relay != null) " · 云中继" else "",
+                fontSize = 12.sp,
+                color = BiuZText3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        when {
+            connecting -> Text(text = "…", fontSize = 14.sp, color = BiuZText3)
+            isConnected -> Text(
+                text = stringResource(R.string.devices_state_online),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            else -> Text(text = "›", fontSize = 16.sp, color = BiuZText3)
+        }
     }
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +47,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
+import cn.biuz.android.protocol.TurnFileChanges
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,6 +89,7 @@ import cn.biuz.android.app.ui.theme.BiuZBorderStrong
 import cn.biuz.android.app.ui.theme.BiuZOrange
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZRed
+import cn.biuz.android.app.ui.theme.BiuZRedDim
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
@@ -141,15 +144,16 @@ enum class SessionPanelKind {
 }
 
 /**
- * 会话面板区（chips 行 + 单开面板；数据缺席的 Panel 不出 chip——iOS availableKinds
- * :164-172 同源判定，chips 与面板体同源不会错位）。
+ * 会话面板区（chips 行 + 半屏 Sheet 承载面板体；数据缺席的 Panel 不出 chip）。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionPanelsSection(
     viewModel: ChatViewModel,
     expanded: SessionPanelKind?,
     onExpandedChange: (SessionPanelKind?) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenChanges: (() -> Unit)? = null,
 ) {
     val goal by viewModel.goalSummary.collectAsStateWithLifecycle()
     val plan by viewModel.planPanel.collectAsStateWithLifecycle()
@@ -159,7 +163,9 @@ fun SessionPanelsSection(
     val subagentProjection by viewModel.subagentProjection.collectAsStateWithLifecycle()
     val chatMessages by viewModel.messages.collectAsStateWithLifecycle()
     val activityDismissed by viewModel.activitySummaryDismissed.collectAsStateWithLifecycle()
+    val activityAvatarDismissed by viewModel.activityAvatarDismissed.collectAsStateWithLifecycle()
     val completedActivityCount by viewModel.completedActivityCount.collectAsStateWithLifecycle()
+    val latestFileChanges by viewModel.latestFileChanges.collectAsStateWithLifecycle()
     val subagentDirectory by viewModel.subagentDirectory.collectAsStateWithLifecycle()
     val directoryFailure by viewModel.subagentDirectoryFailure.collectAsStateWithLifecycle()
     val directorySupported by viewModel.subagentDirectorySupported.collectAsStateWithLifecycle()
@@ -196,7 +202,7 @@ fun SessionPanelsSection(
     // v4.0.0 活动摘要行（web ConversationStatusPanel 的 activity 胶囊）：
     // 运行中/已结束/历史目录三块，数据全空整行不渲染。
     val activitySummary = remember(
-        runs, works, subagentProjection, activityDismissed, completedActivityCount,
+        runs, works, subagentProjection, activityDismissed, activityAvatarDismissed, completedActivityCount,
     ) {
         buildActivitySummaryModel(
             workflowRuns = runs,
@@ -218,6 +224,7 @@ fun SessionPanelsSection(
             // 桌面 4.0.0 返 `Method not found` → 隐藏，不留坏 affordance）。
             // 未探测（null）时先不出，等探测结果；探测在下方 LaunchedEffect 触发。
             hasDirectoryTargets = directorySupported == true,
+            avatarDismissed = activityAvatarDismissed,
         )
     }
 
@@ -240,9 +247,13 @@ fun SessionPanelsSection(
         hookInvocationCount.takeIf { it > 0 }?.let { count ->
             HookDetailsRow(hooks = hooksThisTurn)
         }
-        // chips 行（默认收起态全部可见面；每 chip 附紧凑进度徽标）
-        if (available.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
+        // chips 行（默认收起态全部可见面；每 chip 附紧凑进度徽标 + latestFileChanges 胶囊）
+        val latest = latestFileChanges
+        if (available.isNotEmpty() || latest != null) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
                 available.forEach { kind ->
                     PanelChip(
                         kind = kind,
@@ -251,83 +262,93 @@ fun SessionPanelsSection(
                         onClick = { onExpandedChange(if (expanded == kind) null else kind) },
                     )
                 }
+                if (latest != null) {
+                    LatestChangesCapsule(changes = latest, onClick = onOpenChanges)
+                }
             }
         }
-        // 展开面板（面板本体自带收起头；有界高度 + 内部滚动）
+        // 展开面板改为半屏 BottomSheet 承载（Batch 3：chips 常驻顶部占最小高，详情不挤压消息阅读区）
         val kind = expanded
         if (kind != null && kind in available) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(BiuZRadius.medium)
-                    .background(BiuZBgCard)
-                    // 容器描边走中性墨（12%）——朱磦是「决议/主 CTA」的色，
-                    // 用在信息面板外框上会让整块读作告警（真机目检：红框 + 红标题 + 蓝砖块）
-                    .border(1.dp, BiuZBorder, BiuZRadius.medium)
-                    .padding(BiuZSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ModalBottomSheet(
+                onDismissRequest = { onExpandedChange(null) },
+                containerColor = BiuZBgElevated,
             ) {
-                PanelCollapseHeader(kind = kind, onCollapse = { onExpandedChange(null) })
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = PANEL_BODY_MAX_HEIGHT)
-                        .verticalScroll(rememberScrollState()),
+                        .padding(horizontal = BiuZSpacing.lg)
+                        .padding(bottom = BiuZSpacing.xl),
                     verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                 ) {
-                    when (kind) {
-                        SessionPanelKind.Goal -> goal?.let { goalValue ->
-                            GoalPanelView(
-                                goal = goalValue,
-                                onTogglePause = { scope.launch { viewModel.toggleGoalPause() } },
-                            )
-                        }
-
-                        SessionPanelKind.Plan -> plan?.let { PlanPanelView(plan = it) }
-
-                        SessionPanelKind.Workflow -> {
-                            // 多 run 逐卡（store 排序：活 run 在前、新 run 优先；被替换旧 run
-                            // 沉底为历史，活→死分界处标「历史 run」；每 run 独立控制条）
-                            runs.forEachIndexed { index, run ->
-                                if (index > 0 && !run.isLive &&
-                                    runs.subList(0, index).any { it.isLive }
-                                ) {
-                                    HistoryCaption()
-                                }
-                                WorkflowPanelCard(
-                                    viewModel = viewModel,
-                                    run = run,
-                                    goal = goal,
-                                    ordinal = index + 1,
+                    PanelCollapseHeader(kind = kind, onCollapse = { onExpandedChange(null) })
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = PANEL_BODY_MAX_HEIGHT)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                    ) {
+                        when (kind) {
+                            SessionPanelKind.Goal -> goal?.let { goalValue ->
+                                GoalPanelView(
+                                    goal = goalValue,
+                                    onTogglePause = { scope.launch { viewModel.toggleGoalPause() } },
+                                    onEditGoal = { newText ->
+                                        scope.launch { viewModel.sendGoal(newText) }
+                                    },
                                 )
-                                if (index < runs.size - 1) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = BiuZSpacing.xs)
-                                            .height(1.dp)
-                                            .background(BiuZBorder),
+                            }
+
+                            SessionPanelKind.Plan -> plan?.let { PlanPanelView(plan = it) }
+
+                            SessionPanelKind.Workflow -> {
+                                // 多 run 逐卡（store 排序：活 run 在前、新 run 优先；被替换旧 run
+                                // 沉底为历史，活→死分界处标「历史 run」；每 run 独立控制条）
+                                runs.forEachIndexed { index, run ->
+                                    if (index > 0 && !run.isLive &&
+                                        runs.subList(0, index).any { it.isLive }
+                                    ) {
+                                        HistoryCaption()
+                                    }
+                                    WorkflowPanelCard(
+                                        viewModel = viewModel,
+                                        run = run,
+                                        goal = goal,
+                                        ordinal = index + 1,
                                     )
+                                    if (index < runs.size - 1) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = BiuZSpacing.xs)
+                                                .height(1.dp)
+                                                .background(BiuZBorder),
+                                        )
+                                    }
                                 }
                             }
+
+                            SessionPanelKind.Works -> WorksPanelView(
+                                works = works,
+                                onCancel = { workId -> scope.launch { viewModel.cancelWork(workId) } },
+                                onResume = { workId, name -> scope.launch { viewModel.resumeWork(workId, name) } },
+                                onBashOutput = { workId -> viewModel.backgroundBashOutput(workId) },
+                            )
+
+                            SessionPanelKind.Subagents -> SubagentsPanelView(
+                                subagents = subagents,
+                                onOpen = { sub ->
+                                    viewModel.openActorTranscript(
+                                        title = sub.name ?: sub.agentType,
+                                        sessionId = sub.childSessionId,
+                                    )
+                                },
+                                onStop = { sub ->
+                                    scope.launch { viewModel.stopSubagent(sub) }
+                                },
+                            )
                         }
-
-                        SessionPanelKind.Works -> WorksPanelView(
-                            works = works,
-                            onCancel = { workId -> scope.launch { viewModel.cancelWork(workId) } },
-                            onResume = { workId, name -> scope.launch { viewModel.resumeWork(workId, name) } },
-                            onBashOutput = { workId -> viewModel.backgroundBashOutput(workId) },
-                        )
-
-                        SessionPanelKind.Subagents -> SubagentsPanelView(
-                            subagents = subagents,
-                            onOpen = { sub ->
-                                viewModel.openActorTranscript(
-                                    title = sub.name ?: sub.agentType,
-                                    sessionId = sub.childSessionId,
-                                )
-                            },
-                        )
                     }
                 }
             }
@@ -605,8 +626,16 @@ private fun ActivitySummaryRow(
                                 style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                                 color = BiuZText2,
                             )
-                            // 结果徽标点（左下角，web AgentResultBadge 同位）
-                            if (avatar.result != null) {
+                            // 结果徽标点（左下角，web AgentResultBadge 同位；parked 显示橙色点）
+                            if (avatar.parked) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .offset(x = (-1).dp, y = 1.dp)
+                                        .size(5.dp)
+                                        .background(BiuZOrange, CircleShape),
+                                )
+                            } else if (avatar.result != null) {
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
@@ -654,6 +683,17 @@ private fun ActivitySummaryRow(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = accentColor,
+                )
+            }
+            if (model.isRunningAny && model.failedCount > 0) {
+                Text(
+                    text = "· ✕ ${model.failedCount}",
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = BiuZRed,
                 )
             }
             if (model.ended.isNotEmpty() || model.running.isNotEmpty()) {
@@ -1022,8 +1062,16 @@ private fun HistoryCaption() {
 
 // MARK: 目标面板（goal 文本 + 暂停/继续；命令面 setGoalPaused → pauseGoal/resumeGoal）
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GoalPanelView(goal: RemoteGoalSummary, onTogglePause: () -> Unit, modifier: Modifier = Modifier) {
+fun GoalPanelView(
+    goal: RemoteGoalSummary,
+    onTogglePause: () -> Unit,
+    onEditGoal: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    var editing by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var draft by remember(goal.text) { androidx.compose.runtime.mutableStateOf(goal.text) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1041,6 +1089,16 @@ fun GoalPanelView(goal: RemoteGoalSummary, onTogglePause: () -> Unit, modifier: 
                 color = BiuZText,
             )
             Spacer(Modifier.weight(1f))
+            if (onEditGoal != null) {
+                PanelCapsuleButton(
+                    label = stringResource(R.string.goal_edit),
+                    onClick = {
+                        draft = goal.text
+                        editing = true
+                    },
+                    modifier = Modifier.testTag("05-goal-act-edit"),
+                )
+            }
             PanelCapsuleButton(
                 label = stringResource(if (goal.isPaused) R.string.goal_resume else R.string.goal_pause),
                 onClick = onTogglePause,
@@ -1051,6 +1109,39 @@ fun GoalPanelView(goal: RemoteGoalSummary, onTogglePause: () -> Unit, modifier: 
             text = goal.text,
             style = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
             color = BiuZText2,
+        )
+    }
+    if (editing && onEditGoal != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(text = stringResource(R.string.goal_edit_title)) },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth().testTag("05-goal-edit-input"),
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val trimmed = draft.trim()
+                        editing = false
+                        if (trimmed.isNotEmpty()) onEditGoal(trimmed)
+                    },
+                    enabled = draft.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("05-goal-edit-act-send"),
+                ) {
+                    Text(stringResource(R.string.goal_edit_send))
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { editing = false }) {
+                    Text(stringResource(R.string.chat_userselect_close))
+                }
+            },
         )
     }
 }
@@ -2043,7 +2134,11 @@ private fun WorkRow(
                     )
                 }
                 Text(
-                    text = work.statusText,
+                    text = if (work.parked) {
+                        stringResource(R.string.subagent_status_parked)
+                    } else {
+                        work.statusText
+                    },
                     style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                     color = BiuZText3,
                 )
@@ -2187,6 +2282,7 @@ private fun WorkRowButton(label: String, modifier: Modifier = Modifier, onClick:
 fun SubagentsPanelView(
     subagents: List<SubagentSessionSummary>,
     onOpen: (SubagentSessionSummary) -> Unit,
+    onStop: ((SubagentSessionSummary) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -2230,10 +2326,30 @@ fun SubagentsPanelView(
                     )
                 }
                 Text(text = "▸", fontSize = 10.sp, color = BiuZText3)
-                when (sub.status) {
-                    WorkflowStepStatus.running -> PanelSpinner(size = 11.dp, color = BiuZBlue)
-                    WorkflowStepStatus.failed -> Text(text = "✕", fontSize = 12.sp, color = BiuZRed)
+                when {
+                    sub.parked -> Text(
+                        text = stringResource(R.string.subagent_status_parked),
+                        style = TextStyle(fontSize = 10.sp),
+                        color = BiuZText3,
+                    )
+                    sub.status == WorkflowStepStatus.running -> PanelSpinner(size = 11.dp, color = BiuZBlue)
+                    sub.status == WorkflowStepStatus.failed -> Text(text = "✕", fontSize = 12.sp, color = BiuZRed)
                     else -> Text(text = "✓", fontSize = 12.sp, color = BiuZAccent)
+                }
+                if (onStop != null && sub.status == WorkflowStepStatus.running &&
+                    !sub.stopTaskId.isNullOrEmpty() && !sub.stopExecutionId.isNullOrEmpty()
+                ) {
+                    Text(
+                        text = stringResource(R.string.subagent_stop),
+                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = BiuZRed,
+                        modifier = Modifier
+                            .clip(BiuZRadius.small)
+                            .background(BiuZRedDim)
+                            .clickable { onStop(sub) }
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.tiny)
+                            .testTag("05-subagents-stop-${sub.id}"),
+                    )
                 }
             }
         }
@@ -2333,6 +2449,78 @@ fun ActorTranscriptSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LatestChangesCapsule(
+    changes: TurnFileChanges,
+    onClick: (() -> Unit)?,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .pressableScale(interactionSource)
+            .clip(RoundedCornerShape(999.dp))
+            .background(BiuZBgCard)
+            .border(1.dp, BiuZBorderStrong, RoundedCornerShape(999.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
+            .testTag("05-latest-changes-capsule"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+    ) {
+        Text(
+            text = stringResource(R.string.changes_files_count_fmt, changes.files),
+            style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            color = BiuZText2,
+        )
+        if (changes.reverted) {
+            Text(
+                text = stringResource(R.string.changes_reverted_badge),
+                style = TextStyle(fontSize = 10.sp),
+                color = BiuZText3,
+            )
+        } else if (changes.discontinuous) {
+            Text(
+                text = stringResource(R.string.change_summary_separate_edits),
+                style = TextStyle(fontSize = 10.sp),
+                color = BiuZText3,
+            )
+        } else {
+            if (changes.additions > 0) {
+                Text(
+                    text = "+${changes.additions}",
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = BiuZGreen,
+                )
+            }
+            if (changes.deletions > 0) {
+                Text(
+                    text = "-${changes.deletions}",
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = BiuZRed,
+                )
             }
         }
     }

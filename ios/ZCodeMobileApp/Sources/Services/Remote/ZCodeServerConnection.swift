@@ -437,9 +437,11 @@ final class ZCodeServerConnection {
                 builder.set("clientId", clientId)
                 builder.set("clientKind", "mobileApp") // transport.ts:73 预留值
                 builder.set("appVersion", appVersion)
+                var caps: [String: JSONValue] = ["workspaceHookReviewUi": .bool(true)]
                 if hello.capabilities["workflowRunDeltas"] == true {
-                    builder.set("capabilities", .object(["workflowRunDeltas": .bool(true)]))
+                    caps["workflowRunDeltas"] = .bool(true)
                 }
+                builder.set("capabilities", .object(caps))
             }
             _ = try await client.call("zcode-agent", "initializeConversationV4", clientHello, timeout: 5)
             progress.handshake.phase = .done
@@ -595,13 +597,27 @@ final class ZCodeServerConnection {
             var relayWorkspaces: [ServerWorkspaceInfo] = summary.workspaces
                 .filter { $0.canBridge }
                 .map(Self.workspaceInfo(from:))
-            if let activeEntry, !relayWorkspaces.contains(where: {
-                $0.path == (activeEntry.path ?? activeEntry.workspaceKey)
-            }) {
+            // active 工作区必须置首位（= 桥接目标 = 装配 Store 的那个 = 用户看到的那个）。
+            //
+            // 2026-11-27 根修「扫码成功后没有切换工作区」：原实现只在 active **不在可桥
+            // 列表**时才 insert(at: 0)；active 本身可桥（最常见情况）时它留在清单原序位置，
+            // 于是 `relayWorkspaces[0]` 可能是**别的**工作区 → 扫码连上后停在非桌面当前的
+            // 工作区。桥确实开在 activeWorkspaceKey 上（RelayChannelClient.openBridge 用它），
+            // 但 Store 装配与切换器都读 relayWorkspaces[0]，两处口径必须一致。
+            let activePath = activeEntry.map { $0.path ?? $0.workspaceKey }
+            if let activePath,
+               let activeIndex = relayWorkspaces.firstIndex(where: { $0.path == activePath }) {
+                if activeIndex > 0 {
+                    relayWorkspaces.insert(relayWorkspaces.remove(at: activeIndex), at: 0)
+                }
+            } else if let activeEntry {
+                // active 不可桥（web「不可桥不开桥」）：仍要出现在菜单首位并作为装配目标
+                // ——web resolveWebRemoteControlInitialWorkspaceSelection 的 canBridge=false
+                // 分支同语义（web-remote-control.ts:790-807）。
                 relayWorkspaces.insert(
                     ServerWorkspaceInfo(
-                        path: activeEntry.path ?? activeEntry.workspaceKey,
-                        label: server.displayName,
+                        path: activePath ?? summary.workspacePath,
+                        label: activeEntry.name ?? server.displayName,
                         workspaceIdentity: activeEntry.workspaceIdentity),
                     at: 0)
             }
@@ -686,9 +702,11 @@ final class ZCodeServerConnection {
                 builder.set("appVersion", appVersion)
                 // 单向宣告规则同 LAN 路：Host 宣告 workflowRunDeltas 才回显
                 //（transport.ts:72-83 .strict()，capabilities 键集封闭）
+                var caps: [String: JSONValue] = ["workspaceHookReviewUi": .bool(true)]
                 if hello.capabilities["workflowRunDeltas"] == true {
-                    builder.set("capabilities", .object(["workflowRunDeltas": .bool(true)]))
+                    caps["workflowRunDeltas"] = .bool(true)
                 }
+                builder.set("capabilities", .object(caps))
             }
             do {
                 _ = try await client.call("zcode-agent", "initializeConversationV4", clientHello, timeout: 5)
@@ -947,6 +965,11 @@ final class ZCodeServerConnection {
             subscription.cancel()
         }
         conversationFrameStreams.removeAll()
+        // 跨区 sessions-index 帧流记账同口径作废（残留会让重连后 ensure 幂等重挂失效）
+        for (_, subscription) in foreignSessionsIndexStreams {
+            subscription.cancel()
+        }
+        foreignSessionsIndexStreams.removeAll()
         let configTopic = workspaceConfigTopicPath
         let configSubscriptionId = workspaceConfigSubscriptionId
         workspaceConfigTopicPath = nil
@@ -1032,6 +1055,46 @@ final class ZCodeServerConnection {
             })
         conversationFrameStreams[streamKey] = subscription
         log(.ok, "conversation 帧流已挂 · \(streamKey)")
+    }
+
+    /// 跨工作区 sessions-index 帧流记账（key = workspaceKey = identity || path）。
+    private var foreignSessionsIndexStreams: [String: EventSubscription] = [:]
+
+    /// 确保指定 **跨工作区** sessions-index 帧流已注册（幂等；2026-11-26「桌面两会话
+    /// 进行中 App 只有一个转圈」根修的帧面）。桌面 dynamic 事件按 resolveWorkspaceKey =
+    /// identity || path 分 emitter 派发（zcodeAgentService.ts:1568-1596）——连接区单路
+    /// onDynamicSessionsIndexFrame eventListen（subscribeFrameStreams）收不到其它项目
+    /// 的帧；web 侧栏逐 scope 订阅（useWorkspaceSessionsIndexItems + sessionsIndexRegistry
+    /// 引用计数）同款形态。帧经 routeFrame 按 `topic`（"sessions-index/<workspaceKey>"）
+    /// 分流——Store 的 setFrameHandler(topic:) 须先于本调用注册（§5-3）；
+    /// assemblerKey = "sessions/<streamKey>" 分片账本独立（连接区 sessions 账本不跨流混用）。
+    func ensureForeignSessionsIndexStream(
+        workspacePath: String, workspaceIdentity: String? = nil, topic: String
+    ) async {
+        guard let client, isActive, !workspacePath.isEmpty else { return }
+        let streamKey = workspaceIdentity?.isEmpty == false ? workspaceIdentity! : workspacePath
+        guard foreignSessionsIndexStreams[streamKey] == nil else { return }
+        let arg = RPCValue.jsonObject { builder in
+            builder.set("workspacePath", workspacePath)
+            if let workspaceIdentity, !workspaceIdentity.isEmpty {
+                builder.set("workspaceIdentity", workspaceIdentity)
+            }
+        }
+        let subscription = await client.listen(
+            "zcode-agent", "onDynamicSessionsIndexFrame", arg,
+            handler: { [weak self] payload in
+                self?.routeFrame(payload, assemblerKey: "sessions/\(streamKey)", handlerKey: topic)
+            },
+            onError: { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.log(.error, "跨区 sessions-index 帧流 EventError · \(streamKey) · \(error.message)")
+                    // 服务端已终结该订阅；清记账使下次 conversations() 幂等重挂
+                    self.foreignSessionsIndexStreams.removeValue(forKey: streamKey)
+                }
+            })
+        foreignSessionsIndexStreams[streamKey] = subscription
+        log(.ok, "跨区 sessions-index 帧流已挂 · \(streamKey)")
     }
 
     /// workspace 级下行帧流：三个 dynamic 事件共用通知面，按 topic 前缀分流；

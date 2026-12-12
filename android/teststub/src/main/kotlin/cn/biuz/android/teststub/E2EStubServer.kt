@@ -1458,6 +1458,19 @@ class E2EStubServer(
     @Volatile
     var relayPassHash: String = "stub-relay-pass-hash"
 
+    /**
+     * 注水：`workspace-list-response.activeWorkspaceKey`（null = 用 [workspacePath]）。
+     *
+     * 2026-11-27 用途：多工作区排序门——桌面当前打开的工作区（active）**不在清单首位**
+     * 时，客户端必须把它提到 `workspaces[0]`（否则扫码连上后停在别的工作区）。
+     */
+    @Volatile
+    var relayActiveWorkspaceKey: String? = null
+
+    /** 注水：`workspace-list-response.workspaces[]` 原序清单（null = 单工作区默认形态）。 */
+    @Volatile
+    var relayWorkspaceEntries: List<JSONValue>? = null
+
     /** 终态注水：auth_response 恒回 error 帧 AUTH_FAILED（客户端终态粘滞用例面）。 */
     @Volatile
     var relayFailAuth: Boolean = false
@@ -1634,10 +1647,10 @@ class E2EStubServer(
                     "zcode_type" to JSONValue.Str("workspace-list-response"),
                     "requestId" to payload["requestId"],
                     "result" to stubObj(
-                        "activeWorkspaceKey" to JSONValue.Str(workspacePath),
+                        "activeWorkspaceKey" to JSONValue.Str(relayActiveWorkspaceKey ?: workspacePath),
                         // 桌面当前无活动任务（web 形态：键可缺席/为 null）
                         "workspaces" to JSONValue.Arr(
-                            listOf(
+                            relayWorkspaceEntries ?: listOf(
                                 stubObj(
                                     "workspaceKey" to JSONValue.Str(workspacePath),
                                     "path" to JSONValue.Str(workspacePath),

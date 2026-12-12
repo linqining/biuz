@@ -3,6 +3,7 @@ package cn.biuz.android.app.ui.chat
 import cn.biuz.android.protocol.ChatMessage
 import cn.biuz.android.protocol.MessageRole
 import cn.biuz.android.protocol.MessageStatus
+import cn.biuz.android.protocol.TurnWorkStatus
 
 /**
  * 回合分组（web `v4/conversationTurnRenderUnits.ts` + `conversationAssistantWorkItems.ts`
@@ -67,6 +68,29 @@ object TurnGrouping {
     const val LOOSE_KEY = "turn-loose"
 
     /** 消息 → 回合单元（输入序稳定；turnIndex < 0 的散行归尾单元）。 */
+    /**
+     * 该消息是否是所在回合的**最后一条** assistantText（web `item.latest` 同义）。
+     *
+     * 【实证·上游仓 ConversationTurnGroup.tsx:781 `hideAssistantActions={!item.latest}`】
+     * **一轮对用户是一个回复**，赞/踩/Fork 只挂轮尾段。2026-11-28 用户「多出几个点赞的
+     * 行」——两端此前逐条都渲染。
+     *
+     * 纯函数（单测直测）：从 index 往后看，遇 user 行 = 本轮结束（true），
+     * 遇下一个 assistantText = 非轮尾（false）。
+     */
+    fun isLatestAssistantText(messages: List<ChatMessage>, index: Int): Boolean {
+        if (index !in messages.indices) return false
+        if (messages[index].rowKind != "assistantText") return false
+        var cursor = index + 1
+        while (cursor < messages.size) {
+            val next = messages[cursor]
+            if (next.role == MessageRole.user) return true
+            if (next.rowKind == "assistantText") return false
+            cursor += 1
+        }
+        return true
+    }
+
     fun group(messages: List<ChatMessage>): List<TurnUnit> {
         val ordered = LinkedHashMap<Int, MutableList<ChatMessage>>()
         val loose = ArrayList<ChatMessage>()
@@ -81,7 +105,9 @@ object TurnGrouping {
         for ((index, items) in ordered) {
             val users = items.filter { it.role == MessageRole.user }
             val work = items.filter { it.role != MessageRole.user }
-            val running = items.any { it.status == MessageStatus.streaming }
+            val running = items.any {
+                it.status == MessageStatus.streaming || it.turnWork?.state == TurnWorkStatus.State.Running
+            }
             out.add(
                 TurnUnit(
                     key = "turn-$index",

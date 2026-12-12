@@ -51,6 +51,8 @@ data class SubagentRow(
     val projectPath: String? = null,
     val systemPrompt: String? = null,
     val injectAgentsMd: Boolean? = null,
+    /** 内置 agent 是否设为「跟随主模型」（v4.2.0 subagents-types.ts:77，与 modelSelectionOverride 互斥） */
+    val inheritParentModel: Boolean? = null,
     val raw: JSONValue? = null,
 ) {
     val toolsCount: Int get() = tools?.size ?: 0
@@ -273,18 +275,23 @@ data class ModelSelectionOverride(
 
 /**
  * 内建子代理模型覆盖（写面波次⑤，gate 已放行；web SubagentsSection.tsx:1607-1610
- * 同参）：`subagents.setBuiltInModelOverride {agentName, modelSelection?}`——
- * agentName ∈ general-purpose|Explore（BuiltInSubagentName）；modelSelection
- * 缺省（null）= 清除覆盖继承默认。返回 null=成功；非 null=可上屏错误文案。
+ * 同参）：`subagents.setBuiltInModelOverride {agentName, modelSelection?, inheritParentModel?}`——
+ * agentName ∈ general-purpose|Explore（BuiltInSubagentName）；[inheritParentModel]=true 表示
+ * 「跟随主模型」，与 modelSelection 互斥；两者都缺省表示「默认」。返回 null=成功；非 null=错误文案。
  */
 suspend fun AppSession.setBuiltInModelOverride(
     agentName: String,
     modelSelection: ModelSelectionOverride?,
+    inheritParentModel: Boolean = false,
 ): String? {
     if (!isConnected) return "未连接桌面端"
     val fields = LinkedHashMap<String, JSONValue>()
     fields["agentName"] = JSONValue.Str(agentName)
-    modelSelection?.let { fields["modelSelection"] = it.toJson() }
+    if (inheritParentModel) {
+        fields["inheritParentModel"] = JSONValue.Bool(true)
+    } else {
+        modelSelection?.let { fields["modelSelection"] = it.toJson() }
+    }
     return try {
         connection.call("subagents", "setBuiltInModelOverride", RPCValue.json(JSONValue.Obj(fields)))
         null
@@ -339,6 +346,7 @@ fun parseSubagent(json: JSONValue): SubagentRow? {
         projectPath = d["projectPath"]?.stringValue,
         systemPrompt = d["systemPrompt"]?.stringValue,
         injectAgentsMd = d["injectAgentsMd"]?.boolValue,
+        inheritParentModel = d["inheritParentModel"]?.boolValue,
         raw = json,
     )
 }

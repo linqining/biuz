@@ -8,17 +8,20 @@ final class DiffViewModel {
         case workspaceUnstaged
         case workspaceStaged
         case session
+        case branch
         var id: String { rawValue }
         var label: String {
             switch self {
             case .workspaceUnstaged: return String(localized: "未暂存")
             case .workspaceStaged: return String(localized: "已暂存")
             case .session: return String(localized: "本次会话")
+            case .branch: return String(localized: "分支对比")
             }
         }
     }
 
     var files: [DiffFile] = []
+    var branchComparisonLabel: String? = nil
     var expanded: Set<String> = []
     var isLoading = true
     var source: DiffSource = .workspaceUnstaged
@@ -66,6 +69,15 @@ final class DiffViewModel {
             }
             hasMoreChanges = false
             return await store.sessionDiffFiles(sessionId: sessionId)
+        case .branch:
+            guard store.isRemote else {
+                hasMoreChanges = false
+                return []
+            }
+            hasMoreChanges = false
+            let files = await store.diffFiles(sourceId: "branch")
+            branchComparisonLabel = await store.branchComparisonLabel()
+            return files
         }
     }
 
@@ -75,6 +87,7 @@ final class DiffViewModel {
         case .workspaceUnstaged: return "unstaged"
         case .workspaceStaged: return "staged"
         case .session: return "session"
+        case .branch: return "branch"
         }
     }
 
@@ -184,15 +197,15 @@ struct DiffFileCardView: View {
                 .font(.system(size: 12))
                 .foregroundColor(T.codeLab)
             Text(file.path)
-                .font(T.mono(11.5))
+                .font(T.mono(12))
                 .foregroundColor(T.text)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("+\(file.added)")
-                .font(T.mono(10.5))
+                .font(T.mono(11))
                 .foregroundColor(T.add)
             Text("-\(file.removed)")
-                .font(T.mono(10.5))
+                .font(T.mono(11))
                 .foregroundColor(T.del)
             Menu {
                 Button(role: .destructive) {
@@ -349,11 +362,11 @@ struct DiffLineRowView: View {
         let colors = rowColors
         HStack(alignment: .firstTextBaseline, spacing: T.sp2) {
             Text(line.oldNumber.map(String.init) ?? "")
-                .font(T.mono(10.5))
+                .font(T.mono(11))
                 .foregroundColor(T.text3)
                 .frame(width: 32, alignment: .trailing)
             Text(line.newNumber.map(String.init) ?? "")
-                .font(T.mono(10.5))
+                .font(T.mono(11))
                 .foregroundColor(T.text3)
                 .frame(width: 32, alignment: .trailing)
             Text(line.text)
@@ -423,7 +436,7 @@ struct CommitGraphPage: View {
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
                                     Text(commit.when)
-                                        .font(T.font(10.5))
+                                        .font(T.font(11))
                                         .foregroundColor(T.text3)
                                 }
                                 HStack(spacing: T.sp2) {
@@ -431,7 +444,7 @@ struct CommitGraphPage: View {
                                         .font(T.mono(10))
                                         .foregroundColor(T.codeLab)
                                     Text(commit.author)
-                                        .font(T.font(10.5))
+                                        .font(T.font(11))
                                         .foregroundColor(T.text3)
                                         .lineLimit(1)
                                     Spacer(minLength: 0)

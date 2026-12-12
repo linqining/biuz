@@ -86,11 +86,19 @@ private fun cmdHistoryRecord(context: Context, workspacePath: String?, scope: St
     prefs.edit().putString(key, updated.joinToString("\n") { "${it.first}|${it.second}" }).apply()
 }
 
+private fun cmdHistoryClear(context: Context, workspacePath: String?) {
+    context.getSharedPreferences("zcode.command.center.v1", Context.MODE_PRIVATE)
+        .edit()
+        .remove(cmdHistoryKey(workspacePath))
+        .apply()
+}
+
 @Composable
 fun CommandCenterScreen(
     session: AppSession,
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
+    onOpenFile: (cn.biuz.android.protocol.FileNode) -> Unit = {},
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -107,18 +115,36 @@ fun CommandCenterScreen(
 
     LaunchedEffect(query, activeScope, surface.epoch) {
         val trimmed = query.trim()
+        val conversationStore = surface.conversation
+        val fileStore = surface.file
+        val wantSessions = activeScope == "all" || activeScope == "conversations"
+        val wantFiles = activeScope == "all" || activeScope == "files"
         if (trimmed.isEmpty()) {
-            sessions = emptyList()
-            files = emptyList()
+            searching = true
+            sessions = if (wantSessions) {
+                runCatching { conversationStore.conversations().take(12) }.getOrDefault(emptyList())
+            } else emptyList()
+            files = if (wantFiles) {
+                val searched = runCatching { fileStore.searchFiles("", limit = 15) }.getOrDefault(emptyList())
+                if (searched.isNotEmpty()) searched else {
+                    val tree = runCatching { fileStore.fileTree() }.getOrDefault(emptyList())
+                    val flat = ArrayList<cn.biuz.android.protocol.FileNode>()
+                    fun walk(list: List<cn.biuz.android.protocol.FileNode>) {
+                        for (n in list) {
+                            if (!n.isDirectory) flat.add(n)
+                            n.children?.let(::walk)
+                            if (flat.size >= 15) return
+                        }
+                    }
+                    walk(tree)
+                    flat
+                }
+            } else emptyList()
             searching = false
             return@LaunchedEffect
         }
         searching = true
         delay(400) // web 防抖同款窗
-        val conversationStore = surface.conversation
-        val fileStore = surface.file
-        val wantSessions = activeScope == "all" || activeScope == "conversations"
-        val wantFiles = activeScope == "all" || activeScope == "files"
         val s = if (wantSessions) {
             runCatching { conversationStore.searchSessions(trimmed) }.getOrDefault(emptyList())
         } else emptyList()
@@ -220,6 +246,20 @@ fun CommandCenterScreen(
                             .testTag("38-history"),
                     )
                 }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = "清空",
+                    fontSize = 11.sp,
+                    color = BiuZText3,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            cmdHistoryClear(context, wsPath)
+                            history = emptyList()
+                        }
+                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
+                        .testTag("38-history-clear"),
+                )
             }
         }
 
@@ -231,9 +271,7 @@ fun CommandCenterScreen(
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
             val trimmed = query.trim()
-            if (trimmed.isEmpty()) {
-                // 空态不加伪段
-            } else if (searching) {
+            if (searching) {
                 item(key = "38-searching") {
                     CircularProgressIndicator(
                         modifier = Modifier.size(20.dp).testTag("38-searching"),
@@ -258,7 +296,10 @@ fun CommandCenterScreen(
                                     .clip(BiuZRadius.small)
                                     .background(BiuZBgCard)
                                     .clickable {
-                                        cmdHistoryRecord(context, wsPath, activeScope, trimmed)
+                                        if (trimmed.isNotEmpty()) {
+                                            cmdHistoryRecord(context, wsPath, activeScope, trimmed)
+                                            history = cmdHistoryRead(context, wsPath)
+                                        }
                                         onOpenChat(hit.id)
                                     }
                                     .padding(BiuZSpacing.sm)
@@ -295,7 +336,11 @@ fun CommandCenterScreen(
                                     .clip(BiuZRadius.small)
                                     .background(BiuZBgCard)
                                     .clickable {
-                                        cmdHistoryRecord(context, wsPath, activeScope, trimmed)
+                                        if (trimmed.isNotEmpty()) {
+                                            cmdHistoryRecord(context, wsPath, activeScope, trimmed)
+                                            history = cmdHistoryRead(context, wsPath)
+                                        }
+                                        onOpenFile(hit)
                                     }
                                     .padding(BiuZSpacing.sm)
                                     .testTag("38-hit-file-${hit.id}"),

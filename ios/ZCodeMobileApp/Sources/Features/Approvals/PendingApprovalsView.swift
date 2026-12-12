@@ -43,7 +43,7 @@ final class ApprovalSessionModel: InteractionDeciding {
     init(store: ConversationStore, conversation: Conversation) {
         self.store = store
         self.conversationID = conversation.id
-        self.title = conversation.title
+        self.title = conversation.displayTitle
     }
 
     /// 展开该会话（唯一订阅入口）：messages(in:) 幂等触发 subscribeConversationV4
@@ -153,11 +153,16 @@ final class ApprovalSessionModel: InteractionDeciding {
     }
 
     @discardableResult
-    func decidePlan(_ interaction: RemotePendingInteraction, action: String) async -> String? {
+    func decidePlan(_ interaction: RemotePendingInteraction, action: String, feedback: String? = nil) async -> String? {
+        var answer: [String: JSONValue] = ["action": .string(action)]
+        if let feedback = feedback?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !feedback.isEmpty {
+            answer["freeText"] = .string(feedback)
+        }
         let ack = await store.resolveInteractionRaw(
             conversationID,
             interactionId: interaction.id,
-            answer: .object(["action": .string(action)]))
+            answer: .object(answer))
         beginStampIfAuthoritative(interaction, ack: ack, approved: action == "accept")
         await refreshPendingInteractions()
         return Self.controlFeedback(ack, verb: "计划决议")
@@ -316,18 +321,29 @@ struct PendingApprovalsView: View {
     }
 
     private var list: some View {
-        List {
-            ForEach(Array(pendingConversations.enumerated()), id: \.element.id) { index, conversation in
-                Section {
-                    if index < Self.inlineLimit {
-                        sessionSection(conversation)
-                    } else {
-                        summaryRow(conversation)
+        ScrollView {
+            LazyVStack(spacing: T.sp3) {
+                ForEach(Array(pendingConversations.enumerated()), id: \.element.id) { index, conversation in
+                    VStack(alignment: .leading, spacing: T.sp2) {
+                        if index < Self.inlineLimit {
+                            sessionSection(conversation)
+                        } else {
+                            summaryRow(conversation)
+                        }
                     }
+                    .padding(.horizontal, T.sp3)
+                    .padding(.vertical, T.sp2)
+                    .background(T.bgCard)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: T.rM)
+                            .stroke(T.border, lineWidth: 1)
+                    )
                 }
             }
+            .padding(.horizontal, T.sp4)
+            .padding(.vertical, T.sp3)
         }
-        .listStyle(.insetGrouped)
         .scrollIndicators(.hidden)
     }
 
@@ -344,12 +360,12 @@ struct PendingApprovalsView: View {
                     .font(.system(size: 14))
                     .foregroundColor(T.seal)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(conversation.title)
+                    Text(conversation.displayTitle)
                         .font(T.font(14, .semibold))
                         .foregroundColor(T.text)
                         .lineLimit(1)
                     Text(expandSubtitle(conversation))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
                 Spacer(minLength: 0)
@@ -387,7 +403,7 @@ struct PendingApprovalsView: View {
                 Text(model.loadSlow
                     ? String(localized: "详情加载较慢（桌面忙）…")
                     : String(localized: "正在载入待批详情…"))
-                    .font(T.font(11.5))
+                    .font(T.font(12))
                     .foregroundColor(T.text3)
                 Spacer(minLength: 0)
                 // 出口常显：这是从会话来的条目，随时可跳过去看完整上下文
@@ -395,7 +411,7 @@ struct PendingApprovalsView: View {
                     router.openChatFromApprovals(conversationID: conversation.id)
                 } label: {
                     Text(String(localized: "在会话中查看"))
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(T.seal)
                         .frame(minHeight: 32)
                 }
@@ -423,6 +439,8 @@ struct PendingApprovalsView: View {
                         })
                 } else if interaction.isUserInput {
                     UserInputInteractionCard(viewModel: model, interaction: interaction)
+                } else if interaction.isPluginInstall {
+                    PluginInstallInteractionCard(viewModel: model, interaction: interaction)
                 } else if interaction.isPermission
                             || interaction.kind.lowercased().contains("escalation") {
                     ApprovalInteractionCard(viewModel: model, interaction: interaction)
@@ -437,7 +455,7 @@ struct PendingApprovalsView: View {
         }
         if let snoozeFeedback = model.snoozeFeedback {
             Text(snoozeFeedback)
-                .font(T.font(10.5))
+                .font(T.font(11))
                 .foregroundColor(T.orange)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("09-approval-snooze-hint-\(conversation.id)")
@@ -454,12 +472,12 @@ struct PendingApprovalsView: View {
                     .font(.system(size: 14))
                     .foregroundColor(T.seal)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(conversation.title)
+                    Text(conversation.displayTitle)
                         .font(T.font(14, .semibold))
                         .foregroundColor(T.text)
                         .lineLimit(1)
                     Text(String(localized: "等待确认 · 在会话中处理"))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
                 Spacer(minLength: 0)

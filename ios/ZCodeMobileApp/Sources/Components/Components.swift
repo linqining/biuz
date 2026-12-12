@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - 状态胶囊：22px 高、11px/600、999 圆角、6px 状态点
 
@@ -101,7 +102,7 @@ struct PrimaryButton: View {
                 .background(sealStyle ? T.seal : T.accent)
                 .clipShape(RoundedRectangle(cornerRadius: T.rM))
         }
-        .buttonStyle(PressableButtonStyle())
+        .buttonStyle(PressableButtonStyle(ctaHaptic: true))
         .accessibilityIdentifier(identifier)
     }
 }
@@ -124,12 +125,27 @@ struct TextActionButton: View {
     }
 }
 
+/// 按压实动效（对齐 brand/seal/motion-spec 与 Android Motion.kt）：
+/// 90ms 按下 / 140ms 回弹，scale 0.96 压实、无透明度闪烁、cubic-bezier(0.22, 0.68, 0.32, 1)；
+/// 遵循系统减弱动态效果；仅主 CTA 开启按下轻击触觉。
 struct PressableButtonStyle: ButtonStyle {
+    var ctaHaptic: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(
+                reduceMotion
+                    ? nil
+                    : .timingCurve(0.22, 0.68, 0.32, 1, duration: configuration.isPressed ? 0.09 : 0.14),
+                value: configuration.isPressed
+            )
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed && ctaHaptic {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
+            }
     }
 }
 
@@ -199,7 +215,7 @@ struct EmptyStateView: View {
                 .font(T.font(14, .bold))
                 .foregroundColor(T.text)
             Text(detail)
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(T.text3)
                 .multilineTextAlignment(.center)
             if let cta {
@@ -224,15 +240,19 @@ struct EmptyStateView: View {
 struct CenterLoadingView: View {
     let text: LocalizedStringKey
     var identifier: String = "loading-center"
+    /// 最小高度（默认 240 供卡内嵌用；全屏态传 nil 让容器决定——用户 2026-11-29
+    /// 「正在同步会话改成全屏」：240 会把纸底压成中间一条，上下露出系统白）
+    var minHeight: CGFloat? = 240
 
     var body: some View {
         VStack(spacing: T.sp3) {
             SpinnerView(size: 28)
             Text(text)
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(T.text3)
         }
-        .frame(maxWidth: .infinity, minHeight: 240)
+        .frame(maxWidth: .infinity, maxHeight: minHeight == nil ? .infinity : nil)
+        .frame(minHeight: minHeight)
         .accessibilityIdentifier(identifier)
     }
 }

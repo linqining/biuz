@@ -104,8 +104,10 @@ fun DesktopSettingsScreen(
             // 展示顺序 = keyNameRes 声明顺序（mapOf 保插入序）：通用 → 终端网络 → 浏览器
             // → Agent → 工具分组 → 归档套餐。表外键排最后（理论上不会出现——上面已过滤）
             val order = keyNameRes.keys.withIndex().associate { (i, k) -> k to i }
-            rows = session.loadDesktopSettings()
-                .filter { it.key in keyNameRes }
+            val fetched = session.loadDesktopSettings()
+            val hasLocalePreference = fetched.any { it.key == "localePreference" }
+            rows = fetched
+                .filter { it.key in keyNameRes && !(it.key == "locale" && hasLocalePreference) }
                 .sortedWith(compareBy({ order[it.key] ?: Int.MAX_VALUE }, { it.key }))
         } catch (e: DesktopSettingsError.NotConnected) {
             notConnected = true

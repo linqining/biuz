@@ -55,6 +55,8 @@ internal data class ActivitySummaryModel(
     val result: ActivityResult = ActivityResult.Completed,
     /** 计数：运行数 > 0 报运行数；否则失败数 > 0 报失败数；否则完成数（null 表示未知）。 */
     val count: Int? = null,
+    /** v4.2.0 失败数（用于运行中/已完成同时展示 `· ! N`）。 */
+    val failedCount: Int = 0,
     /** 已完成总数是否确定（false = completedActivityCount 为 null，UI 显示省略而非 0）。 */
     val countKnown: Boolean = true,
     /** 是否有可展开的历史目录入口（web hasSubagentDirectory / hasWorkflowDirectory）。 */
@@ -85,6 +87,7 @@ internal data class ActivityAvatarItem(
     val name: String,
     val status: AvatarStatus,
     val result: ActivityResult?,
+    val parked: Boolean = false,
 ) {
     enum class AvatarStatus { Running, Done, Failed }
 
@@ -115,6 +118,7 @@ internal fun buildActivitySummaryModel(
     endedSubagentCount: Int = 0,
     endedWorkflowRunCount: Int = 0,
     hasDirectoryTargets: Boolean = false,
+    avatarDismissed: cn.biuz.android.protocol.ActivitySummaryDismissed? = null,
 ): ActivitySummaryModel {
     // ① 工作流 actor 的 child 不重复计入独立子代理（web :1044-1049 workflowChildren）
     val workflowChildren = workflowRuns
@@ -134,9 +138,12 @@ internal fun buildActivitySummaryModel(
     val endedRuns = workflowRuns.filter { run ->
         !run.isLive && dismissed?.workflowRunIds?.contains(run.id) != true
     }
+    // v4.2.0 ConversationStatusPanel:1117 endedWorks 使用 activityAvatarDismissed；
+    // 旧桌面不发 activityAvatarDismissed 时回退 dismissed 保旧语义。
+    val worksBoundary = avatarDismissed ?: dismissed
     val endedWorks = backgroundWorks.filter { work ->
         work.kind == "bash" && !work.isRunning &&
-            dismissed?.workIds?.contains(work.workId) != true
+            worksBoundary?.workIds?.contains(work.workId) != true
     }
     val runningBash = backgroundWorks.filter { it.isRunning && it.kind == "bash" }
     val runningRuns = workflowRuns.filter { it.isLive }
@@ -239,21 +246,39 @@ internal fun buildActivitySummaryModel(
         }
     }
 
-    // ④ 计数与总结果（web :1274-1301）
-    val failedCount = ended.count { it.result == ActivityResult.Failed }
+    // ④ 计数与总结果（v4.2.0 ConversationStatusPanel.tsx:1437-1478：数字和头像共用 activityAvatarDismissed）
+    val countBoundary = avatarDismissed
+    val countedAgents = subagentProjection?.ended.orEmpty().filter { agent ->
+        agent.childSessionId !in workflowChildren &&
+            (
+                countBoundary?.subagentIds?.contains(agent.childSessionId) != true ||
+                    (agent.endedAt ?: 0) > (countBoundary.at ?: 0)
+                )
+    }
+    val countedRuns = workflowRuns.filter { run ->
+        countBoundary?.workflowRunIds?.contains(run.id) != true
+    }
+    val countedWorks = backgroundWorks.filter { work ->
+        work.kind == "bash" && countBoundary?.workIds?.contains(work.workId) != true
+    }
+    val failedCount =
+        countedAgents.count { it.status == "failed" } +
+            countedRuns.count { it.rawStatus == "errored" } +
+            countedWorks.count { it.rawStatus == "failed" }
+    val stoppedCount = ended.count { it.result == ActivityResult.Stopped }
     // 只统计「待投递」的 bash 为已完成（resultPending = 完成待投递；web :1276）
-    val completedBashCount = endedWorks.count { it.rawStatus == "resultPending" }
+    val completedBashCount = (if (avatarDismissed != null) countedWorks else endedWorks)
+        .count { it.rawStatus == "resultPending" }
     val previewCompletedCount =
-        workflowRuns.count { it.rawStatus == "completed" } +
-            subagentProjection?.ended.orEmpty()
-                .count { it.status == "success" && it.childSessionId !in workflowChildren }
+        countedRuns.count { it.rawStatus == "completed" } +
+            countedAgents.count { it.status == "success" }
     // null（读失败）才回退 preview；undefined（旧桌面）也走 preview（web :1282-1287）
     val completedCount = completedBashCount + (completedActivityCount ?: previewCompletedCount)
     val countKnown = completedActivityCount != null
     val hasCompletedResult = completedCount > 0
     val result = when {
         failedCount > 0 -> ActivityResult.Failed
-        !hasCompletedResult && ended.any { it.result == ActivityResult.Stopped } ->
+        !hasCompletedResult && stoppedCount > 0 ->
             ActivityResult.Stopped
         else -> ActivityResult.Completed
     }
@@ -269,7 +294,7 @@ internal fun buildActivitySummaryModel(
     val hasWorkflowDirectory = hasDirectoryTargets &&
         (dismissed?.workflowRunIds?.isNotEmpty() == true) && endedWorkflowRunCount > 0
 
-    // ⑥ 头像组（web :1304-1400 简化：运行中的子代理 + 成功结束的子代理）
+    // ⑥ 头像组（web v4.2.0 :1506-1535：运行中的子代理 + 未被 activityAvatarDismissed 忽略的成功项）
     val avatarAgents = buildList {
         runningSubagents.forEach {
             add(
@@ -278,12 +303,17 @@ internal fun buildActivitySummaryModel(
                     name = it.subagentType,
                     status = ActivityAvatarItem.AvatarStatus.Running,
                     result = null,
+                    parked = it.parked,
                 ),
             )
         }
         if (running.isNotEmpty() || result == ActivityResult.Completed) {
             subagentProjection?.ended.orEmpty()
-                .filter { it.status == "success" && it.childSessionId !in workflowChildren }
+                .filter {
+                    it.status == "success" &&
+                        it.childSessionId !in workflowChildren &&
+                        avatarDismissed?.subagentIds?.contains(it.childSessionId) != true
+                }
                 .forEach {
                     add(
                         ActivityAvatarItem(
@@ -326,6 +356,7 @@ internal fun buildActivitySummaryModel(
         ended = ended,
         result = result,
         count = count,
+        failedCount = failedCount,
         countKnown = countKnown,
         hasSubagentDirectory = hasSubagentDirectory,
         hasWorkflowDirectory = hasWorkflowDirectory,

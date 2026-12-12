@@ -179,14 +179,20 @@ extension ZCodeServerConnection {
     }
 
     /// 内建子代理模型覆盖（写面波次⑤，gate 已放行；web SubagentsSection.tsx:1607-1610
-    /// 同参 {agentName, modelSelection?}；modelSelection nil=继承默认）。
+    /// 同参 {agentName, modelSelection?, inheritParentModel?}；v4.2.0 新增「跟随主模型」）。
     func setBuiltInModelOverride(
-        agentName: String, modelSelection: ModelSelectionOverride?
+        agentName: String,
+        modelSelection: ModelSelectionOverride?,
+        inheritParentModel: Bool = false
     ) async -> String? {
         guard isActive else { return String(localized: "未连接桌面端") }
         var builder = JSONObjectBuilder()
         builder.set("agentName", agentName)
-        if let modelSelection { builder.set("modelSelection", overrideJson(modelSelection)) }
+        if inheritParentModel {
+            builder.set("inheritParentModel", true)
+        } else if let modelSelection {
+            builder.set("modelSelection", overrideJson(modelSelection))
+        }
         do {
             _ = try await call("subagents", "setBuiltInModelOverride", .json(.object(builder.fields)))
             return nil
@@ -314,6 +320,7 @@ enum RemoteSettingsParsers {
                 projectPath: d["projectPath"]?.stringValue,
                 systemPrompt: d["systemPrompt"]?.stringValue,
                 injectAgentsMd: d["injectAgentsMd"]?.boolValue,
+                inheritParentModel: d["inheritParentModel"]?.boolValue,
                 raw: item)
         }
     }
@@ -470,7 +477,7 @@ struct HooksPage: View {
             VStack(alignment: .leading, spacing: T.sp2) {
                 if let actionNotice {
                     Text(actionNotice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(actionNoticeIsError ? T.red : T.accentText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("24-action-notice")
@@ -577,7 +584,7 @@ struct HooksPage: View {
             }
             if !hook.command.isEmpty {
                 Text(hook.command)
-                    .font(T.mono(10.5))
+                    .font(T.mono(11))
                     .foregroundColor(T.text3)
                     .lineLimit(2)
             }
@@ -650,6 +657,7 @@ struct SubagentEntry: Equatable {
     var projectPath: String?
     var systemPrompt: String?
     var injectAgentsMd: Bool?
+    var inheritParentModel: Bool?
     var raw: JSONValue?
 
     var toolsAll: Bool { tools == nil }
@@ -816,7 +824,7 @@ struct SubagentsPage: View {
             VStack(alignment: .leading, spacing: T.sp2) {
                 if let actionNotice {
                     Text(actionNotice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(actionNoticeIsError ? T.red : T.accentText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("26-action-notice")
@@ -1110,7 +1118,7 @@ struct SubagentOverrideSheet: View {
                         save(nil)
                     } label: {
                         HStack {
-                            Text(String(localized: "继承默认"))
+                            Text(isBuiltIn ? String(localized: "默认") : String(localized: "继承默认"))
                             Spacer()
                             if pickedModel == nil && !saving {
                                 Image(systemName: "checkmark")
@@ -1120,6 +1128,18 @@ struct SubagentOverrideSheet: View {
                     }
                     .disabled(saving)
                     .accessibilityIdentifier("26-model-inherit")
+                    if isBuiltIn {
+                        Button {
+                            save(nil, inheritParentModel: true)
+                        } label: {
+                            HStack {
+                                Text(String(localized: "跟随主模型"))
+                                Spacer()
+                            }
+                        }
+                        .disabled(saving)
+                        .accessibilityIdentifier("26-model-follow-main")
+                    }
                     if catalog == nil {
                         HStack {
                             ProgressView().scaleEffect(0.8)
@@ -1197,21 +1217,27 @@ struct SubagentOverrideSheet: View {
         catalog?.modelProviders[model] ?? catalog?.activeProviderId ?? "glm"
     }
 
-    private func save(_ override: ModelSelectionOverride?) {
+    private func save(_ override: ModelSelectionOverride?, inheritParentModel: Bool = false) {
         saving = true
         Task {
             let error: String?
             if isBuiltIn {
                 error = await session.connection.setBuiltInModelOverride(
-                    agentName: agentKey, modelSelection: override)
+                    agentName: agentKey, modelSelection: override,
+                    inheritParentModel: inheritParentModel)
             } else {
                 error = await session.connection.setPluginAgentModelOverride(
                     agentId: agentKey, modelSelection: override)
             }
             saving = false
-            let message = override == nil
-                ? String(localized: "已恢复继承默认")
-                : String(format: String(localized: "已设置 %@"), override?.pickerValue ?? "")
+            let message: String
+            if inheritParentModel {
+                message = String(localized: "已设为跟随主模型")
+            } else if let override {
+                message = String(format: String(localized: "已设置 %@"), override.pickerValue)
+            } else {
+                message = String(localized: "已恢复继承默认")
+            }
             await onDone(error, message)
             dismiss()
         }
@@ -1503,7 +1529,7 @@ struct ProjectsPage: View {
             VStack(alignment: .leading, spacing: T.sp2) {
                 if let actionNotice {
                     Text(actionNotice)
-                        .font(T.font(11.5, .semibold))
+                        .font(T.font(12, .semibold))
                         .foregroundColor(actionNoticeIsError ? T.red : T.accentText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("18-action-notice")
@@ -1576,7 +1602,7 @@ struct ProjectsPage: View {
             }
             if !project.roots.isEmpty {
                 Text(project.roots.joined(separator: " · "))
-                    .font(T.font(10.5))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }

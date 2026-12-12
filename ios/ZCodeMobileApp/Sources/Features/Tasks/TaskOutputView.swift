@@ -99,7 +99,7 @@ struct TaskOutputView: View {
                     .foregroundColor(T.red)
             }
             Text(outputModel.currentTask?.title ?? task.title)
-                .font(T.font(13.5, .semibold))
+                .font(T.font(14, .semibold))
                 .foregroundColor(T.text)
                 .lineLimit(1)
             Text(durationText)
@@ -161,7 +161,7 @@ struct TaskOutputView: View {
                 .foregroundColor(T.codeLab)
                 .frame(width: 28)
             Text(label)
-                .font(T.font(12.5))
+                .font(T.font(13))
                 .foregroundColor(T.text2)
             Spacer(minLength: 0)
             Text(value)
@@ -202,7 +202,7 @@ struct TaskOutputView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("TRAJECTORY")
-                    .font(T.mono(10.5, .semibold))
+                    .font(T.mono(11, .semibold))
                     .foregroundColor(T.codeLab)
                 Spacer()
             }
@@ -214,7 +214,7 @@ struct TaskOutputView: View {
                 ForEach(trajectoryLines) { line in
                     HStack(alignment: .firstTextBaseline, spacing: T.sp2) {
                         Text(line.label ?? "")
-                            .font(T.mono(10.5, .semibold))
+                            .font(T.mono(11, .semibold))
                             .foregroundColor(T.codeLab)
                             .frame(width: 74, alignment: .leading)
                         Text(line.text)

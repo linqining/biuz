@@ -92,7 +92,6 @@ final class CommandFactoryTests: XCTestCase {
             "retryTurn": .object(["target": target]),
             "setAssistantFeedback": .object(["target": target, "feedback": .null]),
             "sendQueuedNow": .object(["queueItemId": .string("q")]),
-            "editQueueItem": .object(["queueItemId": .string("q"), "newText": .string("n")]),
             "reorderQueueItem": .object([
                 "queueItemId": .string("q"), "beforeQueueItemId": .null]),
             "deleteQueueItem": .object(["queueItemId": .string("q")]),

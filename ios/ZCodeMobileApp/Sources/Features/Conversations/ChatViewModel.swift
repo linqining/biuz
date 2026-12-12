@@ -32,11 +32,19 @@ protocol InteractionDeciding: AnyObject {
     func decide(
         _ interaction: RemotePendingInteraction, optionId: String, approved: Bool,
         feedback: String?) async -> String?
-    func decidePlan(_ interaction: RemotePendingInteraction, action: String) async -> String?
+    func decidePlan(
+        _ interaction: RemotePendingInteraction, action: String, feedback: String?
+    ) async -> String?
     func resolveUserInput(_ interaction: RemotePendingInteraction, answer: JSONValue) async -> String?
     @discardableResult
     func snoozeInteraction(_ interaction: RemotePendingInteraction) async -> String?
     func dismissInteractionLocally(_ interaction: RemotePendingInteraction) async
+}
+
+extension InteractionDeciding {
+    func decidePlan(_ interaction: RemotePendingInteraction, action: String) async -> String? {
+        await decidePlan(interaction, action: action, feedback: nil)
+    }
 }
 
 @MainActor
@@ -96,6 +104,43 @@ final class ChatViewModel: InteractionDeciding {
     /// 内联失败横幅（读面三态纪律 §5-12 的补全：有 last-good 消息时同步失败不再
     /// 被折叠成正常态，与内容共存呈现；控制面拒因〔如 retryTurn〕也走此通道）
     var inlineFailureText: String?
+
+    /// 会话投影错误（`state.control.lastError`；web `ChatErrorBanner` 同源）。
+    ///
+    /// 用户报障「执行错误在 app 端无显示」（web 有「ⓘ Cannot connect to API: write EPIPE」
+    /// 整条横幅带展开详情/复制/反馈/关闭，App 全静默）。双端此前从未读这个键——
+    /// 快照白名单里被整体保存但零消费点。
+    var sessionError: SessionErrorInfo?
+    /// 已被用户关掉的错误指纹（web `dismissedErrorKeys` :5794-5800 同语义：
+    /// `control.lastError` 是投影事实，关横幅不改投影，只记指纹防同一条立刻顶回来）
+    private var dismissedErrorFingerprints: [String] = []
+    /// provider 重试态（`state.control.apiRetry`）
+    var apiRetry: ApiRetryState?
+
+    /// 当前应展示的错误（被关掉的指纹不再展示；新错误 at/message 变化仍显示）
+    var visibleSessionError: SessionErrorInfo? {
+        guard let error = sessionError else { return nil }
+        return dismissedErrorFingerprints.contains(
+            error.fingerprint(sessionID: conversationID)) ? nil : error
+    }
+
+    /// 关闭错误横幅（只记指纹，不动投影——web 同纪律）
+    func dismissSessionError() {
+        guard let error = sessionError else { return }
+        let key = error.fingerprint(sessionID: conversationID)
+        guard !dismissedErrorFingerprints.contains(key) else { return }
+        // 只留最近 20 条（web `keys.slice(-19)` 同量级）
+        if dismissedErrorFingerprints.count >= 20 {
+            dismissedErrorFingerprints.removeFirst()
+        }
+        dismissedErrorFingerprints.append(key)
+    }
+
+    /// 从 store 重读投影错误与重试态（快照/state.updated 后调用）
+    func refreshSessionError() async {
+        sessionError = await store.sessionError(in: conversationID)
+        apiRetry = await store.apiRetryState(in: conversationID)
+    }
 
     /// 向上分页失败文案（nil=正常；失败时保留「加载更早」入口供再试——此前失败
     /// 与「没有更早」不可区分，入口静默消失）
@@ -172,14 +217,49 @@ final class ChatViewModel: InteractionDeciding {
     var subagentSessions: [SubagentSessionSummary] = []
     /// G28 头像叠组数据源（v4 state.subagents 完整投影 running/ended）
     var subagentProjection: SubagentProjectionState?
+    /// v4.0.0 活动摘要忽略集
+    var activitySummaryDismissed: ActivitySummaryDismissed?
+    /// v4.2.0 活动计数与头像组共用边界
+    var activityAvatarDismissed: ActivitySummaryDismissed?
     /// 本轮 Hook 汇总（`hookInvocation` 行派生；行为与桌面同口径不进消息流，只给详情入口）
     var hookInvocations: [HookInvocationInfo] = []
+    /// `state.completedActivityCount`（v4.0.0）：完整历史成功 child + Workflow 数；nil = 缺席
+    var completedActivityCount: Int?
+    /// `state.latestFileChanges`（v4.2.0）：最近一轮文件变更摘要；nil = 缺席/无变更
+    var latestFileChanges: TurnFileChanges?
 
-    /// 是否存在任一面板数据（chips 条渲染门槛）
+    /// 活动摘要视图模型（Android `ActivitySummaryModel` 同构）
+    var activitySummaryModel: ActivitySummaryModel {
+        ActivitySummaryModel.build(
+            backgroundWorks: backgroundWorks,
+            workflowRuns: workflowRuns,
+            subagentProjection: subagentProjection,
+            dismissed: activitySummaryDismissed,
+            avatarDismissed: activityAvatarDismissed,
+            completedActivityCount: completedActivityCount
+        )
+    }
+
+    /// 按 turnHeader 行游标拉取单轮文件改动明细（`conversationFileChangesV4`）
+    func loadTurnFileChanges(for changes: TurnFileChanges) async throws -> [TurnFileChangeItem] {
+        guard let rowId = changes.targetRowId,
+              let entityId = changes.targetEntityId, !entityId.isEmpty else {
+            return []
+        }
+        return try await store.turnFileChanges(
+            in: conversationID,
+            targetRowId: rowId,
+            targetEntityId: entityId
+        )
+    }
+
+    /// 是否存在任一面板数据（chips / 活动摘要 / 变更胶囊渲染门槛）
     var hasAnyPanel: Bool {
         goalSummary != nil || planPanel != nil || !workflowRuns.isEmpty
             || !backgroundWorks.isEmpty || !subagentSessions.isEmpty
             || !hookInvocations.isEmpty
+            || activitySummaryModel.visible
+            || latestFileChanges != nil
     }
 
     /// 面板投影刷新（panelStateUpdated 事件与 load/任意事件后的轻量全量重读；
@@ -194,6 +274,10 @@ final class ChatViewModel: InteractionDeciding {
         // G28：头像叠组数据源（subagentProjection running/ended——ended 的 status 词表
         // success/failed/cancelled 是头像徽标判定的关键，SessionSummary 投影没有）
         subagentProjection = await store.subagentProjection(in: conversationID)
+        activitySummaryDismissed = await store.activitySummaryDismissed(in: conversationID)
+        activityAvatarDismissed = await store.activityAvatarDismissed(in: conversationID)
+        completedActivityCount = await store.completedActivityCount(in: conversationID)
+        latestFileChanges = await store.latestFileChanges(in: conversationID)
         hookInvocations = await store.hookInvocations(in: conversationID)
         queueInfo = await store.queueInfo(in: conversationID)
     }
@@ -219,8 +303,10 @@ final class ChatViewModel: InteractionDeciding {
         }
         let overallFailed = subagentSessions.contains { $0.status == .failed }
             || backgroundWorks.contains { $0.rawStatus == "failed" }
+        let avatarDismissedIds = Set(activityAvatarDismissed?.subagentIds ?? [])
         if !runningWorks.isEmpty || !overallFailed {
-            for sub in endedList where sub.status == "success" {
+            for sub in endedList where sub.status == "success"
+                && !avatarDismissedIds.contains(sub.childSessionId) {
                 items.append(SubagentAvatarItem(
                     childSessionId: sub.childSessionId,
                     name: sub.subagentType,
@@ -228,7 +314,11 @@ final class ChatViewModel: InteractionDeciding {
                     result: .completed))
             }
         } else {
-            for sub in endedList {
+            let summaryDismissed = activitySummaryDismissed
+            let summaryDismissedIds = Set(summaryDismissed?.subagentIds ?? [])
+            let dismissedAt = summaryDismissed?.at ?? 0
+            for sub in endedList where !summaryDismissedIds.contains(sub.childSessionId)
+                || (sub.endedAt ?? 0) > dismissedAt {
                 if overallFailed, sub.status == "failed" {
                     items.append(SubagentAvatarItem(
                         childSessionId: sub.childSessionId,
@@ -703,18 +793,21 @@ final class ChatViewModel: InteractionDeciding {
     }
 
     // MARK: prompt 历史（web ConversationComposer prompt 历史同构；触屏适配：
-    // 「历史」chip 单向循环——pointer 走到头回空草稿重新开始）
+    // 「历史」chip 单向循环——pointer 走到头回空草稿重新开始。2026-11-26 起
+    // 持久化到 PromptHistoryStore（Android PromptHistoryStore.kt 移植：UserDefaults
+    // `zcode.prompt.history.v1`、cap 50、连续重复不入账）——进程重启后历史仍在，
+    // 全局共享（跨会话页，Android 同口径）；cycle pointer 仍本会话页本地）
 
-    private var promptHistory: [String] = []
+    private var promptHistory: [String] = PromptHistoryStore.load()
     var hasPromptHistory: Bool { !promptHistory.isEmpty }
     private var promptHistoryPointer: Int?
 
     private func recordPromptHistory(_ text: String) {
-        guard !text.isEmpty else { return }
-        // 连续重复不入账（web 去重口径）
-        if promptHistory.last == text { promptHistoryPointer = nil; return }
-        promptHistory.append(text)
-        if promptHistory.count > 50 { promptHistory.removeFirst(promptHistory.count - 50) }
+        // 演示态不入账（Mock 发送也走 delivered=true——持久化后不再随进程消失，
+        // 不入账防演示文本污染真实历史；§5-13 口径）
+        guard isReadOnly else { return }
+        PromptHistoryStore.record(text)
+        promptHistory = PromptHistoryStore.load()
         promptHistoryPointer = nil
     }
 
@@ -835,6 +928,31 @@ final class ChatViewModel: InteractionDeciding {
 
     func setAutoDrain(_ enabled: Bool) async -> String? {
         await queueAction("autoDrain") { await store.setAutoDrain(conversationID, enabled: enabled) }
+    }
+
+    var isRunning: Bool {
+        conversation?.isRunning == true
+            || messages.contains { $0.status == .streaming || $0.turnWork?.state == .running }
+    }
+
+    /// 停止当前运行中的 foreground turn（Composer 内嵌停止按钮）
+    func stopTurn() async -> String? {
+        let ack = await store.stopTurn(sessionId: conversationID)
+        recordControlDiag("stop", workId: conversationID, ack: ack)
+        scheduleRunRefresh()
+        return Self.controlFeedback(ack, verb: "stop")
+    }
+
+    /// 停止指定运行中/parked 的后台子代理
+    func stopSubagent(_ subagent: SubagentSessionSummary) async -> String? {
+        guard let taskId = subagent.stopTaskId, !taskId.isEmpty,
+              let executionId = subagent.stopExecutionId, !executionId.isEmpty else {
+            return String(localized: "当前子代理缺少停止凭据")
+        }
+        let ack = await store.stopSubagent(conversationID, taskId: taskId, executionId: executionId)
+        recordControlDiag("stopSubagent", workId: taskId, ack: ack)
+        scheduleRunRefresh()
+        return Self.controlFeedback(ack, verb: "stopSubagent")
     }
 
     /// 取消后台工作 / 恢复工作流运行（btw 面板与 workflow 卡控制面）
@@ -1032,6 +1150,8 @@ final class ChatViewModel: InteractionDeciding {
         inlineFailureText = messages.isEmpty ? nil : storeFailure
         // 标题等元数据先行取纯内存投影（零 RPC；后台段全量对账后回填）
         conversation = await store.cachedConversation(conversationID)
+        // 投影错误首屏取一次（冷启进会话时 observe 可能晚于 load，不取则首帧无错误横幅）
+        await refreshSessionError()
         isLoading = false
         // 消息区自动恢复（切换失败回滚/中继瞬断兜底）：load 以失败收尾时退避自动重试，
         // 不必等用户点「重试」；成功收尾则复位预算并撤销挂起的重试
@@ -1051,7 +1171,14 @@ final class ChatViewModel: InteractionDeciding {
                 forKey: "diag.wf.result")
         }
         if isReadOnly, !messages.isEmpty {
-            canLoadOlder = true // 首屏尾部 200 行之外可能有更早数据（loadOlder 探测回收）
+            // 精确判定优先（快照尾窗 firstRowId【实证·上游仓 snapshot.ts:511-520】——
+            // window 首行 == firstRowId ⇔ 已到顶，无更早即不显「加载更早」入口）；
+            // nil（旧桌面/平数组形未携）回退探针语义 = 可能有更早，loadOlder 探测回收
+            if let hasOlder = await store.hasOlderRows(in: conversationID) {
+                canLoadOlder = hasOlder
+            } else {
+                canLoadOlder = true
+            }
             modelSelection = await store.modelSelectionView()
             workspaceConfig = await store.workspaceConfig()
             await refreshThoughtLevels()
@@ -1070,6 +1197,7 @@ final class ChatViewModel: InteractionDeciding {
             await self.store.markRead(conversationID: self.conversationID)
         }
         // 诊断钩子：-ZCodeDiagLoadOlder 自动探测一次向上分页（「加载更早消息不生效」取证）
+        // 在首帧补页之前跑（补页会占 loadOlder 单飞位，探测自身会 no-op 失真）
         if ProcessInfo.processInfo.arguments.contains("-ZCodeDiagLoadOlder"), isReadOnly, !messages.isEmpty {
             let before = messages.count
             await loadOlder()
@@ -1077,6 +1205,17 @@ final class ChatViewModel: InteractionDeciding {
             UserDefaults.standard.set(
                 "before=\(before) after=\(messages.count) canLoadOlder=\(canLoadOlder) isLoadingOlder=\(isLoadingOlder)",
                 forKey: "diag.loadolder")
+        }
+        // 「最近 ~200 条先行」首帧后补一页（用户裁决 2026-11-26）：首帧 = 订阅快照尾窗
+        // （上游 wire 恒 ≤60 行【实证·上游仓 snapshotTailWindowRows=60 + wire 快照
+        // conversationWireSnapshot slice】），立即上屏；此处后台补拉一页 rowsRange
+        // （limit≤200）凑满 ~200 行档——不阻塞首帧、loadOlder 单飞防重入、失败不弹错误
+        // 态（上翻入口仍在）。此后历史交给上翻逐页（滚顶自动触发已在场 ChatView:744）。
+        // 目标/计划/workflow/子代理/后台任务面板数据源 = 快照 state 投影（A 区顶层字段，
+        // snapshot.ts:560-592），与 rows 尾窗独立——行窗口化不影响它们（refreshPanels
+        // 全走 store state 快照读）；行派生组件（待办胶囊/回合分组/待办卡）只消费已加载窗口。
+        if canLoadOlder, isReadOnly {
+            Task { [weak self] in await self?.loadOlder() }
         }
     }
 
@@ -1134,6 +1273,9 @@ final class ChatViewModel: InteractionDeciding {
             await refreshSessionModelOverlay()
             // 协作模式桌面投影（state.config.mode）同口径逐事件覆盖
             await refreshCollaborationModeProjection()
+            // 投影错误（control.lastError）与 provider 重试态逐事件覆盖——
+            // 用户报障「执行错误在 app 端无显示」的直接接线点
+            await refreshSessionError()
             switch event {
             case .conversationsReplaced(let list):
                 if let match = list.first(where: { $0.id == conversationID }) {
@@ -1299,11 +1441,18 @@ final class ChatViewModel: InteractionDeciding {
     /// 计划决议（A-3：计划族 answer={action:"accept"|"decline"}；cancel 语义由
     /// 「稍后处理」snooze 独立命令承担，不设按钮）。返回失败文案。
     @discardableResult
-    func decidePlan(_ interaction: RemotePendingInteraction, action: String) async -> String? {
+    func decidePlan(
+        _ interaction: RemotePendingInteraction, action: String, feedback: String? = nil
+    ) async -> String? {
+        var answer: [String: JSONValue] = ["action": .string(action)]
+        if let feedback = feedback?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !feedback.isEmpty {
+            answer["freeText"] = .string(feedback)
+        }
         let ack = await store.resolveInteractionRaw(
             conversationID,
             interactionId: interaction.id,
-            answer: .object(["action": .string(action)]))
+            answer: .object(answer))
         recordControlDiag("planResolve action=\(action)", workId: interaction.id, ack: ack)
         beginStampIfAuthoritative(interaction, ack: ack, approved: action == "accept")
         await refreshPendingInteractions()
@@ -1532,6 +1681,9 @@ final class ChatViewModel: InteractionDeciding {
     /// 由桌面 agent 解释——/workflow 等桌面命令即走此路）
     enum SlashIntent: Equatable {
         case goal(objective: String)
+        case resumeGoal
+        case emptyGoal
+        case unsupportedGoal(action: String)
         case plan(task: String)
         case compact
     }
@@ -1546,18 +1698,21 @@ final class ChatViewModel: InteractionDeciding {
             ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
         switch name {
         case "goal", "target":
-            // 空目标与 pause/clear/show/resume 子命令不拦截（web 标 unsupportedGoal/
-            // resumeGoal 特例面，移动端暂不展开——原文直发由桌面解释）
-            guard !arg.isEmpty else { return nil }
+            // submission.ts:41-50 同构（ZCode v4.2.0）：空目标 → .emptyGoal；resume → .resumeGoal；
+            // pause/clear/show → .unsupportedGoal；replace 无正文 → .emptyGoal。
+            guard !arg.isEmpty else { return .emptyGoal }
             let goalWords = arg.split(separator: " ", maxSplits: 1).map(String.init)
             let firstWord = goalWords.first?.lowercased() ?? ""
-            if ["pause", "clear", "show", "resume"].contains(firstWord) { return nil }
+            if firstWord == "resume" { return .resumeGoal }
+            if ["pause", "clear", "show"].contains(firstWord) {
+                return .unsupportedGoal(action: firstWord)
+            }
             // /goal replace <文本> → 替换 = 直接下发新目标（web 同构：首词整词匹配，
-            // "replaces" 等前缀撞词不得误剥；裸 replace 无正文不拦截）
+            // "replaces" 等前缀撞词不得误剥；裸 replace 无正文归 .emptyGoal）
             if firstWord == "replace" {
-                guard goalWords.count > 1 else { return nil }
+                guard goalWords.count > 1 else { return .emptyGoal }
                 let replaced = goalWords[1].trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !replaced.isEmpty else { return nil }
+                guard !replaced.isEmpty else { return .emptyGoal }
                 return .goal(objective: replaced)
             }
             return .goal(objective: arg)
@@ -1570,12 +1725,114 @@ final class ChatViewModel: InteractionDeciding {
         }
     }
 
+    // MARK: composer 触发候选面（2026-11-26 web promptInputTriggers 对位：
+    // `/` 命令 + `$` 技能 + `#` 会话 + `@` 插件+文件；数据源 = 手机 allowlist 频道）
+
+    /// 触发候选解析（web promptInputTriggers.ts ACTIVE_TRIGGER_RE 移动子集）。
+    ///
+    /// **2026-11-28 根修「slash command 只有会话一开始才生效」**：原实现只看
+    /// `draft.first`，于是 `/` 在句中出现（如「先看 /plan 再…」）永不触发；web 是
+    /// **文本任意位置**都可触发（触发符前须是行首或空白，后接 token 字符直到空格）。
+    ///
+    /// 现语义（对齐 web）：
+    /// - 取**最后一个**未以空白收尾的 token（= 用户正在输入的那段）；
+    /// - 该 token 首字符 ∈ {/,$,#,@}，且其后全为 token 字符（字母数字 `.` `_` `-`）；
+    /// - 触发符前必须是**行首或空白**（`a/b` 这种路径斜杠不触发——web 同约束）。
+    ///
+    /// 裸触发符返回空 query（web 空查询呈现全量候选同构）。nonisolated 纯函数供
+    /// ChatView 与单测共用。
+    /// 该行是否是其回合内**最后一条** assistantText（web `item.latest` 同义）。
+    ///
+    /// 只看「后面还有没有同轮 assistantText」：中间段返回 false（不渲染赞/踩/Fork），
+    /// 轮尾段返回 true。同一条助手消息被工具卡打断后仍算同轮的下一个文本段，
+    /// 与 web render unit 切分一致。
+    static func isLatestAssistantText(in messages: [ChatMessage], at index: Int) -> Bool {
+        guard messages.indices.contains(index) else { return false }
+        guard messages[index].rowKind == "assistantText" else { return false }
+        var cursor = index + 1
+        while cursor < messages.count {
+            let next = messages[cursor]
+            if next.role == .user { return true }                // 新一轮开始
+            if next.rowKind == "assistantText" { return false }  // 后面还有正文段
+            cursor += 1
+        }
+        return true
+    }
+
+    nonisolated static func parseComposerTrigger(_ draft: String) -> (symbol: Character, query: String)? {
+        guard !draft.isEmpty else { return nil }
+        // 末尾仍是 token 字符才可能处于候选段（尾随空格 = 已选完，菜单应收起）
+        guard let last = draft.last, last != " " && last != "\n" && last != "\t" else { return nil }
+        // 反向扫描取当前 token 起点
+        var start = draft.endIndex
+        while start > draft.startIndex {
+            let prev = draft.index(before: start)
+            let ch = draft[prev]
+            if ch == " " || ch == "\n" || ch == "\t" { break }
+            start = prev
+        }
+        let token = draft[start...]
+        guard let symbol = token.first else { return nil }
+        guard symbol == "/" || symbol == "$" || symbol == "#" || symbol == "@" else { return nil }
+        let query = token.dropFirst()
+        if !query.isEmpty {
+            let allowed = query.allSatisfy {
+                $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-"
+            }
+            guard allowed else { return nil }
+        }
+        return (symbol, query.lowercased())
+    }
+
+    /// `$` 技能候选（懒加载一次；面板唤起时拉，skills 频道 list）
+    var triggerSkills: [SkillInfo] = []
+    var triggerSkillsLoaded = false
+    /// `@` 插件候选（懒加载一次；zcode-agent getPluginReferenceCatalog）
+    var triggerPlugins: [PluginCatalogEntry] = []
+    var triggerPluginsLoaded = false
+    /// `#` 会话命中（query 防抖服务端检索；空 query 空 = 提示输入）
+    var triggerSessions: [Conversation] = []
+    var triggerSessionsLoading = false
+
+    func loadTriggerSkillsIfNeeded() async {
+        guard !triggerSkillsLoaded else { return }
+        triggerSkillsLoaded = true
+        triggerSkills = await store.skills()
+    }
+
+    func loadTriggerPluginsIfNeeded() async {
+        guard !triggerPluginsLoaded else { return }
+        triggerPluginsLoaded = true
+        triggerPlugins = await store.pluginCatalog()
+    }
+
+    func loadTriggerSessions(query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            triggerSessions = []
+            return
+        }
+        triggerSessionsLoading = true
+        triggerSessions = await store.searchSessions(trimmed)
+        triggerSessionsLoading = false
+    }
+
     /// 斜杠意图分发（send() 拦截入口）。成功：清稿 + 反馈行 + true；失败：回填草稿 +
     /// 反馈行（真实失败原因，不走 U-6「消息未送达」文案——命令非消息）+ true
     /// （U-6 通道留给消息未送达语义，避免误导）。
     private func dispatchSlashIntent(_ intent: SlashIntent, original text: String) async -> Bool {
         switch intent {
+        case .emptyGoal:
+            showSlashHint(String(localized: "请在 /goal 后输入目标内容。"))
+            return false
+        case .unsupportedGoal:
+            showSlashHint(String(localized: "此处不支持该 Goal 命令，请使用 /goal <目标> 或 /goal resume。"))
+            return false
         case .goal(let objective):
+            if collaborationMode == "plan" {
+                showSlashHint(String(localized: "Goal 无法在 Plan 模式下使用，请切换模式。"))
+                return false
+            }
             draft = ""
             let failure = await sendGoal(objective)
             if let failure {
@@ -1584,6 +1841,21 @@ final class ChatViewModel: InteractionDeciding {
                 return true
             }
             showSlashHint(String(localized: "目标已下发 · 桌面端将按新目标继续"))
+            return true
+        case .resumeGoal:
+            if collaborationMode == "plan" {
+                showSlashHint(String(localized: "Goal 无法在 Plan 模式下使用，请切换模式。"))
+                return false
+            }
+            draft = ""
+            let ack = await store.setGoalPaused(false, conversationID: conversationID)
+            recordControlDiag("resume-goal", workId: nil, ack: ack)
+            if let failure = Self.controlFeedback(ack, verb: "resume") {
+                showSlashHint(failure)
+                if draft.isEmpty { draft = text }
+                return true
+            }
+            showSlashHint(String(localized: "已继续目标"))
             return true
         case .plan(let task):
             draft = ""

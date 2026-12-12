@@ -180,6 +180,7 @@ struct ContextCapsule: View {
     let text: String
     var identifier: String
     var tint: Color = T.text2
+    var showChevron: Bool = true
 
     var body: some View {
         HStack(spacing: 4) {
@@ -187,12 +188,14 @@ struct ContextCapsule: View {
                 .font(.system(size: 11))
                 .foregroundColor(tint)
             Text(text)
-                .font(T.font(11.5, .medium))
+                .font(T.font(12, .medium))
                 .foregroundColor(T.text)
                 .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 8, weight: .semibold))
-                .foregroundColor(T.text3)
+            if showChevron {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(T.text3)
+            }
         }
         .padding(.horizontal, T.sp2)
         .frame(minHeight: 44)
@@ -318,10 +321,10 @@ struct ProjectPickerSheet: View {
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("不指定（纯对话）")
-                        .font(T.font(14.5, .semibold))
+                        .font(T.font(15, .semibold))
                         .foregroundColor(T.text)
                     Text("不绑定项目，产物以文件卡呈现")
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                 }
                 Spacer()
@@ -354,7 +357,7 @@ struct ProjectPickerSheet: View {
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.displayName)
-                        .font(T.font(14.5, .semibold))
+                        .font(T.font(15, .semibold))
                         .foregroundColor(T.text)
                         .lineLimit(1)
                     Text(option.path)
@@ -366,7 +369,7 @@ struct ProjectPickerSheet: View {
                 Spacer(minLength: 0)
                 if let lastUsedAt = option.lastUsedAt {
                     Text(Self.relative.localizedString(for: lastUsedAt, relativeTo: Date()))
-                        .font(T.font(10.5))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
                 if selected {
@@ -400,7 +403,7 @@ struct ProjectPickerSheet: View {
             Text(query.isEmpty
                  ? "连接桌面端后同步 workspaces，或检查桌面端 --workspace 后重试"
                  : "换个关键词试试（匹配项目名或路径）")
-                .font(T.font(11.5))
+                .font(T.font(12))
                 .foregroundColor(T.text3)
                 .multilineTextAlignment(.center)
         }
@@ -480,7 +483,7 @@ struct ReferenceFilePickerSheet: View {
                         .font(T.font(14, .bold))
                         .foregroundColor(T.text)
                     Text("换个关键词试试（匹配文件名或路径）")
-                        .font(T.font(11.5))
+                        .font(T.font(12))
                         .foregroundColor(T.text3)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -503,7 +506,7 @@ struct ReferenceFilePickerSheet: View {
                                             .foregroundColor(T.text)
                                             .lineLimit(1)
                                         Text(node.path)
-                                            .font(T.mono(10.5))
+                                            .font(T.mono(11))
                                             .foregroundColor(T.text3)
                                             .lineLimit(1)
                                             .truncationMode(.middle)

@@ -76,11 +76,16 @@ fun SealStamp(approved: Boolean, modifier: Modifier = Modifier, size: Dp = 116.d
     val ringColor = if (approved) BiuZSeal else BiuZText
     val chars = if (approved) listOf("照", "办") else listOf("不", "准")
 
-    val scaleAnim = remember { Animatable(if (reduceMotion) 1f else 1.6f) }
-    val rotationAnim = remember { Animatable(if (reduceMotion) -2.5f else -10f) }
-    val alphaAnim = remember { Animatable(if (reduceMotion) 0.94f else 0f) }
-    val ringScaleAnim = remember { Animatable(if (reduceMotion) 1.45f else 0.9f) }
-    val ringAlphaAnim = remember { Animatable(if (reduceMotion) 0f else 0.7f) }
+    // 真机反馈 2026-11-26「点击批准动效没出来」根修：印面**恒以终态实色渲染**
+    // （alpha 0.94 常量，不参与动画）——此前 alpha 0 起步，动画帧若停滞（用户设备
+    // 实证：淡圈冻结在初始值、印面恒不可见）即只剩圆圈。落印感 = scale/rotation
+    // 过冲（动画增强；冻结时退化为「实印已落」静态章，最坏情形均可见）+ 印泥外溢
+    // 圈（纯 flourish，初始不画）。alpha 0→0.94 的淡入随本次裁决让位给可见性。
+    val scaleAnim = remember { Animatable(1f) }
+    val rotationAnim = remember { Animatable(-2.5f) }
+    val faceAlpha = 0.94f
+    val ringScaleAnim = remember { Animatable(0f) }
+    val ringAlphaAnim = remember { Animatable(0f) }
     val easing = remember { CubicBezierEasing(0.22f, 0.68f, 0.32f, 1f) }
     val ringOut = remember { CubicBezierEasing(0f, 0f, 0.58f, 1f) }
 
@@ -93,10 +98,14 @@ fun SealStamp(approved: Boolean, modifier: Modifier = Modifier, size: Dp = 116.d
         if (reduceMotion) return@LaunchedEffect
         suspend fun seg(a: Animatable<Float, *>, to: Float, ms: Int) =
             a.animateTo(to, tween(ms, easing = easing))
+        // 落印起点（snapTo 先行：动画最坏冻结情形 = 停在过冲起点/终点，均可见）
+        scaleAnim.snapTo(1.6f)
+        rotationAnim.snapTo(-10f)
+        ringScaleAnim.snapTo(0.9f)
+        ringAlphaAnim.snapTo(0.7f)
         coroutineScope {
             launch { seg(scaleAnim, 0.96f, 253); seg(scaleAnim, 1.04f, 100); seg(scaleAnim, 1f, 107) }
             launch { seg(rotationAnim, -2f, 253); seg(rotationAnim, -3.2f, 100); seg(rotationAnim, -2.5f, 107) }
-            launch { seg(alphaAnim, 1f, 253); seg(alphaAnim, 0.97f, 100); seg(alphaAnim, 0.94f, 107) }
         }
         delay(180) // 印泥外溢：延迟 180ms
         coroutineScope {
@@ -120,7 +129,7 @@ fun SealStamp(approved: Boolean, modifier: Modifier = Modifier, size: Dp = 116.d
                 scaleX = scaleAnim.value
                 scaleY = scaleAnim.value
                 rotationZ = rotationAnim.value
-                alpha = alphaAnim.value
+                alpha = faceAlpha
             }
         ) {
             Canvas(Modifier.size(100.dp)) {
@@ -155,7 +164,7 @@ fun SealStamp(approved: Boolean, modifier: Modifier = Modifier, size: Dp = 116.d
                     color = ringColor,
                     radius = 50f * (ringScaleAnim.value / 0.9f),
                     center = center,
-                    style = Stroke(width = 2f),
+                    style = Stroke(width = 3f),
                     alpha = ringAlphaAnim.value,
                 )
             }

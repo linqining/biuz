@@ -14,6 +14,8 @@ package cn.biuz.android.store
 //   空实现——读面空、写面如实失败（本文件默认实现即该口径，Empty 三件只覆写核心读写面）。
 
 import cn.biuz.android.protocol.ExecutorKind
+import cn.biuz.android.protocol.SessionErrorInfo
+import cn.biuz.android.protocol.ApiRetryState
 import cn.biuz.android.protocol.ChatMessage
 import cn.biuz.android.protocol.Conversation
 import cn.biuz.android.protocol.DiffFile
@@ -36,6 +38,7 @@ import cn.biuz.android.protocol.SubagentSessionSummary
 import cn.biuz.android.protocol.SessionSubagentDirectory
 import cn.biuz.android.protocol.TaskRecord
 import cn.biuz.android.protocol.TerminalLine
+import cn.biuz.android.protocol.TurnFileChanges
 import cn.biuz.android.protocol.WorkflowRunSummary
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
@@ -133,6 +136,37 @@ data class WorkspaceConfigInfo(
         val id: String get() = name
     }
 }
+
+/**
+ * composer `$` 技能候选行（skills 频道 list 的 SkillSummary 移动投影；字段词表
+ * 【实证·上游仓 skills-types.ts:10-36】：id/name/description/path/scope/enabled/pluginName?。
+ * scope = workspace|user|plugin（插件技能来源名 pluginName 仅 plugin scope 携带）。
+ */
+data class SkillInfo(
+    val id: String,
+    val name: String,
+    val description: String,
+    val path: String,
+    val scope: String,
+    val enabled: Boolean,
+    val pluginName: String? = null,
+)
+
+/**
+ * composer `@` 插件候选行（zcode-agent getPluginReferenceCatalog 回执投影；字段词表
+ * 【实证·上游仓 zcode-protocol/index.ts:3247-3270 zcodePluginReferenceCatalogEntrySchema】：
+ * pluginId（`name@marketplace` 稳定身份）/name/marketplace/description?/enabled/
+ * conflictingPluginIds[]。插入载体 `[@名称](plugin://pluginId)`——身份只在 destination
+ * （上游 mentionMarkdown.ts buildPluginMentionMarkdown 同规）。
+ */
+data class PluginCatalogEntry(
+    val pluginId: String,
+    val name: String,
+    val marketplace: String,
+    val description: String,
+    val enabled: Boolean,
+    val conflicted: Boolean,
+)
 
 /**
  * model-selection.getView 只读投影（桌面端可选模型/思考档 + 当前绑定）（:527-578）。
@@ -266,20 +300,31 @@ data class TaskTokenUsage(
  * 会话排队消息（桌面 composer 上方的 pending 队列；state.queue 同源投影）。
  * iOS 原文位于 AppSession.swift:139-159（协议面 queueInfo 依赖，随本批落位 :store）。
  */
+data class QueueEditLock(
+    val editorId: String,
+    val clientId: String,
+    val inputOrigin: String? = null,
+)
+
 data class RemoteQueueItem(
     /** queueItemId（sendQueuedNow/editQueueItem/deleteQueueItem/reorderQueueItem 的定位键） */
     val id: String,
     val text: String,
     /** delivery.admitted（"queue"=排队等待 / "guide"=引导模式待发） */
     val admitted: String? = null,
+    val isCompact: Boolean = false,
+    val attachmentNames: List<String> = emptyList(),
+    val editLock: QueueEditLock? = null,
 ) {
     val isGuide: Boolean get() = admitted == "guide"
+    val isEditLocked: Boolean get() = editLock != null
 }
 
 data class ConversationQueueInfo(
     val items: List<RemoteQueueItem>,
     /** 自动排空（桌面 queue.autoDrain；setAutoDrain 命令切换） */
     val autoDrain: Boolean,
+    val pauseReason: String? = null,
 )
 
 /**
@@ -300,6 +345,24 @@ class OptionalArg<T>(val value: T?) {
 data class GitCommitOutcome(
     val hash: String?,
     val errorMessage: String?,
+)
+
+data class GitPushOutcome(
+    val target: String? = null,
+    val errorMessage: String? = null,
+)
+
+data class CommitGraphItem(
+    val id: String,
+    val subject: String,
+    val author: String,
+    val whenLabel: String,
+)
+
+data class CommitGraphSnapshot(
+    val commits: List<CommitGraphItem> = emptyList(),
+    val comparisonText: String? = null,
+    val hasMore: Boolean = false,
 )
 
 /**
@@ -341,6 +404,27 @@ data class FileContentPage(
     val totalBytes: Int,
     val isTruncated: Boolean,
 )
+
+/**
+ * `file.readMediaPreview` 回执（shared/protocol.ts:51-56 `FileMediaPreview`）投影。
+ * iOS `FileMediaPreview`（StoreProtocols.swift 同段落）同构。
+ */
+data class FileMediaPreview(
+    val path: String,
+    val mediaType: String,
+    val dataBase64: String,
+    val totalBytes: Int,
+) {
+    /** 解码后的字节（公差：忽略空白；非法 base64 返回 null 不崩）。 */
+    val bytes: ByteArray?
+        get() = try {
+            java.util.Base64.getMimeDecoder().decode(dataBase64)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    val isImage: Boolean get() = mediaType.startsWith("image/")
+}
 
 // MARK: - 输入预测 ghost hint（3.17.2；iOS Models.swift:373-390 对位）
 
@@ -388,6 +472,17 @@ interface ConversationStore {
      */
     val isReadOnly: Boolean
         get() = false
+
+    /**
+     * 会话投影错误（`state.control.lastError`；web `ChatErrorBanner` 数据源）。
+     *
+     * 用户报障「执行错误在 app 端无显示」——双端此前零消费点。默认 null（空实现/演示态
+     * 无投影概念），RemoteConversationStore 覆写。iOS `currentSessionError` 同构。
+     */
+    suspend fun sessionError(conversationId: String): SessionErrorInfo? = null
+
+    /** provider 请求重试态（`state.control.apiRetry`）；默认 null。 */
+    suspend fun apiRetryState(conversationId: String): ApiRetryState? = null
 
     suspend fun conversations(): List<Conversation>
 
@@ -447,6 +542,14 @@ interface ConversationStore {
     suspend fun conversationLoadFailure(conversationId: String): String? = null
 
     /**
+     * 精确「还有更早历史」判定（快照尾窗 firstRowId 驱动——上游 rowsWindow.firstRowId
+     * 【实证·上游仓 snapshot.ts:511-520】；null = 快照未携/未知 → UI 回退探针语义）。
+     * 行窗口化与「最近 200 条先行」的面板无关性守卫：goal/plan/workflowRuns/subagents/
+     * backgroundWorks 全走快照 state 投影（snapshot.ts A 区顶层字段），与 rows 尾窗独立。
+     */
+    suspend fun conversationHasOlder(conversationId: String): Boolean? = null
+
+    /**
      * 纯内存会话摘要（P0 缓存先行：无 RPC——首屏标题等元数据即时投影；默认 null，
      * 远程实现=bootstrap/sessions-index/task 索引合并表的即时读取）。（:60-63/:351）
      */
@@ -454,6 +557,24 @@ interface ConversationStore {
 
     /** workspace 级配置目录只读投影（ChatView chips 数据源；null = 无数据）。（:64-65/:353-354） */
     suspend fun workspaceConfig(): WorkspaceConfigInfo? = null
+
+    /**
+     * composer `$` 技能候选（web useSkillsMentionProvider 移动对位；skills 频道 list
+     * 【实证·上游仓 skills/skills.ts:16-22 + 手机 allowlist windowHostAttachmentRpcPolicy.ts:61】）。
+     * 过滤 = enabled 且 glm 源（scope=plugin ‖ id `glm:` 前缀 ‖ path 落 .zcode/skills/
+     * 或插件缓存），同名按 scope 折叠 workspace>plugin>user（上游 skillsMentionProvider.ts:22-38
+     * + skillSourceFilter.ts 同规）。演示态空。
+     */
+    suspend fun skills(): List<SkillInfo> = emptyList()
+
+    /**
+     * composer `@` 插件候选（web usePluginsMentionProvider 移动对位；zcode-agent 频道
+     * getPluginReferenceCatalog {workspacePath, workspaceIdentity?} → {authority, plugins}
+     * 【实证·上游仓 zcodeAgentService.ts:5384-5391 + zcode-protocol/index.ts:3247-3296】）。
+     * 只返回 enabled 且无同名冲突（conflictingPluginIds 空——冲突项上游禁选 fail closed，
+     * 移动端候选面直接不出现同规）。演示态空。
+     */
+    suspend fun pluginCatalog(): List<PluginCatalogEntry> = emptyList()
 
     /**
      * 会话级模型选择（state.modelSelection——桌面 composer 变更随会话 state delta
@@ -529,8 +650,15 @@ interface ConversationStore {
      */
     suspend fun retryTurn(conversationId: String, rowId: Int, entityId: String?): JSONValue? = null
 
-    /** 会话派生（G-018）：forkAssistant（session 类放行分支）；返回新会话 id（失败 null）。（:102-103/:390-391） */
+    /** 会话派生（G-018）：forkAssistant；返回新会话 id（失败 null）。 */
     suspend fun forkConversation(conversationId: String): String? = null
+
+    /** 带行游标的会话派生（forkAssistant {target:{rowId,entityId}}）。 */
+    suspend fun forkConversation(
+        conversationId: String,
+        explicitRowId: Int?,
+        explicitEntityId: String?,
+    ): String? = forkConversation(conversationId)
 
     /**
      * 会话分组管理写面（G-017，均为索引元数据写、桌面代执行合法）。B-3/B-4/C-3/C-4
@@ -642,14 +770,26 @@ interface ConversationStore {
     /** `state.activitySummaryDismissed`（v4.0.0）：用户忽略过的活动摘要条目。null = 未忽略/旧桌面。 */
     suspend fun activitySummaryDismissed(conversationId: String): ActivitySummaryDismissed? = null
 
+    /** `state.activityAvatarDismissed`（v4.2.0）：活动计数与头像组共用边界。null = 旧桌面。 */
+    suspend fun activityAvatarDismissed(conversationId: String): ActivitySummaryDismissed? = null
+
     /** `state.completedActivityCount`（v4.0.0）：完整历史里成功的独立 child + Workflow 数；null = 缺席或读取失败。 */
     suspend fun completedActivityCount(conversationId: String): Int? = null
+
+    /** `state.latestFileChanges`（v4.2.0）：最近一轮文件变更摘要（null = 缺席/无变更）。 */
+    suspend fun latestFileChanges(conversationId: String): TurnFileChanges? = null
 
     /** 目标暂停/继续（pauseGoal / resumeGoal；桌面代执行；返回命令回执供失败反馈） */
     suspend fun setGoalPaused(paused: Boolean, conversationId: String): JSONValue? = null
 
+    /** 停止当前运行中的 turn（stop {expectedForegroundExecutionId?}）。 */
+    suspend fun stopTurn(sessionId: String): JSONValue? = null
+
     /** 取消后台工作（cancelBackgroundWork {workId}；返回命令回执供失败反馈） */
     suspend fun cancelWork(conversationId: String, workId: String): JSONValue? = null
+
+    /** 停止运行中/parked 子代理（stopSubagent {taskId, executionId}）。 */
+    suspend fun stopSubagent(conversationId: String, taskId: String, executionId: String): JSONValue? = null
 
     /** 恢复工作流运行（resumeWorkflowRun {workId, name?}；返回命令回执供失败反馈） */
     suspend fun resumeWorkflowRun(conversationId: String, workId: String, name: String?): JSONValue? = null
@@ -688,6 +828,23 @@ interface ConversationStore {
 
     /** 队列条目文本编辑 */
     suspend fun editQueueItem(conversationId: String, queueItemId: String, newText: String): JSONValue? = null
+
+    /** 队列条目文本编辑（支持编辑锁 editorId）。 */
+    suspend fun editQueueItem(
+        conversationId: String,
+        queueItemId: String,
+        newText: String,
+        editorId: String?,
+    ): JSONValue? = editQueueItem(conversationId, queueItemId, newText)
+
+    /** 锁定队列项编辑（lockQueueItemEdit {queueItemId, editorId}）。 */
+    suspend fun lockQueueItemEdit(conversationId: String, queueItemId: String, editorId: String): JSONValue? = null
+
+    /** 释放队列项编辑锁（releaseQueueItemEdit {queueItemId}）。 */
+    suspend fun releaseQueueItemEdit(conversationId: String, queueItemId: String): JSONValue? = null
+
+    /** 新建划词派生会话（createSelectionSideSession {firstInput:{text}}）。 */
+    suspend fun createSelectionSideSession(conversationId: String, firstInputText: String): String? = null
 
     /** 队列条目删除 */
     suspend fun deleteQueueItem(conversationId: String, queueItemId: String): JSONValue? = null
@@ -734,6 +891,9 @@ interface ConversationStore {
 
     /** 压缩上下文（非 CAS；完成判定另看 contextUsage 回落） */
     suspend fun compact(conversationId: String): JSONValue? = null
+
+    /** 压缩上下文（支持可选 modelSelection）。 */
+    suspend fun compact(conversationId: String, modelSelection: NewSessionModelSelection?): JSONValue? = compact(conversationId)
 
     /** 挂起交互「稍后处理」（{interactionId}；命令本体未取证） */
     suspend fun snoozeInteractionAutoResolution(conversationId: String, interactionId: String): JSONValue? = null
@@ -936,6 +1096,22 @@ interface FileStore {
     suspend fun content(path: String): String
 
     /**
+     * 按绝对路径读图片字节（`file.readMediaPreview`；iOS `mediaPreview(path:)` 同构）。
+     *
+     * 2026-11-27 用户「这种读取图片的看 web 怎么实现，应该要允许我点击查看图片」：
+     * Read 工具读图时**行里没有图片本体**——CLI 把 image block 拍平成占位文本
+     * `[Attached image/jpeg: Read image]`，字节只落成 session artifact，而 v4 投影层
+     * （projection-rows.ts:187-206）不把 artifact 带进 toolCall 行。web 因此改走按
+     * **路径**取的 `file.readMediaPreview`（PreviewPane 点开 chip 后同款；手机白名单
+     * `windowHostAttachmentRpcPolicy.ts:22` 已放行 File 通道）。
+     * 回执 `FileMediaPreview {path, mediaType, dataBase64, totalBytes}`
+     * （shared/protocol.ts:51-56）；上限默认 4MiB / 最大 8MiB（fileService.ts:34-35）。
+     *
+     * 默认实现返回 null（演示/未连接态不造假面，§5-13）。
+     */
+    suspend fun mediaPreview(path: String): FileMediaPreview? = null
+
+    /**
      * 逐文件决定（连接态=git.stagePaths/unstagePaths 桌面代执行；path=DiffFile.stagePath
      * ?? path）。**返回 null=成功；非 null=可直接上屏的错误文案（含服务端 reason）**——
      * 写面禁止静默吞错（2026-10-06 回归纪律）。
@@ -987,6 +1163,15 @@ interface FileStore {
 
     /** 提交已暂存变更（git.commit）；成功判定以回执为准：hash 非 null 且非空=提交生效 */
     suspend fun commit(message: String): GitCommitOutcome = GitCommitOutcome(hash = null, errorMessage = null)
+
+    /** 推送当前分支（git.push {workspacePath}） */
+    suspend fun gitPush(): GitPushOutcome = GitPushOutcome(target = null, errorMessage = null)
+
+    /** 分支对比标题（base -> head） */
+    suspend fun branchComparisonLabel(): String? = null
+
+    /** 只读提交图谱 + 分支对比摘要 */
+    suspend fun commitGraph(): CommitGraphSnapshot? = null
 
     /** 检查点清单（git-checkpoint.diffCheckpoints，按时间倒序）；null = 拉取失败（区别于空清单）。 */
     suspend fun checkpoints(): List<CheckpointInfo>? = null

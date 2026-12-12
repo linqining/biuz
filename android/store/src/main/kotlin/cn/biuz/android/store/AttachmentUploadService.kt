@@ -118,11 +118,11 @@ class AttachmentUploadService(
         const val MAX_BYTES = 20 * 1024 * 1024
 
         /**
-         * 待发条数上限（上游 MAX_CHAT_ATTACHMENTS=8——无上限时一次多选大文件可击穿
+         * 待发条数上限（上游 MAX_CHAT_ATTACHMENTS=10，ZCode v4.2.0 自 8 调至 10——无上限时一次多选大文件可击穿
          * 服务端 staged 64MB 预算〔fault.attachment.stagingCapacityExceeded，
          * core.ts:97 attachmentUploadMaxStagedBytes〕且全量数据常驻内存）。
          */
-        const val MAX_ITEMS = 8
+        const val MAX_ITEMS = 10
 
         /** hint 自动清除窗（iOS :145 Task.sleep 4s）。 */
         private const val HINT_CLEAR_MS = 4_000L

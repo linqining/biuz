@@ -35,22 +35,31 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.EntitlementUiModel
+import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZOrange
 import cn.biuz.android.app.ui.theme.BiuZRadius
+import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
+import cn.biuz.android.connection.AppUsageInfo
 import cn.biuz.android.connection.AppSession.Companion.CodingPlanResetType
 import cn.biuz.android.connection.CodingPlanQuotaWindow
 import cn.biuz.android.connection.CodingPlanResetCards
@@ -86,6 +95,7 @@ fun UsageStatsScreen(
     val mode by session.mode.collectAsStateWithLifecycle()
     val usage by session.codingPlanUsage.collectAsStateWithLifecycle()
     val entitlements by session.codingPlanEntitlements.collectAsStateWithLifecycle()
+    val appUsage by session.appUsageSnapshot.collectAsStateWithLifecycle()
     val isConnected = mode is AppSession.Mode.Connected
 
     var refreshing by remember { mutableStateOf(false) }
@@ -178,6 +188,10 @@ fun UsageStatsScreen(
                             claiming = claiming,
                             onClaim = { pendingResetType = it },
                         )
+                    }
+                    appUsage?.let { snapshot ->
+                        Spacer(Modifier.height(BiuZSpacing.md))
+                        AppUsageSection(snapshot = snapshot)
                     }
                     Spacer(Modifier.height(BiuZSpacing.xl))
                 }
@@ -774,5 +788,141 @@ private fun ClaimButton(
             .testTag(testTagId),
     ) {
         Text(title, maxLines = 1)
+    }
+}
+
+private fun formatTokenCount(raw: Double?): String {
+    if (raw == null || raw < 0) return "—"
+    return when {
+        raw >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", raw / 1_000_000.0)
+        raw >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", raw / 1_000.0)
+        else -> raw.toLong().toString()
+    }
+}
+
+private fun formatDurationMs(ms: Int?): String {
+    if (ms == null || ms <= 0) return "—"
+    val sec = ms / 1000
+    val min = sec / 60
+    val hour = min / 60
+    return when {
+        hour > 0 -> "${hour}h ${min % 60}m"
+        min > 0 -> "${min}m ${sec % 60}s"
+        else -> "${sec}s"
+    }
+}
+
+@Composable
+private fun AppUsageSection(snapshot: AppUsageInfo) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(BiuZRadius.large)
+            .background(BiuZBgCard)
+            .padding(BiuZSpacing.lg)
+            .testTag("12-app-usage-section"),
+        verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+    ) {
+        Text(
+            text = "应用用量分布",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = BiuZText,
+        )
+        val s = snapshot.summary
+        val metrics = listOfNotNull(
+            "累计 Token" to formatTokenCount(s.totalTokens),
+            "峰值日 Token" to formatTokenCount(s.peakDayTokens),
+            s.totalSessions?.let { "总会话数" to "$it" },
+            s.totalTurns?.let { "总轮次" to "$it" },
+            s.activeDays?.let { "活跃天数" to "${it}天" },
+            s.cacheHitRate?.let { "缓存命中率" to "${(it * 100).toInt()}%" },
+            s.longestSessionMs?.let { "最长会话" to formatDurationMs(it) },
+            s.currentStreakDays?.let { "连续活跃" to "${it}天" },
+            s.favoriteModelId?.takeIf { it.isNotEmpty() }?.let { "常用模型" to it },
+        )
+        metrics.chunked(2).forEach { pair ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
+                pair.forEach { (label, value) ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(BiuZRadius.medium)
+                            .background(BiuZBgInput)
+                            .padding(BiuZSpacing.sm),
+                    ) {
+                        Text(text = label, fontSize = 11.sp, color = BiuZText3)
+                        Text(
+                            text = value,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        if (snapshot.models.isNotEmpty()) {
+            Text(text = "模型用量占比", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BiuZText2)
+            val totalModelTokens = snapshot.models.sumOf { it.totalTokens }.coerceAtLeast(1.0)
+            snapshot.models.sortedByDescending { it.totalTokens }.take(6).forEach { slice ->
+                val share = (slice.share ?: (slice.totalTokens / totalModelTokens)).toFloat().coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = slice.modelId,
+                            fontSize = 12.sp,
+                            color = BiuZText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${formatTokenCount(slice.totalTokens)} (${(share * 100).toInt()}%)",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = BiuZText3,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { share },
+                        color = BiuZSeal,
+                        trackColor = BiuZBorder,
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+                    )
+                }
+            }
+        }
+        if (snapshot.tools.isNotEmpty()) {
+            Text(text = "工具调用排行", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BiuZText2)
+            snapshot.tools.sortedByDescending { it.callCount }.take(6).forEach { tool ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = tool.toolName,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = BiuZText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${tool.callCount} 次",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = BiuZText3,
+                    )
+                }
+            }
+        }
     }
 }

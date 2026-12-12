@@ -16,9 +16,16 @@ package cn.biuz.android.app.ui.chat
 
 import cn.biuz.android.store.NewSessionModelSelection
 
-/** 交接内容：会话前模型/思考选择 + 待补发草稿（附件链留待需要时扩展）。 */
+internal data class StagedNewAttachment(
+    val name: String,
+    val mediaType: String,
+    val data: ByteArray,
+)
+
+/** 交接内容：会话前模型/思考选择 + 待补发草稿 + 预选附件。 */
 internal data class NewSessionHandoff(
     val draftText: String = "",
+    val attachments: List<StagedNewAttachment> = emptyList(),
     val modelSelection: NewSessionModelSelection? = null,
 )
 
