@@ -18,6 +18,8 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -448,6 +450,26 @@ fun ModelRefetchRow(onRefetch: () -> Unit, modifier: Modifier = Modifier) {
  * [failureText] 非空 = 最近一次队列操作失败/未知态（**常驻**错误行，成功操作即清；
  * 不复制 iOS 3s 自动清除——任务口径「失败 3s 气泡一律改常驻」）。
  */
+/**
+ * U7：队列拖拽重排锚点计算（对齐上游 ConversationQueuePanel.tsx:88-119）：
+ * - 向上拖（fromIndex > overIndex）：插入目标之前 → beforeQueueItemId = targetId
+ * - 向下拖（fromIndex < overIndex）：插入目标之后 → beforeQueueItemId = 移出 dragged 后 target 的下一项（无下一项即 null = 队尾）
+ */
+fun resolveQueueReorderAnchor(
+    itemIds: List<String>,
+    draggedId: String,
+    targetId: String,
+): String? {
+    val fromIndex = itemIds.indexOf(draggedId)
+    val overIndex = itemIds.indexOf(targetId)
+    if (fromIndex < 0 || overIndex < 0 || fromIndex == overIndex) return targetId
+    if (fromIndex > overIndex) return targetId
+    val remaining = itemIds.filter { it != draggedId }
+    val overAfterRemoval = remaining.indexOf(targetId)
+    if (overAfterRemoval < 0) return null
+    return remaining.getOrNull(overAfterRemoval + 1)
+}
+
 @Composable
 fun QueueBar(
     queue: ConversationQueueInfo,
@@ -462,8 +484,8 @@ fun QueueBar(
     onReleaseLock: ((String) -> Unit)? = null,
     lockOwner: ((cn.biuz.android.store.RemoteQueueItem) -> ChatViewModel.QueueEditLockOwner?) = { null },
     activeEditItemId: String? = null,
-    /** G13 长按拖排序（桌面 hover-drag 触屏对位）：(draggedId, targetId)——拖起项移到落点行之前 */
-    onReorder: (String, String) -> Unit = { _, _ -> },
+    /** G13 / U7 长按拖排序：(draggedId, beforeQueueItemId)——null 表示移至队尾 */
+    onReorder: (String, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var editingItemId by remember { mutableStateOf<String?>(null) }
@@ -553,7 +575,8 @@ fun QueueBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = QUEUE_BAR_MAX_HEIGHT),
+                .heightIn(max = QUEUE_BAR_MAX_HEIGHT)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
             queue.items.forEach { item ->
@@ -586,7 +609,12 @@ fun QueueBar(
                                 val dragged = draggingItemId
                                 val target = dropTargetId
                                 if (dragged != null && target != null) {
-                                    onReorder(dragged, target)
+                                    val beforeId = resolveQueueReorderAnchor(
+                                        itemIds = queue.items.map { it.id },
+                                        draggedId = dragged,
+                                        targetId = target,
+                                    )
+                                    onReorder(dragged, beforeId)
                                 }
                                 draggingItemId = null
                                 dropTargetId = null
@@ -623,10 +651,13 @@ fun QueueBar(
                         editingItemId = null
                     },
                     onEditSave = {
-                        // 空文本禁发（iOS「内容不能为空」同口径的 UI 拦截面——按钮禁用）
+                        // 空文本禁发（iOS「内容不能为空」同口径的 UI 拦截面——按钮禁用）；
+                        // U7：持锁模式下不乐观清 editingItemId，由 VM editQueueItem 成功后清 activeEditItemId 驱动收口，失败可保留编辑内容重试。
                         if (editingText.isNotBlank()) {
                             onEditSave(item.id, editingText)
-                            editingItemId = null
+                            if (onBeginEdit == null) {
+                                editingItemId = null
+                            }
                         }
                     },
                     onSendNow = { onSendNow(item.id) },
@@ -752,13 +783,25 @@ private fun QueueRow(
                                 .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs),
                         )
                     }
-                    Text(
-                        text = item.text,
-                        style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
-                        color = if (lockedByOther) BiuZText2 else BiuZText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val displayText = if (item.isCompact) {
+                        val trimmed = item.text.trim()
+                        when {
+                            trimmed.equals("/compact", ignoreCase = true) -> "压缩上下文"
+                            trimmed.startsWith("/compact ", ignoreCase = true) -> trimmed.drop("/compact ".length)
+                            else -> trimmed
+                        }
+                    } else {
+                        item.text
+                    }
+                    if (displayText.isNotEmpty()) {
+                        Text(
+                            text = displayText,
+                            style = TextStyle(fontSize = 12.sp, lineHeight = 16.sp),
+                            color = if (lockedByOther) BiuZText2 else BiuZText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (item.isGuide) {
                     Text(
@@ -799,13 +842,16 @@ private fun QueueRow(
                     enabled = true,
                     onClick = onSendNow,
                 )
-                QueueActionText(
-                    label = stringResource(R.string.queue_act_edit),
-                    color = BiuZText2,
-                    container = BiuZBgInput,
-                    enabled = true,
-                    onClick = onEditStart,
-                )
+                // U7：对齐 web ConversationQueuePanel——/compact 队列项不可编辑
+                if (!item.isCompact) {
+                    QueueActionText(
+                        label = stringResource(R.string.queue_act_edit),
+                        color = BiuZText2,
+                        container = BiuZBgInput,
+                        enabled = true,
+                        onClick = onEditStart,
+                    )
+                }
                 if (canMoveUp) {
                     QueueActionText(
                         label = stringResource(R.string.queue_act_move_up),

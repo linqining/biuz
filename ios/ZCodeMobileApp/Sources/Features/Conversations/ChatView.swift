@@ -256,9 +256,13 @@ struct ChatView: View {
         .sheet(isPresented: $showMentionPicker) {
             ReferenceFilePickerSheet(store: fileStore) { node in
                 showMentionPicker = false
-                let reference = "@\"\(node.path)\" "
+                let mention = ChatViewModel.buildFileMentionMarkdown(
+                    path: node.path,
+                    label: node.name,
+                    isDirectory: node.isDirectory,
+                    workspaceRoot: session.connection.workspace?.path)
                 let current = viewModel?.draft ?? ""
-                viewModel?.draft = current.isEmpty ? reference : current + reference
+                viewModel?.draft = ChatViewModel.appendMentionToken(mention, to: current)
                 composerFocused = true
             }
         }

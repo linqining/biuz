@@ -49,7 +49,7 @@ suspend fun AppSession.loadCapability(kind: CapabilityKind): List<CapabilityRow>
         when (kind) {
             CapabilityKind.memory -> readMemories()
             CapabilityKind.skills -> readSkills(workspace)
-            CapabilityKind.mcp -> readMcp(workspace?.path)
+            CapabilityKind.mcp -> readMcp(workspace)
             CapabilityKind.plugins -> readPlugins(workspace)
             CapabilityKind.offPeak -> readOffPeakTasks()
         }
@@ -163,13 +163,11 @@ private suspend fun AppSession.readSkills(workspace: ServerWorkspaceInfo?): List
     }
 }
 
-private suspend fun AppSession.readMcp(workspacePath: String?): List<CapabilityRow> {
-    val fields = LinkedHashMap<String, JSONValue>()
-    if (!workspacePath.isNullOrEmpty()) fields["workspacePath"] = JSONValue.Str(workspacePath)
+private suspend fun AppSession.readMcp(workspace: ServerWorkspaceInfo?): List<CapabilityRow> {
     val result = connection.call(
         "zcode-agent",
         "listMcpServerStatuses",
-        RPCValue.json(JSONValue.Obj(fields)),
+        RPCValue.json(JSONValue.Obj(workspaceScopeFields(workspace))),
     )
     val json = result.jsonValue
     // 【实证 2026-11-10 真机回执】真实形状是 map 而非数组：

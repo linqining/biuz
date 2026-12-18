@@ -145,20 +145,23 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
                     .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs),
             )
         }
+        val preview = cn.biuz.android.app.ui.theme.CodePreviewScale.current
+        val effectiveSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(preview.fontSizePx)
+        val effectiveLineHeight = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(preview.fontSizePx + 6)
         val scroll = rememberScrollState()
         Text(
             text = highlighted,
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(scroll)
+                .then(if (preview.wrapLongLines) Modifier else Modifier.horizontalScroll(scroll))
                 .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
             style = TextStyle(
-                fontSize = codeFontSize.sp,
-                lineHeight = (codeFontSize + 6f).sp,
+                fontSize = effectiveSp,
+                lineHeight = effectiveLineHeight,
                 fontFamily = FontFamily.Monospace,
             ),
             color = BiuZText2,
-            softWrap = false,
+            softWrap = preview.wrapLongLines,
         )
     }
 }

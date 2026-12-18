@@ -29,6 +29,7 @@ import java.util.UUID
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +131,8 @@ class AttachmentUploadService(
 
     private val lock = Any()
     private val itemsInternal = ArrayList<PendingAttachment>()
+    /** M10：在途上传单飞闸门（ensureAllCommitted 遇正在上传项等待完成，不再直接返回 false） */
+    private val inFlightUploads = HashMap<UUID, CompletableDeferred<Unit>>()
     private val scope = CoroutineScope(SupervisorJob() + backgroundDispatcher)
 
     /** 超限/来源读取类提示（短暂展示后自动清除）（iOS :77）。 */
@@ -304,28 +307,54 @@ class AttachmentUploadService(
     // MARK: 上传事务（A-4：BeginV4 → ChunkV4×N → CommitV4；失败 AbortV4；iOS :192-283）
 
     private suspend fun upload(item: PendingAttachment) {
-        if (item.state == PendingAttachment.State.uploading ||
-            item.state == PendingAttachment.State.committed
-        ) {
+        val (inFlight, ownedGate) = synchronized(lock) {
+            if (item.state == PendingAttachment.State.committed) {
+                return
+            }
+            val existing = inFlightUploads[item.id]
+            if (existing != null) {
+                existing to null
+            } else {
+                val gate = CompletableDeferred<Unit>()
+                inFlightUploads[item.id] = gate
+                item.state = PendingAttachment.State.uploading
+                item.errorText = null
+                null to gate
+            }
+        }
+        if (inFlight != null) {
+            inFlight.await()
             return
         }
-        item.state = PendingAttachment.State.uploading
-        item.errorText = null
+        val gate = ownedGate!!
         try {
-            item.ref = runTransaction(item)
-            item.uploadedBytes = item.data.size
-            item.state = PendingAttachment.State.committed
+            val committedRef = runTransaction(item)
+            synchronized(lock) {
+                item.ref = committedRef
+                item.uploadedBytes = item.data.size
+                item.state = PendingAttachment.State.committed
+            }
             onProgress?.invoke(item)
         } catch (e: CancellationException) {
             // 取消非失败（iOS 无对应分支——Kotlin 结构化取消显式让位）
-            item.state = PendingAttachment.State.failed
-            item.errorText = "附件上传已取消"
+            synchronized(lock) {
+                item.state = PendingAttachment.State.failed
+                item.errorText = "附件上传已取消"
+            }
             throw e
         } catch (e: Exception) {
             // 失败保留 uploadId/进度游标（Abort 未送达的事务可续传）；文案直出失败行
-            //（iOS :203-207 `catch` 全捕同口径）
-            item.state = PendingAttachment.State.failed
-            item.errorText = (e as? AttachmentUploadError)?.text ?: e.message ?: e.toString()
+            synchronized(lock) {
+                item.state = PendingAttachment.State.failed
+                item.errorText = (e as? AttachmentUploadError)?.text ?: e.message ?: e.toString()
+            }
+        } finally {
+            synchronized(lock) {
+                if (inFlightUploads[item.id] === gate) {
+                    inFlightUploads.remove(item.id)
+                }
+            }
+            gate.complete(Unit)
         }
     }
 

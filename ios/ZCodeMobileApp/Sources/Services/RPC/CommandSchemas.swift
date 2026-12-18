@@ -113,7 +113,9 @@ enum CommandSchemas {
                 ]))),
             ]))
         case "discardSharedContext":
-            return .object(PObjectShape.empty())
+            return .object(PObjectShape(fields: [
+                "contextId": .required(.nonEmptyString),
+            ], strict: true, deny: []))
         case "createSession":
             return .object(createSessionShape())
         case "switchModelConfig":

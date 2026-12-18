@@ -29,6 +29,26 @@ struct QueueBarView: View {
     @State private var draggingItemId: String?
     @State private var dropTargetId: String?
 
+    /// U7：队列拖拽重排锚点计算（对齐上游 ConversationQueuePanel.tsx:88-119）：
+    /// - 向上拖（fromIndex > overIndex）：插入目标之前 → beforeQueueItemId = targetId
+    /// - 向下拖（fromIndex < overIndex）：插入目标之后 → beforeQueueItemId = 移出 dragged 后 target 的下一项（无下一项即 nil = 队尾）
+    static func resolveReorderAnchor(
+        itemIds: [String],
+        draggedId: String,
+        targetId: String
+    ) -> String? {
+        guard let fromIndex = itemIds.firstIndex(of: draggedId),
+              let overIndex = itemIds.firstIndex(of: targetId),
+              fromIndex != overIndex else { return targetId }
+        if fromIndex > overIndex {
+            return targetId
+        }
+        let remaining = itemIds.filter { $0 != draggedId }
+        guard let overAfterRemoval = remaining.firstIndex(of: targetId) else { return nil }
+        let nextIndex = overAfterRemoval + 1
+        return nextIndex < remaining.count ? remaining[nextIndex] : nil
+    }
+
     private func showFeedback(_ message: String?) {
         guard let message else { return }
         feedbackClear?.cancel()
@@ -171,10 +191,23 @@ struct QueueBarView: View {
                                     .background(T.accentDim.opacity(0.5))
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
-                            Text(item.text)
-                                .font(T.font(12))
-                                .foregroundColor(owner == .other ? T.text2 : T.text)
-                                .lineLimit(2)
+                            let displayText: String = {
+                                guard item.isCompact else { return item.text }
+                                let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if trimmed.lowercased() == "/compact" {
+                                    return String(localized: "压缩上下文")
+                                }
+                                if trimmed.lowercased().hasPrefix("/compact ") {
+                                    return String(trimmed.dropFirst("/compact ".count))
+                                }
+                                return trimmed
+                            }()
+                            if !displayText.isEmpty {
+                                Text(displayText)
+                                    .font(T.font(12))
+                                    .foregroundColor(owner == .other ? T.text2 : T.text)
+                                    .lineLimit(2)
+                            }
                         }
                         if item.isGuide {
                             Text(String(localized: "引导模式"))
@@ -207,17 +240,20 @@ struct QueueBarView: View {
                             showFeedback(message)
                         }
                         .accessibilityIdentifier("05-queue-act-send-\(item.id)")
-                        rowAction(icon: "pencil", label: String(localized: "编辑")) {
-                            Task {
-                                if let message = await onBeginEdit(item.id) {
-                                    showFeedback(message)
-                                } else {
-                                    editingText = item.text
-                                    editingItemId = item.id
+                        // U7：对齐 web ConversationQueuePanel——/compact 队列项不可编辑
+                        if !item.isCompact {
+                            rowAction(icon: "pencil", label: String(localized: "编辑")) {
+                                Task {
+                                    if let message = await onBeginEdit(item.id) {
+                                        showFeedback(message)
+                                    } else {
+                                        editingText = item.text
+                                        editingItemId = item.id
+                                    }
                                 }
                             }
+                            .accessibilityIdentifier("05-queue-act-edit-\(item.id)")
                         }
-                        .accessibilityIdentifier("05-queue-act-edit-\(item.id)")
                         if queue.items.first?.id != item.id {
                             rowAction(icon: "arrow.up.to.line", label: "") {
                                 let message = await onMoveUp(item.id)
@@ -253,8 +289,12 @@ struct QueueBarView: View {
                         draggingItemId: $draggingItemId,
                         dropTargetId: $dropTargetId,
                         onDrop: { draggedId, targetId in
+                            let beforeId = Self.resolveReorderAnchor(
+                                itemIds: queue.items.map(\.id),
+                                draggedId: draggedId,
+                                targetId: targetId)
                             Task {
-                                let message = await onReorder?(draggedId, targetId)
+                                let message = await onReorder?(draggedId, beforeId)
                                 showFeedback(message)
                             }
                         }))

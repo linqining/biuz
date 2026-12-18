@@ -469,6 +469,13 @@ struct ReferenceFilePickerSheet: View {
             }
             .padding(.horizontal, T.sp4)
 
+            SearchField(
+                text: $query,
+                placeholder: String(localized: "搜索文件名或路径"),
+                identifier: "03-filepicker-search")
+                .padding(.horizontal, T.sp4)
+                .padding(.bottom, T.sp2)
+
             if isLoading {
                 CenterLoadingView(text: "正在读取工作区…").frame(maxHeight: .infinity)
             } else if matched.isEmpty {

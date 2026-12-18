@@ -1488,14 +1488,11 @@ struct ToolResultImageStrip: View {
             }
         }
         .padding(.vertical, T.sp2)
-        // 自绘覆盖层（不用 fullScreenCover）：工具卡同视图链上 AttachmentThumbView 已占
-        // 一个 fullScreenCover 位点，「同链双 cover 后挂遮蔽先挂」是本项目实测过的坑
-        // （见 AttachmentThumbView 的 FullscreenAttachment 注释）。overlay 无此问题。
-        .overlay {
-            if let image = fullscreen {
-                ToolResultImageFullscreen(image: image) { fullscreen = nil }
-                    .transition(.opacity)
-            }
+        // U9：改用 .sheet(item:) 独立窗口承载全屏大图，避免原 .overlay 被 96pt 缩略条裁切，
+        // 且不与 AttachmentThumbView 链上的 .fullScreenCover 冲突。
+        .sheet(item: $fullscreen) { image in
+            ToolResultImageFullscreen(image: image) { fullscreen = nil }
+                .presentationBackground(.black)
         }
     }
 }

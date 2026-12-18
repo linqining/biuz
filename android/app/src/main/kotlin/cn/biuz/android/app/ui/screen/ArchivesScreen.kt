@@ -258,11 +258,13 @@ fun ArchivesScreen(
                     scope.launch {
                         busyId = target.id
                         actionError = null
-                        val ok = runCatching { store.deleteTask(target.id) }.getOrDefault(false)
+                        // F5：归档项必须走 zcode-task.deleteArchivedTasks（deleteTask 对已归档任务必报 sessionNotFound）
+                        val result = runCatching {
+                            store.deleteArchivedTasks(listOf(target.id))
+                        }.getOrNull()
+                        val ok = result != null && target.id in result.deletedTaskIds
                         busyId = null
                         if (!ok) {
-                            // §5-12：真实拒因原文优先（SessionsScreen 清理同口径），通用文案兜底
-                            // （R5 复检修正：此前恒出通用文案，桌面拒因被吞）
                             actionError = store.lastTaskWriteFailureText().ifEmpty { deleteFailedText }
                         } else {
                             reload()
@@ -279,21 +281,20 @@ fun ArchivesScreen(
     }
 
     if (deleteAllConfirm) {
+        // F5：「全部删除」以全量 items 为对象，避免因搜索过滤导致只删子集
+        val allArchivedSnapshot = items
         AlertDialog(
             onDismissRequest = { deleteAllConfirm = false },
-            title = { Text(stringResource(R.string.archives_delete_title, filtered.size)) },
+            title = { Text(stringResource(R.string.archives_delete_title, allArchivedSnapshot.size)) },
             text = { Text(stringResource(R.string.archives_delete_description)) },
             confirmButton = {
                 TextButton(onClick = {
                     deleteAllConfirm = false
                     scope.launch {
                         actionError = null
-                        val snapshot = filtered
-                        // G43：deleteArchivedTasks 批量 RPC（web archivedTaskDeletion 同构——
-                        // 归档 guard 桌面逐项事务；此前逐行 deleteTask 对已归档行报
-                        // sessionNotFound，批量面才是桌面正规入口）
+                        // G43 / F5：deleteArchivedTasks 批量 RPC（按各任务归属工作区分块）
                         val result = runCatching {
-                            store.deleteArchivedTasks(snapshot.map { it.id })
+                            store.deleteArchivedTasks(allArchivedSnapshot.map { it.id })
                         }.getOrNull()
                         if (result == null) {
                             // 结果行与 SessionsScreen「全部删除」同词表（stringResource；

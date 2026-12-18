@@ -161,5 +161,8 @@ fun parseDesktopSettingEntries(json: JSONValue?): List<DesktopSettingsRow> {
             if (!handled) for ((k, v) in dict) collectScalar(k, v)
         }
     }
-    return raw.map { (key, value, readonly) -> DesktopSettingsRow(key, value, readonly) }
+    // F7：托管桌面端 setting.update({dataBaseDir}) 必抛异常（settingService.ts:461-464），强置只读
+    return raw.map { (key, value, readonly) ->
+        DesktopSettingsRow(key, value, readonly || key == "dataBaseDir")
+    }
 }

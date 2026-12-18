@@ -69,12 +69,11 @@ fun AppearanceScreen(
     onBack: () -> Unit,
 ) {
     val current by settings.appearance.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var fontScalePx by remember { mutableIntStateOf(UiFontScale.px) }
-    val previewPrefs = remember { context.getSharedPreferences("zcode.code.preview.v1", Context.MODE_PRIVATE) }
-    var codeFontPx by remember { mutableIntStateOf(previewPrefs.getInt("fontSizePx", UiFontScale.DEFAULT_PX).coerceIn(12, 20)) }
-    var showLineNumbers by remember { mutableStateOf(previewPrefs.getBoolean("showLineNumbers", true)) }
-    var wrapLongLines by remember { mutableStateOf(previewPrefs.getBoolean("wrapLongLines", false)) }
+    val preview = cn.biuz.android.app.ui.theme.CodePreviewScale.current
+    val codeFontPx = preview.fontSizePx
+    val showLineNumbers = preview.showLineNumbers
+    val wrapLongLines = preview.wrapLongLines
 
     @Composable
     fun label(appearance: AppAppearance): String = when (appearance) {
@@ -141,8 +140,8 @@ fun AppearanceScreen(
                         onValueChange = { raw ->
                             val snapped = kotlin.math.round(raw).toInt().coerceIn(12, 20)
                             if (snapped != codeFontPx) {
-                                codeFontPx = snapped
-                                previewPrefs.edit().putInt("fontSizePx", snapped).apply()
+                                cn.biuz.android.app.ui.theme.CodePreviewScale.current =
+                                    preview.copy(fontSizePx = snapped)
                             }
                         },
                         valueRange = 12f..20f,
@@ -165,8 +164,8 @@ fun AppearanceScreen(
                     Switch(
                         checked = showLineNumbers,
                         onCheckedChange = { checked ->
-                            showLineNumbers = checked
-                            previewPrefs.edit().putBoolean("showLineNumbers", checked).apply()
+                            cn.biuz.android.app.ui.theme.CodePreviewScale.current =
+                                preview.copy(showLineNumbers = checked)
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = BiuZOnAccent,
@@ -187,8 +186,8 @@ fun AppearanceScreen(
                     Switch(
                         checked = wrapLongLines,
                         onCheckedChange = { checked ->
-                            wrapLongLines = checked
-                            previewPrefs.edit().putBoolean("wrapLongLines", checked).apply()
+                            cn.biuz.android.app.ui.theme.CodePreviewScale.current =
+                                preview.copy(wrapLongLines = checked)
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = BiuZOnAccent,

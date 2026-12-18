@@ -339,6 +339,11 @@ class RelayTransport(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 RelayV2.fetchToken(httpOrigin = origin, jwt = jwt, httpClient = tokenHttpClient)
             }
+        } catch (e: RelayTokenException.AuthRequired) {
+            throw RPCError(
+                message = e.message ?: "云中继登录已失效，请重新登录 Z.ai 账号",
+                name = "RelayAuthRequired",
+            )
         } catch (e: RelayTokenException) {
             throw RPCError(message = e.message ?: "中继 token 获取失败", name = "RelayToken")
         }
@@ -794,7 +799,7 @@ class RelayTransport(
                 linkedMapOf(
                     "type" to JSONValue.Str("data"),
                     "payload" to JSONValue.Obj(request),
-                    "client_ts" to jsonMillis(System.currentTimeMillis()),
+                    "client_ts" to clientTimestampJson(),
                 ),
             )
             log(RelayLogKind.working, "→ $zcodeType requestId=${requestId.take(8)}…")
@@ -814,9 +819,14 @@ class RelayTransport(
     private suspend fun timeoutAppRequest(requestId: String, zcodeType: String, bridgeSessionId: String?) {
         val deferred = mutex.withLock {
             if (bridgeSessionId != null) {
+                // P11：核对 bridgeSessionId 匹配当前 waiter，防旧桥超时定时器误杀新桥请求
                 val waiter = bridgeOpenWaiter
-                bridgeOpenWaiter = null
-                waiter?.continuation
+                if (waiter == null || waiter.bridgeSessionId != bridgeSessionId) {
+                    null
+                } else {
+                    bridgeOpenWaiter = null
+                    waiter.continuation
+                }
             } else {
                 appRequestWaiters.remove(requestId)
             }
@@ -840,7 +850,7 @@ class RelayTransport(
                 linkedMapOf(
                     "type" to JSONValue.Str("data"),
                     "payload" to JSONValue.Obj(LinkedHashMap(payload)),
-                    "client_ts" to jsonMillis(System.currentTimeMillis()),
+                    "client_ts" to clientTimestampJson(),
                 ),
             )
             log(RelayLogKind.working, "→ $zcodeType（单向通知）")
@@ -920,15 +930,21 @@ class RelayTransport(
 
     private suspend fun sendPairStatusQuery() {
         mutex.withLock {
-            sendJSONLocked(
-                linkedMapOf(
-                    "type" to JSONValue.Str("pair_status_query"),
-                    "device_sid" to JSONValue.Str(config.deviceSid),
-                    "client_ts" to jsonMillis(System.currentTimeMillis()),
-                ),
+            val fields = linkedMapOf<String, JSONValue>(
+                "type" to JSONValue.Str("pair_status_query"),
+                "client_ts" to clientTimestampJson(),
             )
+            // P12：V2 契约 pair_status_query 不带 device_sid（与 iOS RelayTransport.swift:804 对齐）
+            if (!config.isV2) {
+                fields["device_sid"] = JSONValue.Str(config.deviceSid)
+            }
+            sendJSONLocked(fields)
         }
     }
+
+    /** P12：V2 client_ts 为秒、V1 为毫秒（与 iOS RelayTransport.swift:378-381 对齐）。 */
+    internal fun clientTimestampJson(nowMs: Long = System.currentTimeMillis()): JSONValue =
+        jsonMillis(if (config.isV2) nowMs / 1000L else nowMs)
 
     // MARK: 重连（指数退避 min(10s, 500ms·2^n)；重走 auth_init）
 
@@ -1158,7 +1174,7 @@ class RelayTransport(
                     linkedMapOf(
                         "type" to JSONValue.Str("data"),
                         "payload" to JSONValue.Obj(LinkedHashMap(frame)),
-                        "client_ts" to jsonMillis(System.currentTimeMillis()),
+                        "client_ts" to clientTimestampJson(),
                     ),
                 )
                 batch.nextFrameIndex += 1
@@ -1231,7 +1247,7 @@ class RelayTransport(
             linkedMapOf(
                 "type" to JSONValue.Str("data"),
                 "payload" to JSONValue.Obj(LinkedHashMap(RelayFrameCodec.makeAck(identity, ackMessageSeq))),
-                "client_ts" to jsonMillis(System.currentTimeMillis()),
+                "client_ts" to clientTimestampJson(),
             ),
         )
     }

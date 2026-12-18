@@ -161,21 +161,38 @@ internal suspend fun RemoteConversationStore.messagesImpl(conversationId: String
 }
 
 /**
- * 向上分页（iOS loadOlder :884-900 直译）：取 rows 最小 rowId 为游标拉更早一页，
- * rowId 字典天然拼接去重；返回是否还有更早数据。中继瞬断会让单页拉取静默失败
- * （表未增长且报无更多）：1.2s 退避重试一次。
+ * 向上分页（M8 单飞 + 游标校验 + 仅 RPC 失败退避重试）：
+ * 取 rows 最小 rowId 为游标拉更早一页，仅合并 rowId < oldest 的行；
+ * 正常到顶返回 0 行不再误等 1.2s 重试，仅 RPC/传输错误时退避重试一次。
  */
 internal suspend fun RemoteConversationStore.loadOlderImpl(conversationId: String): Boolean {
+    val existing = inFlightLoadOlder[conversationId]
+    if (existing != null) return existing.await()
+    val gate = CompletableDeferred<Boolean>()
+    val prev = inFlightLoadOlder.putIfAbsent(conversationId, gate)
+    if (prev != null) return prev.await()
+    return try {
+        val result = performLoadOlder(conversationId)
+        gate.complete(result)
+        result
+    } catch (e: Throwable) {
+        gate.completeExceptionally(e)
+        throw e
+    } finally {
+        inFlightLoadOlder.remove(conversationId, gate)
+    }
+}
+
+private suspend fun RemoteConversationStore.performLoadOlder(conversationId: String): Boolean {
     val oldest = mutex.withLock { rows[conversationId]?.keys?.minOrNull() } ?: return false
-    val beforeCount = mutex.withLock { rows[conversationId]?.size ?: 0 }
-    var hasMore = loadHistory(
+    var outcome = loadHistoryResult(
         conversationId = conversationId,
         beforeRowId = oldest,
         timeout = PAGE_FETCH_TIMEOUT,
     )
-    if (!hasMore && mutex.withLock { rows[conversationId]?.size ?: 0 } == beforeCount) {
+    if (outcome.second) {
         delay(RemoteConversationStore.PAGE_RETRY_BACKOFF_MS)
-        hasMore = loadHistory(
+        outcome = loadHistoryResult(
             conversationId = conversationId,
             beforeRowId = oldest,
             timeout = PAGE_FETCH_TIMEOUT,
@@ -183,18 +200,51 @@ internal suspend fun RemoteConversationStore.loadOlderImpl(conversationId: Strin
     }
     mutex.withLock { rebuildMessagesLocked(conversationId) }
     yieldReplacedSyncingBaseline(conversationId)
-    return hasMore
+    return outcome.first
 }
 
 /**
- * 订阅序（陷阱④+工程纪律 3+A8，逐条不可换位）：
+ * 订阅序（陷阱④+工程纪律 3+A8 + M7 每会话单飞与世代守卫）：
  * ① barrier.begin（订阅发起前标记 in-flight）；
- * ② 帧 handler 注册（本地路由表，先注册无副作用；订阅失败残留无害——幂等落表）；
+ * ② 帧 handler 注册（本地路由表，先注册无副作用）；
  * ③ 丢帧自愈 handler；
  * ④ ensureConversationFrameStream（帧面与订阅同 workspace，幂等多路挂载）；
- * ⑤ subscribeConversationV4（topic + sessionId + workspace 信封）。
+ * ⑤ subscribeConversationV4（topic + sessionId + workspace 信封）；
+ * ⑥ 世代校验：在途期间若被 dispose/新一轮取代则立即退订迟到 subId。
  */
 internal suspend fun RemoteConversationStore.ensureConversationSubscribed(conversationId: String) {
+    if (mutex.withLock { conversationSubscriptions[conversationId] != null }) return
+    val existing = inFlightConversationSubscribes[conversationId]
+    if (existing != null) {
+        existing.await()
+        return
+    }
+    val gate = CompletableDeferred<Unit>()
+    val prev = inFlightConversationSubscribes.putIfAbsent(conversationId, gate)
+    if (prev != null) {
+        prev.await()
+        return
+    }
+    val generation = mutex.withLock {
+        val next = (conversationSubscriptionGeneration[conversationId] ?: 0) + 1
+        conversationSubscriptionGeneration[conversationId] = next
+        next
+    }
+    try {
+        performConversationSubscribe(conversationId, generation)
+        gate.complete(Unit)
+    } catch (e: Throwable) {
+        gate.completeExceptionally(e)
+        throw e
+    } finally {
+        inFlightConversationSubscribes.remove(conversationId, gate)
+    }
+}
+
+private suspend fun RemoteConversationStore.performConversationSubscribe(
+    conversationId: String,
+    generation: Int,
+) {
     if (mutex.withLock { conversationSubscriptions[conversationId] != null }) return
     val topic = "conversation/$conversationId"
     try {
@@ -207,8 +257,7 @@ internal suspend fun RemoteConversationStore.ensureConversationSubscribed(conver
         frameSurface.setFrameDropHandler(key = "conversation") {
             scope.launch { resyncAllConversations() }
         }
-        // 帧面与订阅同 workspace【P0-1，2026-10-08 真机实据 sess_e8677b05】：上游
-        // ownsFrame 按 workspaceKey 硬匹配，帧面挂错区则快照/revision/增量全丢。
+        // 帧面与订阅同 workspace【P0-1，2026-10-08 真机实据 sess_e8677b05】
         val target = workspaceTarget(conversationId, null)
         frameSurface.ensureConversationFrameStream(
             workspacePath = target.first,
@@ -221,9 +270,6 @@ internal suspend fun RemoteConversationStore.ensureConversationSubscribed(conver
         val reply = transport.call(
             "zcode-agent", "subscribeConversationV4", RPCValue.json(JSONValue.Obj(fields)),
         )
-        // 回执形态：{ack:{subscriptionId,mode,logEpoch}}（中继桥实测）；顶层兼容局域网直连。
-        // 取不到 = 自愈链路失效（AGENTS §5-7：resync/丢帧自愈全依赖 subId），视为订阅失败
-        // 走兜底链——静默落空仍走成功路径会让 CAS 全族被本地拒发门永久拒发（iOS P1② 同案）
         val json = reply.jsonValue
         val ack = json?.get("ack")?.objectValue
         val subscriptionId = ack?.get("subscriptionId")?.stringValue
@@ -239,9 +285,22 @@ internal suspend fun RemoteConversationStore.ensureConversationSubscribed(conver
             reconcileViaReadSession(conversationId)
             return
         }
+        // M7 世代校验：在途期间已被 dispose 或新一轮取代，退订迟到 subId 避免桌面订阅泄漏
+        val isCurrentGeneration = mutex.withLock {
+            conversationSubscriptionGeneration[conversationId] == generation
+        }
+        if (!isCurrentGeneration) {
+            frameBarrier.abort(conversationId)
+            val unsubFields = LinkedHashMap<String, JSONValue>()
+            unsubFields["topic"] = JSONValue.Str(topic)
+            unsubFields["subscriptionId"] = JSONValue.Str(subscriptionId)
+            applySessionTarget(unsubFields, conversationId)
+            runCatching {
+                transport.call("zcode-agent", "unsubscribeConversationV4", RPCValue.json(JSONValue.Obj(unsubFields)))
+            }
+            return
+        }
         mutex.withLock { conversationSubscriptionIds[conversationId] = subscriptionId }
-        // 屏障放行：subId 已落库，暂存帧按原序回放；overflow=暂存超限（增量连续性
-        // 不可保证）→ 全量 resync 重建（上游 initialFrameStagingOverflow 同语义）
         when (val outcome = frameBarrier.finish(conversationId)) {
             is AckActivationBarrier.FinishOutcome.Frames ->
                 for (frame in outcome.frames) {
@@ -262,7 +321,6 @@ internal suspend fun RemoteConversationStore.ensureConversationSubscribed(conver
             "sub ok rows=${mutex.withLock { rows[conversationId]?.size ?: -1 }}",
         )
     } catch (e: CancellationException) {
-        // 订阅未成立：暂存帧整体丢弃（未取得订阅的帧不可信）
         frameBarrier.abort(conversationId)
         throw e
     } catch (e: Exception) {
@@ -273,10 +331,7 @@ internal suspend fun RemoteConversationStore.ensureConversationSubscribed(conver
             e.toString()
         }
         diag("diag.conv.${conversationId.take(14)}", "sub ERR $detail")
-        // 失败透出（read 面协议 conversationLoadFailure）：UI 错误态+重试的数据源
         mutex.withLock { loadFailures[conversationId] = loadFailureText("订阅会话", e) }
-        // 订阅失败兜底第二步：readSession（只读恢复）对账展示态，修正挂起交互角标；
-        // 消息仍以可用流/分页为准。
         reconcileViaReadSession(conversationId)
     }
 }
@@ -349,6 +404,9 @@ internal suspend fun RemoteConversationStore.resyncAllConversationsImpl() {
  */
 internal suspend fun RemoteConversationStore.disposeConversation(conversationId: String) {
     val (handle, subscriptionId) = mutex.withLock {
+        // M7：先递增世代号，截停在途 subscribeConversationV4
+        conversationSubscriptionGeneration[conversationId] =
+            (conversationSubscriptionGeneration[conversationId] ?: 0) + 1
         val h = conversationSubscriptions.remove(conversationId) ?: return
         val s = conversationSubscriptionIds.remove(conversationId)
         h to s
@@ -358,11 +416,14 @@ internal suspend fun RemoteConversationStore.disposeConversation(conversationId:
     frameSurface.removeFrameHandler(topic = "conversation/$conversationId")
     mutex.withLock {
         conversationWatermarks.remove(conversationId)
-        // 水位与 revision 同清（iOS §11.3：只清水位不清 revision 会让重进会话的
-        // ensureStateRevision 被残留旧值立即满足，而 logEpoch 已清，CAS 命令被误拦）
         conversationStateRevisions.remove(conversationId)
         snapshotState.remove(conversationId)
         pendingInteractions.remove(conversationId)
+        // M6：keep-warm 到期后若保留旧行缓存供下次快速首屏，记入 fullResyncSnapshotsPending，
+        // 确保冷重订收到的首帧快照整表替换旧行，不残留断订期间已删除/rewind/跨纪元行
+        if (!rows[conversationId].isNullOrEmpty()) {
+            fullResyncSnapshotsPending.add(conversationId)
+        }
     }
     val fields = LinkedHashMap<String, JSONValue>()
     fields["topic"] = JSONValue.Str("conversation/$conversationId")
@@ -387,7 +448,14 @@ internal suspend fun RemoteConversationStore.loadHistory(
     beforeRowId: Int?,
     retryOnTimeout: Boolean = true,
     timeout: kotlin.time.Duration = HISTORY_FETCH_TIMEOUT,
-): Boolean {
+): Boolean = loadHistoryResult(conversationId, beforeRowId, retryOnTimeout, timeout).first
+
+private suspend fun RemoteConversationStore.loadHistoryResult(
+    conversationId: String,
+    beforeRowId: Int?,
+    retryOnTimeout: Boolean = true,
+    timeout: kotlin.time.Duration = HISTORY_FETCH_TIMEOUT,
+): Pair<Boolean, Boolean> {
     val fields = LinkedHashMap<String, JSONValue>()
     applySessionTarget(fields, conversationId)
     fields["limit"] = JSONValue.Int(200)
@@ -402,12 +470,10 @@ internal suspend fun RemoteConversationStore.loadHistory(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        // 超时首败：1.2s 退避自动重试一次再落错误态（仅初始拉取重试——loadOlder 已有
-        // 「表未增长」重试，叠加会三连发）。重试也超时才记录失败
         if (retryOnTimeout && beforeRowId == null && isTimeoutError(e)) {
             diag("diag.rowsrange.${conversationId.take(14)}", "rowsRange TIMEOUT 首败，1.2s 后重试一次")
             delay(RemoteConversationStore.PAGE_RETRY_BACKOFF_MS)
-            return loadHistory(
+            return loadHistoryResult(
                 conversationId = conversationId,
                 beforeRowId = null,
                 retryOnTimeout = false,
@@ -420,9 +486,9 @@ internal suspend fun RemoteConversationStore.loadHistory(
         }
         diag("diag.rowsrange.${conversationId.take(14)}", "rowsRange ERR $detail")
         mutex.withLock { loadFailures[conversationId] = loadFailureText("拉取历史", e) }
-        return false
+        return false to true
     }
-    val dict = result.jsonValue?.objectValue ?: return false
+    val dict = result.jsonValue?.objectValue ?: return false to false
     val currentEpoch = mutex.withLock { conversationWatermarks[conversationId]?.logEpoch }
     val atEpoch = dict["atLogEpoch"]?.stringValue
     if (!atEpoch.isNullOrEmpty() && !currentEpoch.isNullOrEmpty() && atEpoch != currentEpoch) {
@@ -430,11 +496,13 @@ internal suspend fun RemoteConversationStore.loadHistory(
             "diag.rowsrange.${conversationId.take(14)}",
             "rowsRange epoch 失配作废（at=$atEpoch current=$currentEpoch）",
         )
-        return false
+        return false to false
     }
     val pageRows = ArrayList<RowRecord>()
     for (row in dict["rows"]?.arrayValue ?: emptyList()) {
         val rowId = row.objectValue?.get("rowId")?.intValue ?: continue
+        // M8：向上翻页游标守卫——只接收严格早于 beforeRowId 的行
+        if (beforeRowId != null && rowId >= beforeRowId) continue
         pageRows.add(RowRecord(rowId = rowId, json = row))
     }
     var tableSize = 0
@@ -448,7 +516,6 @@ internal suspend fun RemoteConversationStore.loadHistory(
         rebuildMessagesLocked(conversationId)
         loadFailures[conversationId] = null
     }
-    // 诊断：向上分页取证（游标/页行数/页行号范围/表总量/hasMore）
     val pageIds = pageRows.map { it.rowId }.sorted()
     val rangeText = if (pageIds.isEmpty()) "" else " range=[${pageIds.first()}..${pageIds.last()}]"
     diag(
@@ -458,8 +525,7 @@ internal suspend fun RemoteConversationStore.loadHistory(
             " hasMoreField=${dict["hasMore"]?.boolValue?.toString() ?: "absent"}" +
             " respKeys=${dict.keys.sorted().take(8)}",
     )
-    // hasMore 显式字段优先；缺席时非空页视为可能还有更早数据（loadOlder 再探一页）
-    return dict["hasMore"]?.boolValue ?: pageRows.isNotEmpty()
+    return (dict["hasMore"]?.boolValue ?: pageRows.isNotEmpty()) to false
 }
 
 /**
@@ -679,10 +745,19 @@ internal fun RemoteConversationStore.handleConversationFrameLocked(conversationI
 internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, delta: JSONValue): Boolean {
     val dict = delta.objectValue ?: return false
     return when (dict["op"]?.stringValue) {
-        "row.appended", "row.upserted" -> {
+        "row.appended" -> {
             val row = dict["row"] ?: return false
             val rowId = row.objectValue?.get("rowId")?.intValue ?: return false
             rows.getOrPut(conversationId) { HashMap() }[rowId] = RowRecord(rowId, row)
+            false
+        }
+        "row.upserted" -> {
+            // 【实证·上游仓 apply.ts:87-98】：未加载窗口外 rowId 必须 no-op，禁止凭空插入造成分页空洞
+            val row = dict["row"] ?: return false
+            val rowId = row.objectValue?.get("rowId")?.intValue ?: return false
+            val table = rows[conversationId] ?: return false
+            if (!table.containsKey(rowId)) return false
+            table[rowId] = RowRecord(rowId, row)
             false
         }
         "row.removed" -> {
@@ -705,7 +780,7 @@ internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, de
             val rowDict = record.json.objectValue?.toMutableMap() ?: return false
             val path = dict["path"]?.stringValue ?: "text"
             appendText(rowDict, path, append)
-            record.json = JSONValue.Obj(rowDict)
+            rows[conversationId]?.put(rowId, RowRecord(rowId, JSONValue.Obj(rowDict)))
             false
         }
         "state.updated" -> {
@@ -744,7 +819,8 @@ internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, de
                     val remaining = table.runs.filter {
                         it.objectValue?.get("runId")?.stringValue != runId
                     }
-                    val revision = dict["revision"]?.longValue() ?: table.revision
+                    val incomingRev = dict["revision"]?.longValue()
+                    val revision = if (incomingRev != null) maxOf(table.revision, incomingRev) else table.revision
                     workflowRunTables[conversationId] = WorkflowRunTable(revision, remaining)
                 }
             }
@@ -832,27 +908,38 @@ internal fun RemoteConversationStore.applyWorkflowRunsStateLocked(conversationId
     workflowMirrorStore?.save(conversationId, runs.takeLast(RemoteConversationStore.WORKFLOW_MIRROR_CAP))
 }
 
+private fun isCompleteWorkflowRunHeader(header: Map<String, JSONValue>): Boolean {
+    val runId = header["runId"]?.stringValue
+    val status = header["status"]?.stringValue
+    if (runId.isNullOrEmpty() || status.isNullOrEmpty()) return false
+    if (header["usage"]?.objectValue == null) return false
+    if (header["lastEventSequence"]?.longValue() == null) return false
+    return true
+}
+
 /**
- * workflowRun.updated（delta.ts:122；iOS :3362-3420 直译）：header 键整键替换（run patch +
- * cleared 清除）+ actors/nodes 条目按 (siteId, ordinal) 整条 upsert/移除。runId 不在表中
- * 且带 run 键 → 新建条目。绝无字段级深合并。
+ * workflowRun.updated（delta.ts:122；workflow-runs-delta.ts:309-348）：
+ * - revision 取 max；
+ * - 未知 run 仅当必填 header 键齐全时诞生，残缺 patch 按 no-op（仅跟进 revision）；
+ * - header 键整键替换（run patch + cleared 清除）+ actors/nodes 按 (siteId, ordinal) 整条 upsert/移除。
  */
 internal fun RemoteConversationStore.applyWorkflowRunUpdatedLocked(conversationId: String, dict: Map<String, JSONValue>) {
     val runId = dict["runId"]?.stringValue ?: return
     val existing = workflowRunTables[conversationId]
     var revision = existing?.revision ?: 0L
     val runs = ArrayList(existing?.runs ?: emptyList())
-    dict["revision"]?.longValue()?.let { revision = it }
+    dict["revision"]?.longValue()?.let { revision = maxOf(revision, it) }
     var index = runs.indexOfFirst { it.objectValue?.get("runId")?.stringValue == runId }
-    // ① 新建条目（run 完整对象在场且表中无此 run）
+    // ① 新建条目（仅完整 header 才允许诞生；残缺增量按 no-op 处理，只更新 revision 不造幽灵行）
     if (index < 0) {
         val fullRun = dict["run"]?.objectValue
-        if (fullRun != null) {
+        if (fullRun != null && isCompleteWorkflowRunHeader(fullRun)) {
             runs.add(JSONValue.Obj(fullRun))
             index = runs.size - 1
         } else {
-            // iOS `guard var entry = index.flatMap {...} else { return }` 同口径：
-            // 无既有条目且无完整 run 载荷 → 不动表（revision 也不推进）
+            if (existing != null && revision != existing.revision) {
+                workflowRunTables[conversationId] = WorkflowRunTable(revision, runs)
+            }
             return
         }
     }
@@ -1372,17 +1459,21 @@ internal fun RemoteConversationStore.rowTimestampImpl(row: Map<String, JSONValue
     return System.currentTimeMillis()
 }
 
-/** toolName → ToolKind（bash/edit/read/ask/browser 五类；未知归 bash）（iOS :1843-1858）。 */
+/** toolName → ToolKind（M9 与 iOS mapToolKind 同序：todo 先于 read/write，补齐 mcp/webfetch/search）。 */
 internal fun RemoteConversationStore.mapToolKind(toolName: String?): ToolKind {
     val name = (toolName ?: "").lowercase()
     return when {
+        name.contains("todo") -> ToolKind.todo
         name.contains("bash") || name.contains("shell") || name.contains("terminal") -> ToolKind.bash
         name.contains("edit") || name.contains("write") || name.contains("patch") ||
             name.contains("apply") -> ToolKind.edit
         name.contains("read") || name.contains("grep") || name.contains("glob") ||
-            name.contains("search") || name.contains("list") -> ToolKind.read
+            name.contains("list") -> ToolKind.read
         name.contains("ask") || name.contains("question") -> ToolKind.ask
         name.contains("browser") || name.contains("navigate") -> ToolKind.browser
+        name.contains("mcp") -> ToolKind.mcp
+        name.contains("webfetch") || name.contains("web_fetch") || name.contains("fetch") -> ToolKind.webfetch
+        name.contains("websearch") || name.contains("search") -> ToolKind.search
         else -> ToolKind.bash
     }
 }
@@ -1481,7 +1572,8 @@ internal fun RemoteConversationStore.extractToolResultImagesImpl(row: Map<String
             val dict = item.objectValue ?: continue
             val mimeType = dict["mimeType"]?.stringValue ?: dict["mime_type"]?.stringValue
             if (mimeType == null || !mimeType.startsWith("image/")) continue
-            val base64 = dict["data"]?.stringValue?.takeIf { it.isNotEmpty() }
+            // 【实证·上游仓 toolDisplay.ts:221】：node_repl_images 使用 base64 键，cua media 使用 data 键
+            val base64 = (dict["base64"]?.stringValue ?: dict["data"]?.stringValue)?.takeIf { it.isNotEmpty() }
             val artifactUri = dict["artifactUri"]?.stringValue ?: dict["uri"]?.stringValue
             // data 与 artifactUri 都没有 = 无法展示的空条目，不入列
             if (base64 == null && artifactUri == null) continue
@@ -1513,6 +1605,8 @@ internal fun RemoteConversationStore.toolCallRowMessageImpl(
     val status = row["status"]?.stringValue ?: "running"
     val outputText = row["output"]?.objectValue?.get("text")?.stringValue
         ?: row["outputPreview"]?.objectValue?.get("text")?.stringValue
+        ?: row["progress"]?.objectValue?.get("previewLine")?.stringValue
+        ?: row["progress"]?.objectValue?.get("message")?.stringValue
         ?: row["progress"]?.objectValue?.get("text")?.stringValue
     // G-020：workflow 启动类工具调用宽容取关联 runId（行 result/回执内 runId 键）
     val rawToolName = row["toolName"]?.stringValue ?: row["name"]?.stringValue
@@ -1530,14 +1624,20 @@ internal fun RemoteConversationStore.toolCallRowMessageImpl(
     } else {
         null
     }
+    val outputDisplay = row["output"]?.objectValue?.get("display")?.objectValue
+    val rowDisplay = row["display"]?.objectValue
     val toolCall = ToolCall(
         id = row["toolCallId"]?.stringValue ?: "tool-$rowId",
         kind = mapToolKind(row["toolName"]?.stringValue),
         target = row["inputText"]?.stringValue ?: row["toolName"]?.stringValue ?: "",
         status = mapToolStatus(status),
         duration = null,
-        addedLines = row["display"]?.objectValue?.get("addedLines")?.intValue,
-        removedLines = row["display"]?.objectValue?.get("removedLines")?.intValue,
+        addedLines = outputDisplay?.get("additions")?.intValue
+            ?: rowDisplay?.get("additions")?.intValue
+            ?: rowDisplay?.get("addedLines")?.intValue,
+        removedLines = outputDisplay?.get("deletions")?.intValue
+            ?: rowDisplay?.get("deletions")?.intValue
+            ?: rowDisplay?.get("removedLines")?.intValue,
         output = outputText,
         diff = null,
         entityId = if (includeRetryCursor) row["entityId"]?.stringValue else null,

@@ -113,6 +113,7 @@ class RemoteFileStore(
 
     private var watcherId: String? = null
     private var watcherStarted = false
+    private var watcherStarting = false
     private var changeSubscription: EventSubscription? = null
     /** 变更通知流（iOS treeChangeContinuations 逐订阅者 yield 的 Kotlin 承载）。 */
     private val treeChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 64)
@@ -161,7 +162,16 @@ class RemoteFileStore(
      * watch 失败静默（旧服务端无该 additive 面时文件树退回手动刷新）。
      */
     private suspend fun startWatching() {
-        if (mutex.withLock { watcherStarted }) return
+        // M10：锁内原子占位防 TOCTOU 并发双发 file-watcher.watch
+        val shouldStart = mutex.withLock {
+            if (watcherStarted || watcherStarting) {
+                false
+            } else {
+                watcherStarting = true
+                true
+            }
+        }
+        if (!shouldStart) return
         val fields = LinkedHashMap<String, JSONValue>()
         fields["path"] = JSONValue.Str(workspace.path)
         fields["recursive"] = JSONValue.Bool(true)
@@ -181,6 +191,7 @@ class RemoteFileStore(
                 },
             )
             mutex.withLock {
+                watcherStarting = false
                 if (watcherStarted) {
                     handle.cancel() // 并发竞态：后来者让位并释放重复句柄
                 } else {
@@ -190,9 +201,13 @@ class RemoteFileStore(
                 }
             }
         } catch (e: CancellationException) {
+            mutex.withLock { watcherStarting = false }
             throw e
         } catch (e: Exception) {
-            mutex.withLock { watcherStarted = false }
+            mutex.withLock {
+                watcherStarting = false
+                watcherStarted = false
+            }
         }
     }
 
@@ -210,6 +225,8 @@ class RemoteFileStore(
      * 首败 1.2s 退避重试一次（中继瞬断纪律，AGENTS §5.8；generateCommitMessage 同款先例）。
      */
     private suspend fun readDirectory(path: String, depth: Int): List<FileNode>? {
+        // F3：硬性深度上限（与 iOS 同为 3 层），防止大仓全量递归 RPC 风暴与软链死循环
+        if (depth >= 3) return emptyList()
         val arg = RPCValue.json(
             JSONValue.Obj(
                 mapOf(
@@ -428,10 +445,10 @@ class RemoteFileStore(
      * 或 bytes 数组；失败返回 null（UI 降级为说明文案，不虚构预览）。
      */
     override suspend fun binaryPreview(path: String, maxBytes: Int): ByteArray? {
+        // 【实证·上游仓 file.ts:43】readBinaryPreview(params: { path, maxBytes? })
         val fields = LinkedHashMap<String, JSONValue>()
         fields["path"] = JSONValue.Str(path)
-        fields["offset"] = JSONValue.Int(0)
-        fields["length"] = JSONValue.Int(maxBytes)
+        fields["maxBytes"] = JSONValue.Int(maxBytes)
         return try {
             val result = transport.call("file", "readBinaryPreview", RPCValue.json(JSONValue.Obj(fields)))
             val dict = result.jsonValue?.objectValue ?: return null
@@ -725,9 +742,14 @@ class RemoteFileStore(
                         ?: lines.count { it.kind == DiffLineKind.add }
                     val removed = itemDict["deletions"].longValue()?.toInt()
                         ?: lines.count { it.kind == DiffLineKind.del }
-                    // 显示口径对齐 git.getChanges 路径（repoRelativePath/短名）：
-                    // 完整路径作 id 会让文件卡 identifier 带绝对路径，与其余分段不一致
-                    val displayPath = lastPathComponent(path)
+                    // F4：使用工作区相对路径作为稳定唯一 id/path，避免同名文件在 LazyColumn(key = { it.id }) 冲突崩溃
+                    val wsPrefix = if (workspace.path.endsWith("/")) workspace.path else "${workspace.path}/"
+                    val normalizedPath = when {
+                        path.startsWith(wsPrefix) -> path.removePrefix(wsPrefix)
+                        path.startsWith("./") -> path.removePrefix("./")
+                        else -> path
+                    }
+                    val displayPath = normalizedPath.ifEmpty { lastPathComponent(path) }
                     val approved: Boolean
                     val rejected: Boolean
                     mutex.withLock {
@@ -748,24 +770,26 @@ class RemoteFileStore(
                         ),
                     )
                 }
+                val cacheKey = "session:$sessionId"
                 mutex.withLock {
-                    lastGoodChanges["session"] = files
-                    changesFailure["session"] = null
+                    lastGoodChanges[cacheKey] = files
+                    changesFailure[cacheKey] = null
                 }
                 return files
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val cacheKey = "session:$sessionId"
                 if (attempt > 0) {
                     mutex.withLock {
-                        changesFailure["session"] = readFailureText(command = "conversationFileChangesV4", error = e)
+                        changesFailure[cacheKey] = readFailureText(command = "conversationFileChangesV4", error = e)
                     }
-                    return mutex.withLock { lastGoodChanges["session"] } ?: emptyList()
+                    return mutex.withLock { lastGoodChanges[cacheKey] } ?: emptyList()
                 }
                 delay(RETRY_BACKOFF_MS)
             }
         }
-        return mutex.withLock { lastGoodChanges["session"] } ?: emptyList()
+        return mutex.withLock { lastGoodChanges["session:$sessionId"] } ?: emptyList()
     }
 
     /**
@@ -1245,6 +1269,9 @@ class RemoteFileStore(
             var id = 0
             for (raw in patch.split("\n")) {
                 when {
+                    // F2：必须在 +/- 之前过滤 diff 文件头，否则 +++/--- 被误算成新增/删除行
+                    raw.startsWith("+++") || raw.startsWith("---") ||
+                        raw.startsWith("diff ") || raw.startsWith("index ") -> Unit
                     raw.startsWith("@@") -> {
                         // @@ -a,b +c,d @@
                         val numbers = raw.split(" ").mapNotNull { part ->
@@ -1269,8 +1296,6 @@ class RemoteFileStore(
                         oldNumber += 1
                         id += 1
                     }
-                    raw.startsWith("+++") || raw.startsWith("---") ||
-                        raw.startsWith("diff ") || raw.startsWith("index ") -> Unit
                     else -> {
                         lines.add(DiffLine(id = "dl-$id", kind = DiffLineKind.ctx, oldNumber = oldNumber, newNumber = newNumber, text = raw))
                         oldNumber += 1

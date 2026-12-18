@@ -79,6 +79,54 @@ object UiFontScale {
 }
 
 /**
+ * F9：响应式代码预览偏好全局容器（默认字号统一 12px，与上游 codePreviewSettings.ts:18-24 一致；
+ * 提供 unscaledSp 抵消 LocalDensity.fontScale * UiFontScale.multiplier 的叠加缩放）。
+ */
+object CodePreviewScale {
+    private const val PREFS_NAME = "zcode.code.preview.v1"
+    const val DEFAULT_FONT_SIZE_PX = 12
+    const val MIN_FONT_SIZE_PX = 12
+    const val MAX_FONT_SIZE_PX = 20
+
+    private var prefs: android.content.SharedPreferences? = null
+    private val state = androidx.compose.runtime.mutableStateOf(
+        cn.biuz.android.protocol.CodePreviewSettings(
+            fontSizePx = DEFAULT_FONT_SIZE_PX,
+            showLineNumbers = true,
+            wrapLongLines = false,
+        ),
+    )
+
+    fun init(context: android.content.Context) {
+        val p = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        prefs = p
+        state.value = cn.biuz.android.protocol.CodePreviewSettings(
+            fontSizePx = p.getInt("fontSizePx", DEFAULT_FONT_SIZE_PX).coerceIn(MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX),
+            showLineNumbers = p.getBoolean("showLineNumbers", true),
+            wrapLongLines = p.getBoolean("wrapLongLines", false),
+        )
+    }
+
+    var current: cn.biuz.android.protocol.CodePreviewSettings
+        get() = state.value
+        set(value) {
+            val clamped = value.copy(
+                fontSizePx = value.fontSizePx.coerceIn(MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX),
+            )
+            state.value = clamped
+            prefs?.edit()
+                ?.putInt("fontSizePx", clamped.fontSizePx)
+                ?.putBoolean("showLineNumbers", clamped.showLineNumbers)
+                ?.putBoolean("wrapLongLines", clamped.wrapLongLines)
+                ?.apply()
+        }
+
+    /** 将代码预览字号转换为不随 UiFontScale 二次放大的 TextUnit（sp）。 */
+    fun fixedSp(px: Int = current.fontSizePx): androidx.compose.ui.unit.TextUnit =
+        (px / UiFontScale.multiplier.coerceAtLeast(0.5f)).sp
+}
+
+/**
  * 字形尺寸阶（图标字符用；不是排版字号）。
  * 与 [BiuZFont] 分开是刻意的：把 26sp 的空态图标并进「22 标题档」会缩小图标，
  * 那不是「统一」，是把设计改坏。

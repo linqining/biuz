@@ -565,25 +565,41 @@ final class ChatViewModel: InteractionDeciding {
     var isCompacting = false
 
     /// 压缩上下文（compact 非 CAS，普通信封直发）。回执 accepted 后等 contextUsage
-    /// 回落（state.runtime 回流，1s 轮询最多 5s）再报完成；5s 内无回落也报完成
-    /// （回执已 accepted，诚实口径）。返回提示文案（完成或失败）供 3s hint。
-    func compactContext() async -> String {
-        guard !isCompacting else { return String(localized: "压缩中…") }
+    /// 回落（1s 轮询最多 5s）；U9：仅真实观察到用量下降时才报「压缩完成 · 上下文已释放」，
+    /// noop 报无需压缩，超时未回落诚实提示后台处理中。
+    func compactContextResult() async -> (succeeded: Bool, message: String) {
+        guard !isCompacting else { return (false, String(localized: "压缩中…")) }
         isCompacting = true
         defer { isCompacting = false }
         let ack = await store.compact(conversationID)
         recordControlDiag("compact", workId: nil, ack: ack)
         if let failure = Self.controlFeedback(ack, verb: "compact") {
-            return failure
+            return (false, failure)
         }
+        if CommandAck(ack).status == "noop" {
+            return (true, String(localized: "当前上下文无需压缩"))
+        }
+        var compacted = false
         if let before = contextUsage?.used {
             for _ in 0..<5 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 contextUsage = await store.sessionContextUsage(in: conversationID)
-                if let now = contextUsage?.used, now < before { break }
+                if let now = contextUsage?.used, now < before {
+                    compacted = true
+                    break
+                }
             }
         }
-        return String(localized: "压缩完成 · 上下文已释放")
+        return (
+            true,
+            compacted
+                ? String(localized: "压缩完成 · 上下文已释放")
+                : String(localized: "已发送压缩指令（后台处理中）")
+        )
+    }
+
+    func compactContext() async -> String {
+        await compactContextResult().message
     }
 
     /// 思考强度切换（同三元组；model 沿用当前绑定）
@@ -871,10 +887,12 @@ final class ChatViewModel: InteractionDeciding {
         if item.text.hasPrefix("/goal") && !trimmed.hasPrefix("/goal") {
             return String(localized: "goal 队列项需保留 /goal 前缀（命令形态不可变更）")
         }
+        let holdsLocalLock = activeEditQueueItemId == queueItemId
+            || item.editLock?.editorId == queueEditorId
         let message = await queueAction("edit") {
             await store.editQueueItem(
                 conversationID, queueItemId: queueItemId, newText: newText,
-                editorId: item.editLock != nil ? queueEditorId : nil)
+                editorId: holdsLocalLock ? queueEditorId : nil)
         }
         if message == nil {
             activeEditQueueItemId = nil // editQueueItem 已释放锁（command.ts:280 注记）
@@ -1647,11 +1665,11 @@ final class ChatViewModel: InteractionDeciding {
         syncFeedbackFromMessages()
     }
 
-    /// 发送可用：无待发附件沿用 draft 非空口径；有待发附件时须全部 committed
-    /// （P1-1——上传中禁发、纯附件无文本不允许发送）；
-    /// 3.16.2 runtimeInitialization 非 ready 时禁发（旧桌面 nil 不阻塞）。
+    /// 发送可用：允许纯文本、纯附件（有 committed 附件即可发，对齐 web submission.ts:36）或文本+附件；
+    /// 存在上传中/失败附件时由 uploads.blocksSend 禁发；runtimeInitialization 非 ready 时禁发。
     var canSend: Bool {
-        runtimeReady && !draft.isEmpty && !uploads.blocksSend
+        let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return runtimeReady && (hasText || !uploads.isEmpty) && !uploads.blocksSend
     }
 
     var runtimeReady: Bool {
@@ -1800,29 +1818,106 @@ final class ChatViewModel: InteractionDeciding {
         return true
     }
 
-    nonisolated static func parseComposerTrigger(_ draft: String) -> (symbol: Character, query: String)? {
-        guard !draft.isEmpty else { return nil }
-        // 末尾仍是 token 字符才可能处于候选段（尾随空格 = 已选完，菜单应收起）
-        guard let last = draft.last, last != " " && last != "\n" && last != "\t" else { return nil }
-        // 反向扫描取当前 token 起点
-        var start = draft.endIndex
-        while start > draft.startIndex {
-            let prev = draft.index(before: start)
-            let ch = draft[prev]
-            if ch == " " || ch == "\n" || ch == "\t" { break }
-            start = prev
+    /// 判定字符是否为中文/CJK 标点边界（上游 promptInputTriggers.ts:44-45 允许汉字/全角标点后直接 `@`）
+    nonisolated static func isCjkTriggerBoundary(_ ch: Character) -> Bool {
+        for scalar in ch.unicodeScalars {
+            let v = scalar.value
+            if (0x4E00...0x9FFF).contains(v)
+                || (0x3400...0x4DBF).contains(v)
+                || (0x20000...0x2A6DF).contains(v)
+                || (0x3000...0x303F).contains(v)
+                || (0xFF00...0xFFEF).contains(v) {
+                return true
+            }
         }
+        return false
+    }
+
+    /// 定位草稿尾部触发 token 的起始索引（与 parseComposerTrigger 同口径，支持汉字后直接 `@` 与 `¥`/`￥`）
+    nonisolated static func trailingTriggerStartIndex(in draft: String) -> String.Index? {
+        guard !draft.isEmpty else { return nil }
+        guard let last = draft.last, !last.isWhitespace else { return nil }
+        // 反向扫描：遇到空白或触发符集合 {/, @, $, #, ¥, ￥} 即停，核对触发符前边界
+        var idx = draft.endIndex
+        while idx > draft.startIndex {
+            let prev = draft.index(before: idx)
+            let ch = draft[prev]
+            if ch.isWhitespace { return nil }
+            if ch == "/" || ch == "$" || ch == "#" || ch == "@" || ch == "¥" || ch == "￥" {
+                if prev == draft.startIndex {
+                    return prev
+                }
+                let before = draft[draft.index(before: prev)]
+                if before.isWhitespace || (ch == "@" && isCjkTriggerBoundary(before)) {
+                    return prev
+                }
+                return nil
+            }
+            idx = prev
+        }
+        return nil
+    }
+
+    nonisolated static func parseComposerTrigger(_ draft: String) -> (symbol: Character, query: String)? {
+        guard let start = trailingTriggerStartIndex(in: draft) else { return nil }
         let token = draft[start...]
-        guard let symbol = token.first else { return nil }
-        guard symbol == "/" || symbol == "$" || symbol == "#" || symbol == "@" else { return nil }
+        guard let rawSymbol = token.first else { return nil }
+        let symbol: Character = (rawSymbol == "¥" || rawSymbol == "￥") ? "$" : rawSymbol
         let query = token.dropFirst()
         if !query.isEmpty {
-            let allowed = query.allSatisfy {
-                $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-"
-            }
-            guard allowed else { return nil }
+            let disallowed: Set<Character> = ["/", "@", "$", "#", "¥", "￥"]
+            guard query.allSatisfy({ !$0.isWhitespace && !disallowed.contains($0) }) else { return nil }
         }
         return (symbol, query.lowercased())
+    }
+
+    /// U8：标准文件提及 Markdown 构造（逐字对齐上游 mentionMarkdown.ts:32-68）：
+    /// `[label](./relative/path)`（目录末尾补 `/`；相对路径补 `./` 防 rehype-harden 误判自定义协议）。
+    nonisolated static func buildFileMentionMarkdown(
+        path: String,
+        label: String? = nil,
+        isDirectory: Bool = false,
+        workspaceRoot: String? = nil
+    ) -> String {
+        var rel = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let root = workspaceRoot?.trimmingCharacters(in: .whitespacesAndNewlines), !root.isEmpty {
+            let trimmedRoot = root.hasSuffix("/") ? String(root.dropLast()) : root
+            if rel.hasPrefix(trimmedRoot + "/") {
+                rel = String(rel.dropFirst(trimmedRoot.count + 1))
+            }
+        }
+        if isDirectory {
+            while rel.hasSuffix("/") || rel.hasSuffix("\\") { rel.removeLast() }
+            rel += "/"
+        }
+        let hasPrefix = rel.hasPrefix("/") || rel.hasPrefix("./") || rel.hasPrefix("../") || rel.hasPrefix("#")
+        let hasScheme: Bool = {
+            guard let colon = rel.firstIndex(of: ":"), colon > rel.startIndex else { return false }
+            let prefix = rel[..<colon]
+            guard let first = prefix.first, first.isASCII && first.isLetter else { return false }
+            return prefix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "." || $0 == "-") }
+        }()
+        let normalizedDest = (hasPrefix || hasScheme) ? rel : "./\(rel)"
+        let resolvedLabel: String = {
+            if let label, !label.isEmpty { return label }
+            let stripped = rel.hasSuffix("/") ? String(rel.dropLast()) : rel
+            return stripped.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? rel
+        }()
+        let escapedLabel = resolvedLabel
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "[", with: "\\[")
+            .replacingOccurrences(of: "]", with: "\\]")
+        let escapedDest = normalizedDest
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: ">", with: "\\>")
+        return "[\(escapedLabel)](\(escapedDest))"
+    }
+
+    /// 向草稿末尾追加提及 token，确保与已有非空白正文之间存在前导空格且尾部留空终止菜单。
+    nonisolated static func appendMentionToken(_ token: String, to current: String) -> String {
+        if current.isEmpty { return token + " " }
+        if current.last?.isWhitespace == true { return current + token + " " }
+        return current + " " + token + " "
     }
 
     /// `$` 技能候选（懒加载一次；面板唤起时拉，skills 频道 list）
@@ -1941,9 +2036,9 @@ final class ChatViewModel: InteractionDeciding {
             return false
         case .compact:
             draft = ""
-            let hint = await compactContext()
-            showSlashHint(hint)
-            if !hint.contains(String(localized: "压缩完成")), draft.isEmpty {
+            let result = await compactContextResult()
+            showSlashHint(result.message)
+            if !result.succeeded, draft.isEmpty {
                 draft = text
             }
             return true
@@ -1960,11 +2055,12 @@ final class ChatViewModel: InteractionDeciding {
     @discardableResult
     func send() async -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
+        let hasAttachments = !uploads.isEmpty
+        guard !text.isEmpty || hasAttachments else { return false }
         invalidateInputHint()
         heldConfirmVisible = false
-        // 斜杠命令拦截（仅连接态；演示态无命令面）。未命中意图的 /xxx 原文直发
-        if isReadOnly, let intent = Self.parseSlashIntent(text) {
+        // 斜杠命令拦截（仅连接态且无待发附件——对齐 web submission.ts:36 有附件不拦截斜杠）
+        if isReadOnly, !hasAttachments, let intent = Self.parseSlashIntent(text) {
             return await dispatchSlashIntent(intent, original: text)
         }
         // P1-1 发送联动：未完成附件先顺序补传（按钮禁用为主闸，此处为 onSubmit
@@ -1974,6 +2070,7 @@ final class ChatViewModel: InteractionDeciding {
         // 「成功才清空」语义；此前 takeCommitted 在投递结果前消费，中继断线/拒收
         // 时已上传附件静默消失，桌面侧 artifact 落盘但 ref 不可复用）
         let attachments = uploads.committedAttachments()
+        guard !text.isEmpty || !attachments.isEmpty else { return false }
         draft = ""
         let delivered = await store.sendWithAttachments(
             text, attachments: attachments, requestedDelivery: requestedDeliveryKey,
@@ -1984,7 +2081,7 @@ final class ChatViewModel: InteractionDeciding {
             lastSendUndeliveredText = nil
             // 会话前选择已随首条消息下发（一次性；失败保留供重试）
             pendingNewSessionSelection = nil
-            recordPromptHistory(text)
+            if !text.isEmpty { recordPromptHistory(text) }
         } else {
             // 消息未送达：文本回填保稿；附件保留在待发条（committed 引用可复用，
             // 重试只发文本+引用不重传）

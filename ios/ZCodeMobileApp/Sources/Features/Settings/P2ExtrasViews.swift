@@ -689,8 +689,8 @@ struct UsageStatsView: View {
         // 5h/周两组任一有卡即呈现机会卡（expireAt 取在场组各自首个的最早值——
         // 此前只看 fiveHour 组，仅有周卡时机会卡漏显示）。
         var builder = JSONObjectBuilder()
-        builder.set("preferredProviderId", AppSession.codingPlanProviderID)
-        builder.set("accountAccess", AppSession.codingPlanAccountAccess)
+        builder.set("preferredProviderId", session.activeCodingPlanProviderID)
+        builder.set("accountAccess", session.activeCodingPlanAccountAccess)
         guard let result = try? await session.connection.call(
             "usage-stats", "getCodingPlanResetStatus", .json(.object(builder.fields))),
             let dict = result.jsonValue?.objectValue else {
@@ -1847,12 +1847,8 @@ struct RemoteCapabilityListPage: View {
                 //   { statuses: { "<serverId>": { status, transport, toolCount, updatedAt, protocolEra } } }
                 // 键形如 `plugin:documents:documents`（插件内建 MCP）。此前按 servers[]/mcpServers[]
                 // 数组链解析 → 恒读成空（同缺陷 Android 侧同轮修复）。数组分支保留作宽容兜底。
-                var builder = JSONObjectBuilder()
-                if let workspacePath = connection.workspace?.path {
-                    builder.set("workspacePath", workspacePath)
-                }
                 let result = try await connection.call(
-                    "zcode-agent", "listMcpServerStatuses", .json(.object(builder.fields)))
+                    "zcode-agent", "listMcpServerStatuses", .json(.object(workspaceScopeFields(connection))))
                 if let statuses = result.jsonValue?["statuses"]?.objectValue {
                     rows = statuses.map { rawID, value in
                         let d = value.objectValue
@@ -2588,7 +2584,7 @@ struct DesktopSettingsPage: View {
         "embeddedBrowserAllowInsecureCertificates": String(localized: "忽略证书校验"),
         "embeddedBrowserViewportPreference": String(localized: "浏览器视口偏好"),
         "fileTreeHtmlClickOpensBrowser": String(localized: "点击 HTML 文件用浏览器打开"),
-        "computerUseComposerEntryHidden": String(localized: "输入框显示电脑操作按钮"),
+        "computerUseComposerEntryHidden": String(localized: "隐藏输入框电脑操作按钮"),
         "zcodeInteractionBehavior": String(localized: "审批响应方式"),
         "askUserQuestionAutoResolutionEnabled": String(localized: "提问自动继续"),
         "pluginAutoRecommendationEnabled": String(localized: "插件自动推荐"),
@@ -3036,9 +3032,11 @@ struct DesktopSettingsPage: View {
             if item.key == "locale", hasLocalePreference { return nil }
             // 白名单过滤：只保留有中文名、移动端可调的设置（其余是桌面内部状态）
             guard isDisplayable(item.key) else { return nil }
+            // F7：托管桌面端 setting.update({dataBaseDir}) 必抛异常（settingService.ts:461-464），强置只读
+            let forcedReadonly = item.readonly || item.key == "dataBaseDir"
             switch item.value {
             case .bool, .int, .double, .string:
-                return Entry(key: item.key, value: item.value, readonly: item.readonly)
+                return Entry(key: item.key, value: item.value, readonly: forcedReadonly)
             default:
                 return nil
             }
@@ -3435,7 +3433,10 @@ struct AutoArchiveSettingsPage: View {
         do {
             _ = try await settingCall("update", [key: value], allowRetry: false)
         } catch {
-            errorText = String(localized: "写入失败：\(error.localizedDescription)")
+            let reason = (error as? RPCError)?.message ?? error.localizedDescription
+            errorText = String(localized: "写入失败：\(reason)")
+            // 写失败回读远端真值，防止本地开关留在未生效态
+            await load()
         }
         busyKey = nil
     }
@@ -3473,6 +3474,7 @@ struct AutoArchiveSettingsPage: View {
 
 struct BehaviorSettingsPage: View {
     @Environment(AppSession.self) private var session
+    @Environment(AppSettingsModel.self) private var appSettings
 
     private enum LoadPhase { case loading, loaded, failed }
     @State private var phase: LoadPhase = .loading
@@ -3624,6 +3626,7 @@ struct BehaviorSettingsPage: View {
             askAutoResolution = dict["askUserQuestionAutoResolutionEnabled"]?.boolValue ?? true
             modelIoRetention = dict["modelIoFullRetentionEnabled"]?.boolValue ?? false
             showTodos = dict["messageStreamShowTodos"]?.boolValue ?? false
+            appSettings.update { $0.showTodosInStream = showTodos }
             showReasoning = dict["messageStreamShowReasoning"]?.boolValue ?? true
             phase = .loaded
             errorText = nil
@@ -3644,8 +3647,14 @@ struct BehaviorSettingsPage: View {
         errorText = nil
         do {
             _ = try await settingCall("update", [key: value], allowRetry: false)
+            if key == "messageStreamShowTodos", let enabled = value.boolValue {
+                appSettings.update { $0.showTodosInStream = enabled }
+            }
         } catch {
-            errorText = String(localized: "写入失败：\(error.localizedDescription)")
+            let reason = (error as? RPCError)?.message ?? error.localizedDescription
+            errorText = String(localized: "写入失败：\(reason)")
+            // 写失败回读远端真值，防止本地开关留在未生效态
+            await load()
         }
         busyKey = nil
     }

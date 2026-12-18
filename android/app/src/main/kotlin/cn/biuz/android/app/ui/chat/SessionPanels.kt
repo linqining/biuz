@@ -1507,17 +1507,22 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
             TextButton(
                 onClick = {
                     if (busy) return@TextButton
+                    busy = true
                     coroutineScope.launch {
-                        val failure = viewModel.rerunSavedWorkflow(savedRef!!.name, savedRef!!.scope)
-                        if (failure != null) {
-                            notice = when (failure) {
-                                is ChatViewModel.InteractionFailure.Rejected -> failure.text
-                                else -> "命令未送达（连接中断或不在连接态）"
+                        try {
+                            val failure = viewModel.rerunSavedWorkflow(savedRef!!.name, savedRef!!.scope)
+                            if (failure != null) {
+                                notice = when (failure) {
+                                    is ChatViewModel.InteractionFailure.Rejected -> failure.text
+                                    else -> "命令未送达（连接中断或不在连接态）"
+                                }
+                                noticeIsError = true
+                            } else {
+                                notice = "已发起再次运行"
+                                noticeIsError = false
                             }
-                            noticeIsError = true
-                        } else {
-                            notice = "已发起再次运行"
-                            noticeIsError = false
+                        } finally {
+                            busy = false
                         }
                     }
                 },
@@ -1568,6 +1573,10 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
             initialScope = savedRef?.scope ?: "project",
             busy = busy,
             onSubmit = { name, description, scopeId, overwrite ->
+                // U5：同步捕获用户编辑后的字段，确保 target_exists 确认覆盖时保存用户输入而非初始默认值
+                pendingName = name
+                pendingDesc = description
+                pendingScope = scopeId
                 coroutineScope.launch { submit(name, description, scopeId, overwrite) }
             },
             onDismiss = { formOpen = false },
@@ -1900,61 +1909,61 @@ private fun WorkflowControlBar(
 ) {
     val scope = rememberCoroutineScope()
     val models by viewModel.modelSelection.collectAsStateWithLifecycle()
-    // 已结束的 run 不渲染控制条：amendWorkflowRunSettings / 并发调整对死 run 无意义
-    // （桌面会拒），「暂停目标」在「目标」面板里有同功能入口。真机 8 run 面板原本
-    // 每张死卡都挂一整排控制胶囊，读作「这些还能改」。
-    if (!run.isLive) return
+    // U5：仅在既非活态又不可恢复时省略控制条；已停止但 resumable 的 run 仍保留「恢复运行」按钮，
+    // 而不渲染仅对活 run 有意义的暂停目标 / 子代理模型 / 并发上限控件。
+    if (!run.isLive && !run.resumable) return
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
-        // 目标暂停/继续（桌面顶栏同语义；无 goal 不渲染——pauseGoal 对无目标会话是 noop）
-        if (goal != null) {
-            PanelCapsuleButton(
-                label = stringResource(if (goal.isPaused) R.string.goal_resume_act else R.string.goal_pause_act),
-                onClick = { scope.launch { viewModel.toggleGoalPause() } },
-                modifier = Modifier.testTag("05-wf-act-pause"),
+        if (run.isLive) {
+            // 目标暂停/继续（桌面顶栏同语义；无 goal 不渲染——pauseGoal 对无目标会话是 noop）
+            if (goal != null) {
+                PanelCapsuleButton(
+                    label = stringResource(if (goal.isPaused) R.string.goal_resume_act else R.string.goal_pause_act),
+                    onClick = { scope.launch { viewModel.toggleGoalPause() } },
+                    modifier = Modifier.testTag("05-wf-act-pause"),
+                )
+            }
+            // 子代理模型（amendWorkflowRunSettings.subagentModel；null = 跟随主模型；
+            // 按套餐分组展示，数据缺席退化为平铺列表）
+            ControlMenuCapsule(
+                icon = "⌗",
+                text = run.subagentModel?.let { shortModelName(it) }
+                    ?: stringResource(R.string.wf_follow_main_model),
+                items = buildList {
+                    add(stringResource(R.string.wf_follow_main_model) to null)
+                    if (models?.planGroups.isNullOrEmpty()) {
+                        models?.models?.forEach { model -> add(model to model) }
+                    } else {
+                        models?.planGroups?.forEach { group ->
+                            group.models.forEach { model -> add("${group.plan} · $model" to model) }
+                        }
+                    }
+                },
+                currentKey = run.subagentModel,
+                onPick = { model -> scope.launch { viewModel.setSubagentModel(model, run.workId ?: run.id) } },
+                modifier = Modifier.testTag("05-wf-act-model"),
+            )
+            // 并发 agent 数（amendWorkflowRunSettings.maxConcurrency；优先读 concurrencyLimit，null = 跟随默认）
+            val upper = maxOf(16, run.concurrencyLimit ?: 0, run.concurrencyCeiling ?: 0)
+            val choices = remember(upper) { (1..upper).toList() }
+            ControlMenuCapsule(
+                icon = "≡",
+                text = run.concurrencyLimit?.let { stringResource(R.string.wf_concurrency_n, it) }
+                    ?: stringResource(R.string.wf_concurrency_default),
+                items = buildList {
+                    choices.forEach { limit -> add("$limit" to limit.toString()) }
+                    add(stringResource(R.string.wf_concurrency_default) to null)
+                },
+                currentKey = run.concurrencyLimit?.toString(),
+                onPick = { raw ->
+                    scope.launch { viewModel.setMaxConcurrency(raw?.toIntOrNull(), run.workId ?: run.id) }
+                },
+                modifier = Modifier.testTag("05-wf-act-concurrency"),
             )
         }
-        // 子代理模型（amendWorkflowRunSettings.subagentModel；null = 跟随主模型；
-        // 按套餐分组展示，数据缺席退化为平铺列表）
-        ControlMenuCapsule(
-            icon = "⌗",
-            text = run.subagentModel?.let { shortModelName(it) }
-                ?: stringResource(R.string.wf_follow_main_model),
-            items = buildList {
-                add(stringResource(R.string.wf_follow_main_model) to null)
-                if (models?.planGroups.isNullOrEmpty()) {
-                    models?.models?.forEach { model -> add(model to model) }
-                } else {
-                    models?.planGroups?.forEach { group ->
-                        group.models.forEach { model -> add("${group.plan} · $model" to model) }
-                    }
-                }
-            },
-            currentKey = run.subagentModel,
-            onPick = { model -> scope.launch { viewModel.setSubagentModel(model, run.workId ?: run.id) } },
-            modifier = Modifier.testTag("05-wf-act-model"),
-        )
-        // 并发 agent 数（amendWorkflowRunSettings.maxConcurrency；1..min(ceiling,8) + 无上限）
-        val choices = remember(run.concurrencyCeiling) {
-            (1..(maxOf(run.concurrencyCeiling ?: 4, 4).coerceAtMost(8))).toList()
-        }
-        ControlMenuCapsule(
-            icon = "≡",
-            text = run.concurrencyCeiling?.let { stringResource(R.string.wf_concurrency_n, it) }
-                ?: stringResource(R.string.wf_concurrency_default),
-            items = buildList {
-                choices.forEach { limit -> add("$limit" to limit.toString()) }
-                add(stringResource(R.string.wf_no_limit) to null)
-            },
-            currentKey = run.concurrencyCeiling?.toString(),
-            onPick = { raw ->
-                scope.launch { viewModel.setMaxConcurrency(raw?.toIntOrNull(), run.workId ?: run.id) }
-            },
-            modifier = Modifier.testTag("05-wf-act-concurrency"),
-        )
         Spacer(Modifier.weight(1f))
         // 运行取消（live 且 cancellable）/ 恢复（stopped+resumable）——workId 取该 run 卡
         // 自带值（store.workflowRuns 仲裁已把滞留活态旧 run 降级 stopped，命令不再打到
@@ -2265,19 +2274,37 @@ private fun BackgroundBashOutputSheetContent(
                     color = if (status == "running") BiuZBlue else BiuZText3,
                 )
             }
-            val output = current.output
-            if (!output.isNullOrEmpty()) {
+            if (current.kind != "output") {
                 Text(
-                    text = output,
-                    style = TextStyle(fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace),
-                    color = BiuZText,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(BiuZBgCode, BiuZRadius.small)
-                        .padding(BiuZSpacing.sm),
+                    text = if (current.kind == "unsupported") {
+                        "当前桌面端不支持后台输出查看"
+                    } else {
+                        "（当前任务输出不可用）"
+                    },
+                    fontSize = 12.sp,
+                    color = BiuZText3,
                 )
             } else {
-                Text(text = "（暂无输出）", fontSize = 12.sp, color = BiuZText3)
+                val output = current.output
+                if (!output.isNullOrEmpty()) {
+                    // U9：补加 verticalScroll + 限高，8KB 输出完整可读
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .background(BiuZBgCode, BiuZRadius.small)
+                            .verticalScroll(rememberScrollState())
+                            .padding(BiuZSpacing.sm),
+                    ) {
+                        Text(
+                            text = output,
+                            style = TextStyle(fontSize = 11.sp, lineHeight = 16.sp, fontFamily = FontFamily.Monospace),
+                            color = BiuZText,
+                        )
+                    }
+                } else {
+                    Text(text = "（暂无输出）", fontSize = 12.sp, color = BiuZText3)
+                }
             }
             if (current.truncated) {
                 Text(text = "输出过长，仅显示末尾部分", fontSize = 11.sp, color = BiuZOrange)
@@ -2303,7 +2330,8 @@ private fun BackgroundBashOutputSheetContent(
 /** 行状态时长：已运行/耗时（startedAt/endedAt；运行中=至今，已结束=跨度）（iOS :1021-1030）。 */
 fun worksDurationText(work: BackgroundWorkSummary, nowMs: Long = System.currentTimeMillis()): String? {
     val startedAt = work.startedAt ?: return null
-    val seconds = ((nowMs - startedAt) / 1000.0).toInt()
+    val endMs = work.endedAt ?: nowMs
+    val seconds = ((endMs - startedAt) / 1000.0).toInt()
     if (seconds < 0) return null
     if (seconds < 60) return "$seconds 秒"
     val minutes = seconds / 60

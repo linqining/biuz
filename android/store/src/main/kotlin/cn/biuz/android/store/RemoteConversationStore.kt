@@ -109,6 +109,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -233,8 +234,8 @@ class RemoteConversationStore(
     internal val _workspaceConfigState = MutableStateFlow(WorkspaceConfigInfo())
 
 
-    /** 会话行记录（iOS RowRecord :236-239）。 */
-    class RowRecord(val rowId: Int, var json: JSONValue)
+    /** 会话行记录（M6：不可变 data class，避免导出快照浅拷贝后被 row.delta 跨实例原地修改）。 */
+    data class RowRecord(val rowId: Int, val json: JSONValue)
 
     /** 订阅水位（快照 logEpoch + toSeq；resync base，缺 logEpoch 时传 null 全量）（iOS :178-179）。 */
     data class Watermark(val logEpoch: String?, val seq: Int)
@@ -273,32 +274,40 @@ class RemoteConversationStore(
     internal val conversationFirstRowIds = HashMap<String, Int>()
 
     /**
-     * G52 重连缓存导出/采纳（2026-11-25 与 iOS RemoteConversationStore.exportCaches/
-     * adoptCaches 同口径）：重连同工作区重建 Store 时行/消息/state 投影不丢——重连后
-     * 首开命中缓存即渲染，不等订阅与全量拉取。**有意不迁移**（iOS 同纪律）：订阅
-     * subscriptionId/水位/loadFailures——subscriptionId 属旧连接，重订阅拿新 id。
+     * G52/M6 重连缓存导出/采纳：重连同工作区重建 Store 时行/消息/state 投影不丢。
+     * **有意不迁移**：订阅 subscriptionId/水位/conversationStateRevisions/loadFailures
+     * （不迁 revision 防无 logEpoch 时触发本地 CAS 拒发）；已采纳行缓存会话记入
+     * fullResyncSnapshotsPending 保证重连首帧权威快照整表替换，不残留旧行。
      */
     data class ConversationCaches(
-        val rows: Map<String, HashMap<Int, RowRecord>>,
+        val rows: Map<String, Map<Int, RowRecord>>,
         val messages: Map<String, List<ChatMessage>>,
         val snapshotState: Map<String, JSONValue>,
-        val stateRevisions: Map<String, Long>,
     )
 
     suspend fun exportCaches(): ConversationCaches = mutex.withLock {
         ConversationCaches(
-            rows = rows.toMap(),
-            messages = messages.toMap(),
+            rows = rows.mapValues { HashMap(it.value) },
+            messages = messages.mapValues { it.value.toList() },
             snapshotState = snapshotState.toMap(),
-            stateRevisions = conversationStateRevisions.toMap(),
         )
     }
 
     suspend fun adoptCaches(caches: ConversationCaches) = mutex.withLock {
-        for ((key, value) in caches.rows) rows[key] = HashMap(value)
-        messages.putAll(caches.messages)
-        snapshotState.putAll(caches.snapshotState)
-        conversationStateRevisions.putAll(caches.stateRevisions)
+        for ((key, value) in caches.rows) {
+            if (!rows.containsKey(key)) {
+                rows[key] = HashMap(value)
+                if (value.isNotEmpty()) {
+                    fullResyncSnapshotsPending.add(key)
+                }
+            }
+        }
+        for ((key, value) in caches.messages) {
+            messages.putIfAbsent(key, value)
+        }
+        for ((key, value) in caches.snapshotState) {
+            snapshotState.putIfAbsent(key, value)
+        }
         Unit
     }
     internal val messages = HashMap<String, List<ChatMessage>>()
@@ -495,11 +504,23 @@ class RemoteConversationStore(
     internal data class FrameRoute(val conversationId: String, val frame: V4TopicFrame)
 
     internal val frameRoutes = Channel<FrameRoute>(Channel.UNLIMITED)
+    /** M7：跨区 sessions-index FIFO 串行帧队列（替换并发 scope.launch 防止帧乱序） */
+    internal val foreignFrameRoutes = Channel<Pair<String, V4TopicFrame>>(Channel.UNLIMITED)
+    /** M7：每会话单飞订阅闸门 + 单调世代号（防并发订阅泄漏与迟到回执覆写） */
+    internal val inFlightConversationSubscribes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    internal val conversationSubscriptionGeneration = HashMap<String, Int>()
+    /** M8：每会话单飞向上翻页闸门（防滚动抖动重复打同一游标） */
+    internal val inFlightLoadOlder = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
     init {
         scope.launch {
             for (route in frameRoutes) {
                 routeConversationFrame(route.conversationId, route.frame)
+            }
+        }
+        scope.launch {
+            for ((topicKey, frame) in foreignFrameRoutes) {
+                handleForeignSessionsIndexFrame(topicKey, frame)
             }
         }
         // workspace-config 帧处理器（connection 侧连接即订阅；Store 晚注册的快照/增量由
@@ -604,14 +625,31 @@ class RemoteConversationStore(
         }
     }
 
-    /** Store 级释放（连接拆卸时装配层调用）：跳过租约立即全部真退订。 */
+    /** Store 级释放（连接拆卸时装配层调用）：跳过租约立即全部真退订并回收后台协程与订阅句柄。 */
     suspend fun dispose() {
         val ids = mutex.withLock { conversationSubscriptions.keys.toList() }
         for (id in ids) {
             keepWarmJobs.remove(id)?.cancel()
             disposeConversation(id)
         }
+        for ((_, handle) in workspaceEventHandles) {
+            handle.cancel()
+        }
+        workspaceEventHandles.clear()
+        val foreignTopics = mutex.withLock {
+            val topics = foreignSessionsIndexTopics.values.toList()
+            foreignSessionsIndexTopics.clear()
+            foreignSessionsSubscriptionIds.clear()
+            topics
+        }
+        for (topic in foreignTopics) {
+            frameSurface.removeFrameHandler(topic)
+        }
+        modelSelectionSubscription?.cancel()
+        modelSelectionSubscription = null
         frameRoutes.close()
+        foreignFrameRoutes.close()
+        scope.cancel()
     }
 
     /**
@@ -810,9 +848,15 @@ class RemoteConversationStore(
     fun parseWorkflowCompletionRow(row: Map<String, JSONValue>): WorkflowCompletionCard? =
         parseWorkflowCompletionRowImpl(row)
 
-    /** 会话 state.todos → [TodoItem]（桌面 v4 schema；宽容兼容 title/label 与 error|failed）（iOS :1914-1920）。 */
+    /** 会话 state → [TodoItem]（M9 对齐 iOS 与上游 v4 snapshot.ts:504-507：优先 state.plan.items，兜底 todos/todoGroups.todos）。 */
     fun parseStateTodos(state: JSONValue?): List<TodoItem>? {
         val dict = state?.objectValue ?: return null
+        val planItems = dict["plan"]?.objectValue?.get("items")?.arrayValue
+        if (planItems != null) {
+            val parsedPlan = parseTodoItems(planItems, "plan-item")
+            if (parsedPlan != null) return parsedPlan
+            if (planItems.isNotEmpty()) return null
+        }
         val items = dict["todos"]?.arrayValue
             ?: dict["todoGroups"]?.objectValue?.get("todos")?.arrayValue
             ?: emptyList()
@@ -1051,23 +1095,22 @@ class RemoteConversationStore(
         cursor: String?,
         limit: Int,
     ): SessionSubagentDirectory? {
-        // 参数层 **strict**（`zcodeSessionSubagentsParamsSchema` :2088-2095 `.strict()`）：
-        // 只允许 {sessionId, endedCursor?, endedLimit?}——**不得带 workspacePath/workspaceIdentity**
-        // （A4 纪律：参数层未知键整条拒收；本轮实测带会话域信封后调用恒失败）。
-        // workspacePath 是服务端 facade 自己按会话归属解析的（zcodeAgentService.ts:4982
-        // `getReadOnlyClient(params)` 在服务端拿，不经 wire）。
+        // 【实证·上游仓 zcodeAgent.ts:299-304, 729-731 + zcodeAgentService.ts:5011-5021】
+        // zcode-agent 频道的服务方法名是 `listSessionSubagents`（非内部 CLI JSON-RPC 名 `session/subagents`），
+        // 参数继承 ZCodeAgentSessionTarget（需携 workspacePath / workspaceIdentity? + sessionId）。
         val fields = LinkedHashMap<String, JSONValue>()
+        applySessionTarget(fields, conversationId)
         fields["sessionId"] = JSONValue.Str(conversationId)
         cursor?.takeIf { it.isNotEmpty() }?.let { fields["endedCursor"] = JSONValue.Str(it) }
         fields["endedLimit"] = JSONValue.Int(limit.coerceIn(1, 100))
         val ack = try {
-            transport.call("zcode-agent", "session/subagents", RPCValue.json(JSONValue.Obj(fields)))
+            transport.call("zcode-agent", "listSessionSubagents", RPCValue.json(JSONValue.Obj(fields)))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val message = e.message ?: e.toString()
             lastSubagentDirectoryError = message
-            // 「方法不存在」= 桌面不暴露该能力 → 记死，入口隐藏
+            // 「方法不存在」= 旧桌面不暴露该能力 → 记死，入口隐藏
             if (message.contains("Method not found", ignoreCase = true)) {
                 subagentDirectorySupported = false
             }
@@ -2172,15 +2215,20 @@ class RemoteConversationStore(
             val rawStatus = dict["status"]?.stringValue ?: "pending"
             val currentPhase = dict["currentPhase"]?.stringValue
 
-            // 阶段链（阶段三表取一）：① 声明表 phases[{name,rounds}] → phaseNames[]；
-            // ② 退化 = 已进入站（节点 phaseName 首现序）+ 当前站
-            val stationNames = ArrayList(
-                (dict["phases"]?.arrayValue ?: emptyList()).mapNotNull { it.objectValue?.get("name")?.stringValue },
-            )
-            if (stationNames.isEmpty()) {
-                stationNames.addAll(
-                    (dict["phaseNames"]?.arrayValue ?: emptyList()).mapNotNull { it.stringValue },
-                )
+            // 阶段链（M9 对齐上游 workflow-runs.ts:518-534）：优先声明全表 phaseNames[]（保留未进入的
+            // 前方站点），再补并已进入表 phases[{name,rounds}] 中额外动态阶段；均缺席时退化为节点首现序 + currentPhase
+            val stationNames = ArrayList<String>()
+            for (nameValue in dict["phaseNames"]?.arrayValue ?: emptyList()) {
+                val n = nameValue.stringValue
+                if (!n.isNullOrEmpty() && !stationNames.contains(n)) {
+                    stationNames.add(n)
+                }
+            }
+            for (phaseValue in dict["phases"]?.arrayValue ?: emptyList()) {
+                val n = phaseValue.objectValue?.get("name")?.stringValue
+                if (!n.isNullOrEmpty() && !stationNames.contains(n)) {
+                    stationNames.add(n)
+                }
             }
             val rawNodes = dict["nodes"]?.arrayValue ?: emptyList()
             if (stationNames.isEmpty()) {
@@ -2313,17 +2361,17 @@ class RemoteConversationStore(
             val spentTokens = dict["usage"]?.objectValue?.get("spentTokens")?.intValue
             val phasesArray = dict["phases"]?.arrayValue
             val phaseNamesArray = dict["phaseNames"]?.arrayValue
-            val phaseCount: Int? = if (!phasesArray.isNullOrEmpty()) {
-                phasesArray.size
-            } else if (!phaseNamesArray.isNullOrEmpty()) {
-                // 首现序去重（与 nodes 退化同口径；正常发射不重复）
+            val phaseCount: Int? = if (!phaseNamesArray.isNullOrEmpty()) {
                 val seen = HashSet<String>()
-                var count = 0
                 for (nameValue in phaseNamesArray) {
-                    val n = nameValue.stringValue
-                    if (!n.isNullOrEmpty() && seen.add(n)) count += 1
+                    nameValue.stringValue?.takeIf { it.isNotEmpty() }?.let { seen.add(it) }
                 }
-                if (count == 0) null else count
+                for (phaseValue in phasesArray ?: emptyList()) {
+                    phaseValue.objectValue?.get("name")?.stringValue?.takeIf { it.isNotEmpty() }?.let { seen.add(it) }
+                }
+                if (seen.isEmpty()) null else seen.size
+            } else if (!phasesArray.isNullOrEmpty()) {
+                phasesArray.size
             } else {
                 // 节点即阶段站（label=display 阶段名）——去重计数
                 val distinct = finalNodes.map { it.label }.toSet()

@@ -121,15 +121,23 @@ class ConversationGroupingTest {
     @Test
     fun unreadSectionsKeepPinnedAndFilterUnread() {
         val rows = listOf(
-            row("pinned-1", todayStart, pinned = true),
+            Conversation("pinned-unread", "置顶未读", "", "", todayStart, isPinned = true, unreadCount = 1),
+            row("pinned-read", todayStart, pinned = true),
             Conversation("unread-1", "未读", "", "", todayStart, unreadCount = 2),
             Conversation("read-1", "已读", "", "", todayStart),
         )
         val sections = unreadSections(rows, "已置顶", "未读", "暂无未读会话")
         assertEquals(listOf("已置顶", "未读"), sections.map { it.title })
+        assertEquals(listOf("pinned-unread"), sections[0].rows.map { it.id })
         assertEquals(listOf("unread-1"), sections[1].rows.map { it.id })
 
-        val empty = unreadSections(listOf(Conversation("read", "已读", "", "", todayStart)), "已置顶", "未读", "暂无未读会话")
+        val empty = unreadSections(
+            listOf(
+                row("pinned-read", todayStart, pinned = true),
+                Conversation("read", "已读", "", "", todayStart),
+            ),
+            "已置顶", "未读", "暂无未读会话",
+        )
         assertEquals(listOf("暂无未读会话"), empty.map { it.title })
         assertTrue(empty[0].rows.isEmpty())
     }

@@ -26,7 +26,21 @@ struct SessionChangesSheet: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            VStack(spacing: 0) {
+                // F4：源切换分段器外置到加载/空态之上，避免空态锁死用户无法切到 staged/session/branch
+                if viewModel.isRemote {
+                    ZSegmentedPicker(
+                        items: DiffViewModel.DiffSource.allCases,
+                        label: \.label,
+                        selection: Binding(
+                            get: { viewModel.source },
+                            set: { newValue in
+                                Task { await viewModel.select(newValue, store: store) }
+                            }),
+                        identifierPrefix: "05-changes-seg")
+                    .padding(.horizontal, T.sp4)
+                    .padding(.vertical, T.sp2)
+                }
                 if viewModel.isLoading {
                     CenterLoadingView(text: "正在读取变更…")
                         .accessibilityIdentifier("05-changes-loading")
@@ -137,17 +151,6 @@ struct SessionChangesSheet: View {
     private var fileList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: T.sp3) {
-                if viewModel.isRemote {
-                    ZSegmentedPicker(
-                        items: DiffViewModel.DiffSource.allCases,
-                        label: \.label,
-                        selection: Binding(
-                            get: { viewModel.source },
-                            set: { newValue in
-                                Task { await viewModel.select(newValue, store: store) }
-                            }),
-                        identifierPrefix: "05-changes-seg")
-                }
                 if viewModel.source == .branch, let label = viewModel.branchComparisonLabel, !label.isEmpty {
                     Text(label)
                         .font(T.mono(11))

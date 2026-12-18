@@ -307,4 +307,36 @@ final class ProtocolSchemaTests: XCTestCase {
         XCTAssertTrue(result.isValid)
         XCTAssertTrue(result.warnings.isEmpty)
     }
+
+    // MARK: Batch 2A 回归门（P10/P13）
+
+    func testDiscardSharedContextRequiresStrictContextId() {
+        let schema = CommandSchemas.payloadSchema(for: "discardSharedContext")!
+        let valid = PValidator.validate(.object(["contextId": .string("ctx-1")]), schema: schema)
+        XCTAssertTrue(valid.isValid)
+        XCTAssertEqual(valid.value?["contextId"]?.stringValue, "ctx-1")
+
+        let empty = PValidator.validate(.object([:]), schema: schema)
+        XCTAssertFalse(empty.isValid, "缺失必填 contextId 必须拦截")
+
+        let extra = PValidator.validate(
+            .object(["contextId": .string("ctx-1"), "unknown": .bool(true)]),
+            schema: schema)
+        XCTAssertFalse(extra.isValid, "discardSharedContext 为 .strict()，未知键必须报错")
+    }
+
+    @MainActor
+    func testWorkspaceConfigSubscriptionIdAndStreamKey() {
+        let nested: JSONValue = .object(["ack": .object(["subscriptionId": .string("sub-nested")])])
+        XCTAssertEqual(ZCodeServerConnection.extractSubscriptionId(from: nested), "sub-nested")
+        let flat: JSONValue = .object(["subscriptionId": .string("sub-flat")])
+        XCTAssertEqual(ZCodeServerConnection.extractSubscriptionId(from: flat), "sub-flat")
+
+        XCTAssertEqual(
+            ZCodeServerConnection.workspaceStreamKey(path: "/repo", identity: "remote:ssh:h:22:u:/repo"),
+            "remote:ssh:h:22:u:/repo")
+        XCTAssertEqual(
+            ZCodeServerConnection.workspaceStreamKey(path: "/repo", identity: nil),
+            "/repo")
+    }
 }

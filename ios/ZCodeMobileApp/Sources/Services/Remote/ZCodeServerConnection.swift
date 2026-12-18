@@ -268,6 +268,21 @@ final class ZCodeServerConnection {
     /// workspace-config 订阅面（connection 持有：subscribe/unsubscribe/resync 均为 promise 面）
     private var workspaceConfigTopicPath: String?
     private var workspaceConfigSubscriptionId: String?
+    private var workspaceConfigWorkspacePath: String?
+    private var workspaceConfigWorkspaceIdentity: String?
+
+    /// 订阅回执 subscriptionId 提取（兼容嵌套 `{ack:{subscriptionId}}` 与扁平 `{subscriptionId}`；
+    /// 上游 transport.ts:509-516 规范形态为嵌套 `ack.subscriptionId`）。
+    static func extractSubscriptionId(from json: JSONValue?) -> String? {
+        json?["ack"]?.objectValue?["subscriptionId"]?.stringValue
+            ?? json?["subscriptionId"]?.stringValue
+    }
+
+    /// 工作区帧流/topic 唯一键（上游 resolveWorkspaceKey = identity || path）。
+    static func workspaceStreamKey(path: String, identity: String?) -> String {
+        if let identity, !identity.isEmpty { return identity }
+        return path
+    }
     /// Store 注册 workspace-config handler 前到达的帧（快照/增量整体替换语义，重放安全）
     private var workspaceConfigReplay: [V4TopicFrame] = []
     private var manuallyCancelled = false
@@ -761,7 +776,10 @@ final class ZCodeServerConnection {
         // Store——重放面在 setFrameHandler 按 topic 精确匹配双保险）
         workspaceConfigReplay.removeAll()
         do {
-            try await relayClient.switchBridgeWorkspace(workspaceKey: key, workspacePath: target.path)
+            try await relayClient.switchBridgeWorkspace(
+                workspaceKey: key,
+                workspacePath: target.path,
+                workspaceIdentity: target.workspaceIdentity)
         } catch {
             // 错误文本含 reason（切换在途的 workspace-bridge-error 帧经 C-14 收口后以
             // reason:error 组合上抛，不再被误判成功）。RPCError 非 LocalizedError
@@ -771,7 +789,7 @@ final class ZCodeServerConnection {
             log(.error, "工作区桥切换失败 · \(detail)")
             return .failure(.transport(detail))
         }
-        await resubscribeWorkspaceConfig(path: target.path)
+        await resubscribeWorkspaceConfig(target: target)
         updateWorkspace(to: target)
         // C-11 场景③（切换工作区）：显式上报无任务的视图状态并清空本地 activeTaskId
         // （web 任务首页切换路径 `switchWorkspace` 后 `updateMobileViewState(key)` 同款
@@ -845,31 +863,44 @@ final class ZCodeServerConnection {
     /// 工作区切换后的 workspace-config 重订（新 topic）：旧订阅退订（best-effort，
     /// 旧桥已弃无强一致要求）+ 新 topic 重订；新快照在 Store 注册 handler 前到达的
     /// 部分走既有 workspaceConfigReplay 缓存重放路径（先于订阅注册纪律的缓存面）
-    private func resubscribeWorkspaceConfig(path: String) async {
+    private func resubscribeWorkspaceConfig(target: ServerWorkspaceInfo) async {
         let previousTopic = workspaceConfigTopicPath
         let previousSubscriptionId = workspaceConfigSubscriptionId
+        let previousPath = workspaceConfigWorkspacePath
+        let previousIdentity = workspaceConfigWorkspaceIdentity
         workspaceConfigTopicPath = nil
         workspaceConfigSubscriptionId = nil
+        workspaceConfigWorkspacePath = nil
+        workspaceConfigWorkspaceIdentity = nil
         guard let client else { return }
         if let previousTopic, let previousSubscriptionId {
             var unsubscribe = JSONObjectBuilder()
             unsubscribe.set("topic", previousTopic)
-            unsubscribe.set("workspacePath", workspacePath(fromConfigTopic: previousTopic))
+            unsubscribe.set("workspacePath", previousPath ?? workspacePath(fromConfigTopic: previousTopic))
+            if let previousIdentity, !previousIdentity.isEmpty {
+                unsubscribe.set("workspaceIdentity", previousIdentity)
+            }
             unsubscribe.set("subscriptionId", previousSubscriptionId)
             _ = try? await client.call(
                 "zcode-agent", "unsubscribeWorkspaceConfigV4",
                 .json(.object(unsubscribe.fields)), timeout: 3)
         }
-        let configTopic = "workspace-config/\(path)"
+        let configKey = Self.workspaceStreamKey(path: target.path, identity: target.workspaceIdentity)
+        let configTopic = "workspace-config/\(configKey)"
         var builder = JSONObjectBuilder()
         builder.set("topic", configTopic)
-        builder.set("workspacePath", path)
+        builder.set("workspacePath", target.path)
+        if let identity = target.workspaceIdentity, !identity.isEmpty {
+            builder.set("workspaceIdentity", identity)
+        }
         builder.set("runtimePolicy", "existing-only")
         if let value = try? await client.call(
             "zcode-agent", "subscribeWorkspaceConfigV4",
             .json(.object(builder.fields)), timeout: 5) {
-            workspaceConfigSubscriptionId = value.jsonValue?["subscriptionId"]?.stringValue
+            workspaceConfigSubscriptionId = Self.extractSubscriptionId(from: value.jsonValue)
             workspaceConfigTopicPath = configTopic
+            workspaceConfigWorkspacePath = target.path
+            workspaceConfigWorkspaceIdentity = target.workspaceIdentity
         }
         log(.ok, workspaceConfigSubscriptionId != nil
             ? "subscribeWorkspaceConfigV4 · 新工作区订阅完成"
@@ -978,14 +1009,21 @@ final class ZCodeServerConnection {
         foreignSessionsIndexStreams.removeAll()
         let configTopic = workspaceConfigTopicPath
         let configSubscriptionId = workspaceConfigSubscriptionId
+        let configWsPath = workspaceConfigWorkspacePath
+        let configWsIdentity = workspaceConfigWorkspaceIdentity
         workspaceConfigTopicPath = nil
         workspaceConfigSubscriptionId = nil
+        workspaceConfigWorkspacePath = nil
+        workspaceConfigWorkspaceIdentity = nil
         Task { [client] in
             // 退订 workspace-config（promise 面）需在连接仍存活时发出，随后再断开传输
             if let client, let configTopic {
                 var builder = JSONObjectBuilder()
                 builder.set("topic", configTopic)
-                builder.set("workspacePath", workspacePath(fromConfigTopic: configTopic))
+                builder.set("workspacePath", configWsPath ?? workspacePath(fromConfigTopic: configTopic))
+                if let configWsIdentity, !configWsIdentity.isEmpty {
+                    builder.set("workspaceIdentity", configWsIdentity)
+                }
                 if let configSubscriptionId {
                     builder.set("subscriptionId", configSubscriptionId)
                 }
@@ -1113,9 +1151,12 @@ final class ZCodeServerConnection {
         // WorkspaceTarget）。emitter 按 resolveWorkspaceKey = identity || path 键控
         // （zcodeAgentService.ts:1568-1596）——identity 型工作区必须携 identity，
         // 否则三路帧流挂 path 键收不到（2026-10-08 回归审核轮 §11.2）
+        let wsPath = workspace?.path ?? ""
+        let wsIdentity = workspace?.workspaceIdentity
+        let primaryStreamKey = Self.workspaceStreamKey(path: wsPath, identity: wsIdentity)
         let arg = RPCValue.jsonObject { builder in
-            builder.set("workspacePath", workspace?.path ?? "")
-            if let identity = workspace?.workspaceIdentity, !identity.isEmpty {
+            builder.set("workspacePath", wsPath)
+            if let identity = wsIdentity, !identity.isEmpty {
                 builder.set("workspaceIdentity", identity)
             }
         }
@@ -1127,10 +1168,10 @@ final class ZCodeServerConnection {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.log(.error, "conversation 帧流 EventError · \(error.message)")
-                    self.conversationFrameStreams.removeValue(forKey: self.workspace?.path ?? "")
+                    self.conversationFrameStreams.removeValue(forKey: primaryStreamKey)
                 }
             })
-        conversationFrameStreams[workspace?.path ?? ""] = conversationSub
+        conversationFrameStreams[primaryStreamKey] = conversationSub
         let sessionsSub = await client.listen("zcode-agent", "onDynamicSessionsIndexFrame", arg,
             handler: { [weak self] payload in
                 self?.routeFrame(payload, assemblerKey: "sessions", handlerKey: "sessions-index")
@@ -1162,23 +1203,22 @@ final class ZCodeServerConnection {
         // 被动观察者禁止为订阅拉起 Agent（zcodeAgent.ts:527-529 注释口径）。
         // 服务端为 additive 演进面，旧版本不支持时订阅静默失败（chips 回退演示值）。
         // topic 键 = identity || path（同 sessions-index 口径，§11.2）
-        let configKey: String = {
-            if let identity = workspace?.workspaceIdentity, !identity.isEmpty { return identity }
-            return workspace?.path ?? ""
-        }()
+        let configKey = Self.workspaceStreamKey(path: wsPath, identity: wsIdentity)
         let configTopic = "workspace-config/\(configKey)"
         workspaceConfigTopicPath = configTopic
+        workspaceConfigWorkspacePath = wsPath
+        workspaceConfigWorkspaceIdentity = wsIdentity
         var builder = JSONObjectBuilder()
         builder.set("topic", configTopic)
-        builder.set("workspacePath", workspace?.path ?? "")
-        if let identity = workspace?.workspaceIdentity, !identity.isEmpty {
+        builder.set("workspacePath", wsPath)
+        if let identity = wsIdentity, !identity.isEmpty {
             builder.set("workspaceIdentity", identity)
         }
         builder.set("runtimePolicy", "existing-only")
         if let value = try? await client.call(
             "zcode-agent", "subscribeWorkspaceConfigV4",
             .json(.object(builder.fields)), timeout: 5) {
-            workspaceConfigSubscriptionId = value.jsonValue?["subscriptionId"]?.stringValue
+            workspaceConfigSubscriptionId = Self.extractSubscriptionId(from: value.jsonValue)
         }
         log(.ok, workspaceConfigSubscriptionId != nil
             ? "subscribeWorkspaceConfigV4 · workspace-config 订阅完成"
@@ -1197,12 +1237,20 @@ final class ZCodeServerConnection {
         }
     }
 
-    /// assembler dropped → resyncWorkspaceConfigV4（subscriptionId + base；无水位传 null 全量）
+    /// assembler dropped → resyncWorkspaceConfigV4（subscriptionId + base + workspace 信封）
     private func resyncWorkspaceConfig() {
         guard let subscriptionId = workspaceConfigSubscriptionId, client != nil, isActive else { return }
+        let wsPath = workspaceConfigWorkspacePath ?? workspace?.path ?? ""
+        let wsIdentity = workspaceConfigWorkspaceIdentity ?? workspace?.workspaceIdentity
         var builder = JSONObjectBuilder()
         builder.set("subscriptionId", subscriptionId)
         builder.set("base", JSONValue.null)
+        if !wsPath.isEmpty {
+            builder.set("workspacePath", wsPath)
+        }
+        if let wsIdentity, !wsIdentity.isEmpty {
+            builder.set("workspaceIdentity", wsIdentity)
+        }
         Task { [weak self] in
             guard let self else { return }
             _ = try? await self.call(

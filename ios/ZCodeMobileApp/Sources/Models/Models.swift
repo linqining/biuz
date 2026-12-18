@@ -594,6 +594,7 @@ struct RemoteInteractionOption: Identifiable, Equatable {
     var id: String
     var label: String
     var description: String? = nil
+    var kind: String? = nil
 }
 
 /// userInput / AskUserQuestion / MCP elicitation 的单题投影

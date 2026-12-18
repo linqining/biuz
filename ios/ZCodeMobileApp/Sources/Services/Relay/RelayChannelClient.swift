@@ -196,6 +196,7 @@ actor RelayChannelClient: RPCChannelTransport {
 
         // 4. 开桥 + 等桌面 Initialize
         try await openBridge(workspaceKey: activeWorkspaceKey, taskId: activeTaskId)
+        hasCompletedInitialConnect = true
         return summary ?? ConnectSummary(
             desktopAppVersion: desktopAppVersion, bridgeKind: nil,
             workspacePath: activeWorkspaceKey ?? "", workspaceKey: activeWorkspaceKey,
@@ -257,6 +258,9 @@ actor RelayChannelClient: RPCChannelTransport {
             bridgeSessionId: readySessionId,
             bridgeGeneration: bridge?["bridgeGeneration"]?.intValue ?? bridgeGeneration,
             recoveryId: lastRecoveryId)
+        // P11：重开桥/切换桥前必须将通道状态复位为 .uninitialized，否则 waitForInitialize 会直接
+        // 命中旧桥残留的 .idle 短路跳过，导致在新桥 Initialize 到达前抢发握手与订阅。
+        state = .uninitialized
         await transport.bindFrameChannel(identity: bridgeIdentity!)
         // 视图状态采用 ready 回包值（web P() 同构：s=bridge.workspaceKey、c=bridge.initialTaskId）
         activeWorkspaceKey = bridge?["workspaceKey"]?.stringValue ?? workspaceKey
@@ -343,10 +347,15 @@ actor RelayChannelClient: RPCChannelTransport {
         onClosed?(error)
     }
 
+    /// 首连 openBridge 完成后置 true（用于允许断连重连/退化重建，避免与首连竞争，且在重开桥短暂
+    /// 处于 `.uninitialized` 期间发生再次断连时，下次 paired 仍能恢复重建）。
+    private var hasCompletedInitialConnect = false
+
     /// transport 重连成功（paired）后的桥重建：generation 递增 + recoveryId，
     /// 未确认帧不跨桥重放（replay 语义保守化：pending RPC 失败，Store 层 resync）。
     func rebuildBridgeAfterReconnect() async {
-        guard state == .idle, !bridgeRebuildInFlight, let workspaceKey = activeWorkspaceKey else { return }
+        guard hasCompletedInitialConnect, state != .closed, !bridgeRebuildInFlight,
+              let workspaceKey = activeWorkspaceKey else { return }
         bridgeRebuildInFlight = true
         defer { bridgeRebuildInFlight = false }
         log(.info, "重连恢复 · 重建 workspace 桥（gen=\(bridgeGeneration + 1)）")
@@ -365,8 +374,8 @@ actor RelayChannelClient: RPCChannelTransport {
 
     /// transport 每次 paired（含首次）时回调；首次由 connectRelay 编排，其后走重建
     func transportDidPair() async {
-        // connectRelay 编排期间（state==uninitialized）不处理，避免与首连竞争
-        guard state == .idle else { return }
+        // connectRelay 首连编排完成前不处理，避免与首连竞争
+        guard hasCompletedInitialConnect, state != .closed else { return }
         await rebuildBridgeAfterReconnect()
     }
 
@@ -375,7 +384,7 @@ actor RelayChannelClient: RPCChannelTransport {
     /// 立即失败（死桥上等待只会逐条 30s 超时）→ 同 transport 重开桥（不重走 auth/pair，
     /// recoveryId 随开携回）。传输已失联时不动（等 paired 恢复链路接管重建）。
     private func handleBridgeDegraded(reason: String) async {
-        guard state == .idle, !bridgeRebuildInFlight else { return }
+        guard hasCompletedInitialConnect, state != .closed, !bridgeRebuildInFlight else { return }
         guard let workspaceKey = activeWorkspaceKey else { return }
         guard await transport.isPaired else {
             log(.info, "桥退化但传输未配对 · 等 paired 恢复后重建（\(reason)）")
@@ -470,10 +479,14 @@ actor RelayChannelClient: RPCChannelTransport {
     }
 
     /// 工作区切换的桥落地（复用既有 WS/auth，不重建配对）：在途 RPC 按重连同口径失败
-    /// （未确认帧不跨桥重放）→ 三路 dynamic eventListen 的 workspacePath 参数改写到
-    /// 新工作区 → openBridge 重开桥（generation 递增、新身份绑定、Initialize 等待、
-    /// 活跃 eventListen 重发）。失败回滚原工作区桥（尽力）后原样上抛。
-    func switchBridgeWorkspace(workspaceKey: String, workspacePath: String) async throws {
+    /// （未确认帧不跨桥重放）→ 主工作区三路 dynamic eventListen 的 workspacePath/workspaceIdentity
+    /// 改写到新工作区（跨区监听保持不动）→ openBridge 重开桥（generation 递增、复位 uninitialized、
+    /// 新身份绑定、Initialize 等待、活跃 eventListen 重发）。失败回滚原工作区桥（尽力）后原样上抛。
+    func switchBridgeWorkspace(
+        workspaceKey: String,
+        workspacePath: String,
+        workspaceIdentity: String? = nil
+    ) async throws {
         guard state == .idle else {
             throw RPCError(message: String(localized: "通道未就绪（state=\(state)）"), name: "NotInitialized")
         }
@@ -493,16 +506,18 @@ actor RelayChannelClient: RPCChannelTransport {
         }
         let previousKey = activeWorkspaceKey
         let previousTaskId = activeTaskId
-        let previousPath = activeEventListeners.values.lazy.compactMap {
-            $0.arg.jsonValue?["workspacePath"]?.stringValue
-        }.first
+        let previousPrimary = activeEventListeners.values.first { Self.isPrimaryWorkspaceStream($0) }
+        let previousPath = previousPrimary?.arg.jsonValue?["workspacePath"]?.stringValue
+        let previousIdentity = previousPrimary?.arg.jsonValue?["workspaceIdentity"]?.stringValue
         // 未确认 RPC 不跨桥重放（rebuildBridgeAfterReconnect 同口径）
         let errored = pendingResponses
         pendingResponses.removeAll()
         for (_, continuation) in errored {
             continuation.resume(throwing: RPCError(message: String(localized: "工作区切换，请求已中断"), name: "Reconnecting"))
         }
-        redirectListenerWorkspacePath(to: workspacePath)
+        redirectPrimaryWorkspaceListeners(
+            fromPath: previousPath, fromIdentity: previousIdentity,
+            toPath: workspacePath, toIdentity: workspaceIdentity)
         activeWorkspaceKey = workspaceKey
         activeTaskId = nil
         do {
@@ -512,7 +527,9 @@ actor RelayChannelClient: RPCChannelTransport {
             // 回滚（尽力）：恢复原工作区桥与事件参数，保持当前工作区可用态；回滚失败
             // 将其错误并进上抛信息（不静默吞——切换失败与回滚失败都要回到 UI）
             log(.error, "工作区桥切换失败，回滚原工作区：\(switchError.localizedDescription)")
-            redirectListenerWorkspacePath(to: previousPath)
+            redirectPrimaryWorkspaceListeners(
+                fromPath: workspacePath, fromIdentity: workspaceIdentity,
+                toPath: previousPath, toIdentity: previousIdentity)
             activeWorkspaceKey = previousKey
             activeTaskId = previousTaskId
             if let previousKey {
@@ -530,14 +547,38 @@ actor RelayChannelClient: RPCChannelTransport {
         }
     }
 
-    /// dynamic eventListen 参数重定向（conversation / sessions-index / workspace-config
-    /// 三路按 workspacePath 定向；无该键的监听不动）
-    private func redirectListenerWorkspacePath(to path: String?) {
-        guard let path else { return }
+    private static let primaryDynamicStreamEvents: Set<String> = [
+        "onDynamicConversationFrame",
+        "onDynamicSessionsIndexFrame",
+        "onDynamicWorkspaceConfigFrame",
+    ]
+
+    private static func isPrimaryWorkspaceStream(_ listener: (channel: String, event: String, arg: RPCValue)) -> Bool {
+        listener.channel == "zcode-agent" && primaryDynamicStreamEvents.contains(listener.event)
+    }
+
+    /// 仅重定向属于旧主工作区的三路 dynamic eventListen，同步更新/清理 workspaceIdentity，
+    /// 不污染跨工作区附加监听（如外区 sessions-index / conversation / onDynamicWorkspaceEvent）。
+    private func redirectPrimaryWorkspaceListeners(
+        fromPath: String?,
+        fromIdentity: String?,
+        toPath: String?,
+        toIdentity: String?
+    ) {
+        guard let toPath else { return }
         for (id, listener) in activeEventListeners {
-            guard var fields = listener.arg.jsonValue?.objectValue,
-                  fields["workspacePath"] != nil else { continue }
-            fields["workspacePath"] = .string(path)
+            guard Self.isPrimaryWorkspaceStream(listener),
+                  var fields = listener.arg.jsonValue?.objectValue,
+                  let currentPath = fields["workspacePath"]?.stringValue else { continue }
+            if let fromPath, currentPath != fromPath { continue }
+            let currentIdentity = fields["workspaceIdentity"]?.stringValue
+            if fromPath != nil, (currentIdentity ?? "") != (fromIdentity ?? "") { continue }
+            fields["workspacePath"] = .string(toPath)
+            if let toIdentity, !toIdentity.isEmpty {
+                fields["workspaceIdentity"] = .string(toIdentity)
+            } else {
+                fields.removeValue(forKey: "workspaceIdentity")
+            }
             var updated = listener
             updated.arg = .json(.object(fields))
             activeEventListeners[id] = updated

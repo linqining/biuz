@@ -123,12 +123,13 @@ struct ConversationListView: View {
         return cacheMatchesCurrentStore ? ListProjectionCache.shared.conversations : []
     }
 
+    private var pinnedTotal: Int { filtered.filter(\.isPinned).count }
     private var pinned: [Conversation] {
         let all = filtered.filter(\.isPinned)
         return showAllPinned ? all : Array(all.prefix(20))
     }
     /// 置顶溢出数（>20 时「显示更多」行的数字）
-    private var pinnedOverflow: Int { filtered.filter(\.isPinned).count - pinned.count }
+    private var pinnedOverflow: Int { pinnedTotal - pinned.count }
     private var timeline: [Conversation] { filtered.filter { !$0.isPinned } }
 
     /// 「最近更新」视图：非置顶按今天/昨天/更早分桶（与桌面/Android 同口径）
@@ -159,9 +160,14 @@ struct ConversationListView: View {
         return out
     }
 
-    /// 「按未读」视图：仅未读会话（置顶已在独立分区）
+    /// 「按未读」视图（F5：未读视图隐藏独立置顶区，因此必须包含已置顶的未读会话，置顶优先）
     private var unreadItems: [Conversation] {
-        timeline.filter { $0.unreadCount > 0 }.sorted { $0.updatedAt > $1.updatedAt }
+        filtered
+            .filter { $0.unreadCount > 0 }
+            .sorted { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                return lhs.updatedAt > rhs.updatedAt
+            }
     }
     private var archived: [Conversation] {
         let base = showArchived ? archivedConversations : []
@@ -656,8 +662,8 @@ struct ConversationListView: View {
             if viewMode != .unread, !pinned.isEmpty {
                 Section {
                     ForEach(pinned) { item in row(item) }
-                    // G34 显示更多/更少（web taskList.showMore/showLess 同语义；溢出才渲染）
-                    if pinnedOverflow > 0 {
+                    // G34 / F5 显示更多/收起（只要总置顶数 > 20 即保留入口，避免展开后 pinnedOverflow==0 锁死收起按钮）
+                    if pinnedTotal > 20 {
                         Button {
                             showAllPinned.toggle()
                         } label: {
@@ -742,7 +748,8 @@ struct ConversationListView: View {
                     let sections = taskGroupSections(
                         conversations: convTuples,
                         groups: tg.groups, members: tg.members,
-                        fallbackTitle: String(localized: "未分组"))
+                        fallbackTitle: String(localized: "未分组"),
+                        order: tg.order)
                     Section {
                         Button {
                             createGroupTitle = ""
@@ -773,20 +780,27 @@ struct ConversationListView: View {
                                 .accessibilityIdentifier("04-view-grouped-empty")
                         }
                     } else {
-                        ForEach(sections, id: \.title) { section in
-                            // G36 组色（web TaskGroupedView.tsx:244-245 updateColor →
-                            // organization.save({id,color}) 移动端同构；色点 = 组头前缀、
-                            // 点头弹 7 档色 Menu → updateTaskGroupColor → 重拉 read）
-                            let groupEntry = tg.groups.first(where: { $0.title == section.title })
+                        ForEach(sections, id: \.groupId) { section in
+                            // G36 / F5：按 groupId 精确反查组元数据（杜绝重名分组错改他人）
+                            let groupEntry = section.groupId.flatMap { gid in
+                                tg.groups.first(where: { $0.id == gid })
+                            }
                             let groupColor = groupEntry?.color
                             let groupId = groupEntry?.id
                             let isGroupCollapsed = groupId.map { collapsedTaskGroupIds.contains($0) } ?? false
                             Section {
                                 if !isGroupCollapsed {
-                                    ForEach(section.items, id: \.id) { item in
-                                        // 复用 row() 渲染（需要 Conversation 对象——从 allConversations 找）
-                                        if let conv = filtered.first(where: { $0.id == item.id }) {
-                                            row(conv)
+                                    if section.items.isEmpty {
+                                        Text(String(localized: "暂无会话"))
+                                            .font(T.font(12))
+                                            .foregroundColor(T.text3)
+                                            .listRowBackground(Color.clear)
+                                            .listRowSeparator(.hidden)
+                                    } else {
+                                        ForEach(section.items, id: \.id) { item in
+                                            if let conv = filtered.first(where: { $0.id == item.id }) {
+                                                row(conv)
+                                            }
                                         }
                                     }
                                 }
@@ -920,17 +934,17 @@ struct ConversationListView: View {
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
         }
-        // G43 全部删除确认（呈现期捕获计数；删除后刷新归档列表——写面失败结果行如实透出）
+        // G43 / F5 全部删除确认：删全量 archivedConversations（不因搜索框过滤误删子集）
         .confirmationDialog(
             String(localized: "删除全部已归档会话？此操作不可恢复。"),
             isPresented: $showDeleteAllConfirm,
             titleVisibility: .visible
         ) {
-            Button(String(localized: "删除（\(archived.count) 项）"), role: .destructive) {
+            Button(String(localized: "删除全部（\(archivedConversations.count) 项）"), role: .destructive) {
                 guard !deletingAll else { return }
                 deletingAll = true
                 deleteAllResult = nil
-                let snapshot = archived
+                let snapshot = archivedConversations
                 Task {
                     let result = await store.deleteArchivedTasks(snapshot)
                     deletingAll = false
@@ -1767,8 +1781,9 @@ struct ConversationRowView: View {
                             toolName: conversation.pendingInteractionToolName,
                             deadline: conversation.pendingInteractionDeadline,
                             visibleAt: conversation.pendingInteractionVisibleAt,
-                            canSnooze: onSnoozeCountdown != nil,
-                            action: onSnoozeCountdown)
+                            // F5：仅 userInput 提问倒计时支持 snooze，permission 不可暂停
+                            canSnooze: kind == "userInput" && onSnoozeCountdown != nil,
+                            action: kind == "userInput" ? onSnoozeCountdown : nil)
                     }
                     // G40 行元数据身份（web TaskListItem.tsx:759-779 同位——时间前、
                     // 与元信息同列；cron Clock / off-peak Moon 两态互斥）

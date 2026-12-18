@@ -498,19 +498,21 @@ private fun ExpandedCards(
             }
         }
         holder.interactions.forEach { interaction ->
-            // 决议卡 + 落印停驻（ChatScreen 常驻交互卡区同构：hold 在场时卡面落印
-            // 「照办/不准」，停驻期满 holder 摘除；失败不落印 U-5）
-            Box(modifier = Modifier.fillMaxWidth()) {
-                InteractionCard(
-                    interaction = interaction,
-                    actions = actions,
-                    modifier = Modifier.heightIn(max = 320.dp),
-                )
-                holder.stampHolds[interaction.id]?.let { hold ->
-                    SealStamp(
-                        approved = hold.approved,
-                        modifier = Modifier.align(Alignment.Center),
+            androidx.compose.runtime.key(interaction.id) {
+                // 决议卡 + 落印停驻（ChatScreen 常驻交互卡区同构：hold 在场时卡面落印
+                // 「照办/不准」，停驻期满 holder 摘除；失败不落印 U-5）
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    InteractionCard(
+                        interaction = interaction,
+                        actions = actions,
+                        modifier = Modifier.heightIn(max = 320.dp),
                     )
+                    holder.stampHolds[interaction.id]?.let { hold ->
+                        SealStamp(
+                            approved = hold.approved,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
                 }
             }
         }

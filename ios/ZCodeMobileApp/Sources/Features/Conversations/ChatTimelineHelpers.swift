@@ -729,15 +729,26 @@ struct CommandCenterSheet: View {
         }
         .task {
             async let recents = store.conversations()
-            async let rootFiles = fileStore.isRemote ? fileStore.searchFiles("", limit: 10) : fileStore.fileTree()
-            let (sList, fList) = await (recents, rootFiles)
+            // F6：不调 searchFiles("", limit: 10)（空串守卫恒返空）；直接展平 fileTree() 拿默认文件
+            async let treeNodes = fileStore.fileTree()
+            let (sList, tree) = await (recents, treeNodes)
             defaultSessions = Array(sList.prefix(6))
-            defaultFiles = Array(fList.filter { !$0.isDirectory }.prefix(8))
+            var flat: [FileNode] = []
+            func collect(_ nodes: [FileNode], depth: Int) {
+                guard flat.count < 8, depth < 4 else { return }
+                for node in nodes {
+                    if flat.count >= 8 { return }
+                    if !node.isDirectory { flat.append(node) }
+                    if let children = node.children { collect(children, depth: depth + 1) }
+                }
+            }
+            collect(tree, depth: 0)
+            defaultFiles = flat
         }
         .onChange(of: query) { _, newValue in
             searchTask?.cancel()
-            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
+            let parsed = Self.parseSearchQuery(newValue, fallbackScope: scope)
+            guard !parsed.term.isEmpty else {
                 sessions = []
                 files = []
                 searching = false
@@ -747,10 +758,10 @@ struct CommandCenterSheet: View {
             searchTask = Task {
                 try? await Task.sleep(nanoseconds: 400_000_000) // web 防抖同款窗
                 guard !Task.isCancelled else { return }
-                async let sessionHits = (scope == "all" || scope == "conversations")
-                    ? store.searchSessions(trimmed) : []
-                async let fileHits = (scope == "all" || scope == "files")
-                    ? fileStore.searchFiles(trimmed, limit: 20) : []
+                async let sessionHits = (parsed.scope == "all" || parsed.scope == "conversations")
+                    ? store.searchSessions(parsed.term) : []
+                async let fileHits = (parsed.scope == "all" || parsed.scope == "files")
+                    ? fileStore.searchFiles(parsed.term, limit: 20) : []
                 let (s, f) = await (sessionHits, fileHits)
                 guard !Task.isCancelled else { return }
                 sessions = s
@@ -758,6 +769,18 @@ struct CommandCenterSheet: View {
                 searching = false
             }
         }
+    }
+
+    /// F6：解析 `@`（仅文件）/ `#`（仅会话）搜索前缀（无前缀回退当前 scope tab）
+    static func parseSearchQuery(_ raw: String, fallbackScope: String) -> (scope: String, term: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("@") {
+            return ("files", String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if trimmed.hasPrefix("#") {
+            return ("conversations", String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return (fallbackScope, trimmed)
     }
 
     private var scopeChips: some View {
@@ -800,7 +823,7 @@ struct CommandCenterSheet: View {
                                 HStack(spacing: 2) {
                                     if entry.scope != "all" {
                                         Text(entry.scope == "files"
-                                             ? "@" : ":")
+                                             ? "@" : "#")
                                             .font(T.mono(10))
                                             .foregroundColor(T.seal)
                                     }
@@ -837,10 +860,11 @@ struct CommandCenterSheet: View {
 
     @ViewBuilder
     private var results: some View {
+        let parsed = Self.parseSearchQuery(query, fallbackScope: scope)
         ScrollView {
             VStack(alignment: .leading, spacing: T.sp1) {
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    if (scope == "all" || scope == "conversations"), !defaultSessions.isEmpty {
+                if parsed.term.isEmpty {
+                    if (parsed.scope == "all" || parsed.scope == "conversations"), !defaultSessions.isEmpty {
                         sectionHeader(String(localized: "最近会话"))
                         ForEach(defaultSessions) { item in
                             Button {
@@ -852,7 +876,7 @@ struct CommandCenterSheet: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    if (scope == "all" || scope == "files"), !defaultFiles.isEmpty {
+                    if (parsed.scope == "all" || parsed.scope == "files"), !defaultFiles.isEmpty {
                         sectionHeader(String(localized: "工作区文件"))
                         ForEach(defaultFiles) { file in
                             NavigationLink {
@@ -871,7 +895,7 @@ struct CommandCenterSheet: View {
                     }
                     .padding(.top, T.sp4)
                 } else {
-                    if scope == "all" || scope == "conversations" {
+                    if parsed.scope == "all" || parsed.scope == "conversations" {
                         sectionHeader(String(localized: "会话"))
                         if sessions.isEmpty {
                             resultEmpty(String(localized: "无匹配会话"))
@@ -879,7 +903,7 @@ struct CommandCenterSheet: View {
                             ForEach(sessions) { item in
                                 Button {
                                     CommandCenterHistory.record(
-                                        .init(scope: scope, query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        .init(scope: parsed.scope, query: parsed.term,
                                               updatedAt: Date().timeIntervalSince1970),
                                         workspace: workspace)
                                     dismiss()
@@ -893,7 +917,7 @@ struct CommandCenterSheet: View {
                             }
                         }
                     }
-                    if scope == "all" || scope == "files" {
+                    if parsed.scope == "all" || parsed.scope == "files" {
                         sectionHeader(String(localized: "文件"))
                         if files.isEmpty {
                             resultEmpty(String(localized: "无匹配文件"))
@@ -907,7 +931,7 @@ struct CommandCenterSheet: View {
                                 .buttonStyle(.plain)
                                 .simultaneousGesture(TapGesture().onEnded {
                                     CommandCenterHistory.record(
-                                        .init(scope: scope, query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        .init(scope: parsed.scope, query: parsed.term,
                                               updatedAt: Date().timeIntervalSince1970),
                                         workspace: workspace)
                                 })
@@ -924,12 +948,12 @@ struct CommandCenterSheet: View {
 
     /// scope 切换即重查（有 query 时）
     private func refetchNow() async {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        async let s = (scope == "all" || scope == "conversations")
-            ? store.searchSessions(trimmed) : []
-        async let f = (scope == "all" || scope == "files")
-            ? fileStore.searchFiles(trimmed, limit: 20) : []
+        let parsed = Self.parseSearchQuery(query, fallbackScope: scope)
+        guard !parsed.term.isEmpty else { return }
+        async let s = (parsed.scope == "all" || parsed.scope == "conversations")
+            ? store.searchSessions(parsed.term) : []
+        async let f = (parsed.scope == "all" || parsed.scope == "files")
+            ? fileStore.searchFiles(parsed.term, limit: 20) : []
         let (sHits, fHits) = await (s, f)
         sessions = sHits
         files = fHits

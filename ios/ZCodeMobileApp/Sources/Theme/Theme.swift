@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 
@@ -142,6 +143,10 @@ enum T {
     static func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size * UiFontSize.multiplier, weight: weight, design: .monospaced)
     }
+    /// F9：固定像素等宽字号（供显式消费 CodePreviewSettings.fontSizePx 的源码/Diff/代码块使用，避免再叠 UiFontSize.multiplier 双重放大）
+    static func fixedMono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
 
 }
 
@@ -173,6 +178,24 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Codable {
 // 的基准——不缩图标/间距/圆角（applyUiFontSizePx :24 注释同口径）。静态缓存 +
 // NotificationCenter 通知（设置行写入后轻提示，下次渲染生效）。
 
+/// F9：@Observable 响应式字号容器——任意 View.body 调用 T.font/T.mono 即自动订阅，
+/// 设置页调节 UiFontSize.px 后无需重启或重置导航栈即可全局实时刷新。
+@Observable
+final class UiFontSizeState {
+    static let shared = UiFontSizeState()
+    var multiplier: CGFloat
+
+    private init() {
+        let raw = UserDefaults.standard.double(forKey: UiFontSize.key)
+        if raw > 0 {
+            let clamped = min(UiFontSize.maxValue, max(UiFontSize.minValue, CGFloat(raw)))
+            multiplier = clamped / UiFontSize.defaultValue
+        } else {
+            multiplier = 1
+        }
+    }
+}
+
 enum UiFontSize {
     static let key = "zcode-ui-font-size-px"
     static let defaultValue: CGFloat = 14
@@ -189,17 +212,19 @@ enum UiFontSize {
         set {
             let clamped = min(maxValue, max(minValue, newValue))
             UserDefaults.standard.set(Double(clamped), forKey: key)
-            UserDefaults.standard.synchronize()
-            cachedMultiplier = clamped / defaultValue
+            UiFontSizeState.shared.multiplier = clamped / defaultValue
             NotificationCenter.default.post(name: changeNotification, object: nil)
         }
     }
 
-    private static var cachedMultiplier: CGFloat = UserDefaults.standard.double(forKey: key) > 0
-        ? min(maxValue, max(minValue, UserDefaults.standard.double(forKey: key))) / defaultValue
-        : 1
+    static var multiplier: CGFloat { UiFontSizeState.shared.multiplier }
+}
 
-    static var multiplier: CGFloat { cachedMultiplier }
+/// F9：@Observable 响应式代码预览偏好容器（FilePreview / Diff / Markdown CodeBlock 同源响应）
+@Observable
+final class CodePreviewSettingsState {
+    static let shared = CodePreviewSettingsState()
+    var values: CodePreviewSettings.Values = CodePreviewSettings.read()
 }
 
 // MARK: - G42 残面 代码预览偏好（web codePreviewSettings 同构，2026-11-25）
@@ -229,9 +254,12 @@ enum CodePreviewSettings {
     }
 
     static func write(_ values: Values) {
-        if let data = try? JSONEncoder().encode(values) {
+        var clamped = values
+        clamped.fontSizePx = min(20, max(12, clamped.fontSizePx))
+        if let data = try? JSONEncoder().encode(clamped) {
             UserDefaults.standard.set(data, forKey: key)
         }
+        CodePreviewSettingsState.shared.values = clamped
     }
 }
 

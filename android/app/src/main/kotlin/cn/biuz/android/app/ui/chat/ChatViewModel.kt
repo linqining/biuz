@@ -83,39 +83,89 @@ class ChatViewModel(
         /** 撤焦→呈现延迟（iOS ChatView.swift:2187：120_000_000 ns）。 */
         const val PANEL_DELAY_MS = 120L
 
+        /** 判定字符是否为汉字/CJK 标点边界（上游 promptInputTriggers.ts:44-45 允许汉字后直接 `@`）。 */
+        fun isCjkTriggerBoundary(ch: Char): Boolean {
+            val code = ch.code
+            return code in 0x4E00..0x9FFF ||
+                code in 0x3400..0x4DBF ||
+                code in 0x3000..0x303F ||
+                code in 0xFF00..0xFFEF
+        }
+
         /**
-         * composer 触发候选解析（纯函数，单测锁定；web promptInputTriggers.ts:38
-         * ACTIVE_TRIGGER_RE 移动子集）：draft 首符 ∈ {/,$,#} 且余下全为 token 字符
-         * （字母数字 `.` `_` `-`，无空格 = 仍在候选段）→ (触发符, 小写 query)；裸触发符
-         * 返回空 query（web 空查询呈现全量候选同构）。含空格即退出候选段（进入参数/正文）。
-         * `@` 不在此列——Android @ 走 TextWatcher 自动弹提及面板（chat.z.ai web 心智同构）。
+         * composer 触发候选解析（纯函数，单测锁定；web promptInputTriggers.ts:38-57）：
+         * 支持 `/`、`$`/`¥`/`￥`（归一 `$`）、`#` 及 query 含 `:` 等非触发/非空白字符。
+         * `@` 不在此列——Android `@` 走 TextWatcher 自动弹提及面板（chat.z.ai web 心智同构）。
          */
         fun parseComposerTrigger(draft: String): Pair<Char, String>? {
             if (draft.isEmpty()) return null
-            // 2026-11-28 根修「slash command 只有会话一开始才生效」（iOS ChatViewModel
-            // 同修）：原实现只看 draft.first()，句中 `/` 永不触发；web 是**文本任意
-            // 位置**（触发符前须行首或空白，后接 token 字符直到空格）。
-            // 尾随空白 = 已选完，菜单收起。
             val last = draft.last()
-            if (last == ' ' || last == '\n' || last == '\t') return null
-            // 反向扫描取当前 token 起点
+            if (last.isWhitespace()) return null
             var start = draft.length
             while (start > 0) {
                 val ch = draft[start - 1]
-                if (ch == ' ' || ch == '\n' || ch == '\t') break
+                if (ch.isWhitespace()) break
                 start -= 1
             }
             val token = draft.substring(start)
             if (token.isEmpty()) return null
-            val symbol = token.first()
-            if (symbol != '/' && symbol != '$' && symbol != '#') return null
+            val rawSymbol = token.first()
+            val symbol = when (rawSymbol) {
+                '/', '$', '#' -> rawSymbol
+                '¥', '￥' -> '$'
+                else -> return null
+            }
             val query = token.drop(1)
-            if (query.isNotEmpty() &&
-                !query.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '-' }
-            ) {
+            val disallowed = setOf('/', '@', '$', '#', '¥', '￥')
+            if (query.isNotEmpty() && !query.all { !it.isWhitespace() && it !in disallowed }) {
                 return null
             }
             return symbol to query.lowercase()
+        }
+
+        /**
+         * U8：标准文件提及 Markdown 构造（逐字对齐上游 mentionMarkdown.ts:32-68）：
+         * `[label](./relative/path)`（目录补 `/`；相对路径补 `./` 防 rehype-harden 误判自定义协议）。
+         */
+        fun buildFileMentionMarkdown(
+            path: String,
+            label: String? = null,
+            isDirectory: Boolean = false,
+            workspaceRoot: String? = null,
+        ): String {
+            var rel = path.trim()
+            val root = workspaceRoot?.trim()?.trimEnd('/')
+            if (!root.isNullOrEmpty() && rel.startsWith("$root/")) {
+                rel = rel.removePrefix("$root/")
+            }
+            if (isDirectory) {
+                rel = rel.trimEnd('/', '\\') + "/"
+            }
+            val hasScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(rel)
+            val normalizedDest = if (
+                rel.startsWith("/") || rel.startsWith("./") ||
+                rel.startsWith("../") || rel.startsWith("#") || hasScheme
+            ) {
+                rel
+            } else {
+                "./$rel"
+            }
+            val resolvedLabel = label?.takeIf { it.isNotEmpty() }
+                ?: rel.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { rel }
+            val escapedLabel = resolvedLabel
+                .replace("\\", "\\\\")
+                .replace("[", "\\[")
+                .replace("]", "\\]")
+            val escapedDest = normalizedDest
+                .replace("\\", "\\\\")
+                .replace(">", "\\>")
+            return "[$escapedLabel]($escapedDest)"
+        }
+
+        /** 向草稿末尾追加提及 token，确保与已有非空白正文之间存在前导空格且尾部留空。 */
+        fun appendMentionToken(current: String, token: String): String {
+            if (current.isEmpty()) return "$token "
+            return if (current.last().isWhitespace()) "$current$token " else "$current $token "
         }
 
         /**
@@ -1473,9 +1523,11 @@ class ChatViewModel(
     suspend fun send(): Boolean {
         if (_sending.value) return false
         val text = _draft.value.trim()
-        if (text.isEmpty()) return false
+        val hasAttachments = uploadsService?.isEmpty == false
+        if (text.isEmpty() && !hasAttachments) return false
         invalidateInputHint()
-        val intent = parseSlashIntent(text)
+        // U8：对齐 web submission.ts:36——存在待发附件时不拦截斜杠命令，允许纯附件发送
+        val intent = if (!hasAttachments) parseSlashIntent(text) else null
         when (intent) {
             is SlashIntent.Plan -> return sendPlanBranch(intent, originalText = text)
             SlashIntent.EmptyGoal -> {
@@ -1594,8 +1646,8 @@ class ChatViewModel(
      * 失败保留待发条（committed 引用可复用，重试只发文本+引用不重传）。
      */
     private suspend fun performSend(text: String): Boolean {
-        // G18：发送入账 prompt 历史（连续重复不入账——web 去重口径）
-        PromptHistoryStore.record(text)
+        // G18：发送入账 prompt 历史（连续重复不入账；纯附件空文本不入账）
+        if (text.isNotEmpty()) PromptHistoryStore.record(text)
         val store = attachedStore
         val uploads = uploadsService
         // 会话前模型选择（新建 sheet 交接）：**先 switchModelConfig 改写 Session Selection**，
@@ -1638,6 +1690,7 @@ class ChatViewModel(
             if (uploads.blocksSend) return false
         }
         val attachments = uploads?.committedAttachments() ?: emptyList()
+        if (text.isEmpty() && attachments.isEmpty()) return false
         _draft.value = ""
         ComposerDraftStore.persist(conversationId, "")
         _sending.value = true
@@ -1760,17 +1813,29 @@ class ChatViewModel(
             } else if (cmdAck.isFailure) {
                 showSlashHint(SlashHint.Raw("压缩失败：${cmdAck.failureText ?: "桌面端拒绝"}"))
                 false
+            } else if (cmdAck.status == "noop") {
+                showSlashHint(SlashHint.Raw("当前上下文无需压缩"))
+                true
             } else {
                 val before = _contextUsage.value?.used
+                var compacted = false
                 if (before != null) {
-                    repeat(5) {
+                    // U9：改用 for + break，修复原 repeat { return@repeat } 等价 continue 导致恒等满 5s 的缺陷
+                    for (attempt in 0 until 5) {
                         delay(1_000)
                         val updated = store.sessionContextUsage(conversationId)
                         _contextUsage.value = updated
-                        if (updated != null && updated.used < before) return@repeat
+                        if (updated != null && updated.used < before) {
+                            compacted = true
+                            break
+                        }
                     }
                 }
-                showSlashHint(SlashHint.Raw("压缩完成 · 上下文已释放"))
+                showSlashHint(
+                    SlashHint.Raw(
+                        if (compacted) "压缩完成 · 上下文已释放" else "已发送压缩指令（后台处理中）",
+                    ),
+                )
                 true
             }
         } finally {
@@ -2063,7 +2128,9 @@ class ChatViewModel(
             _queueActionFailure.value = fail
             return fail
         }
-        val editorId = if (item?.editLock != null) queueEditorId else null
+        val holdsLocalLock = _activeEditQueueItemId.value == queueItemId ||
+            item?.editLock?.editorId == queueEditorId
+        val editorId = if (holdsLocalLock) queueEditorId else null
         val failure = queueAction { it.editQueueItem(conversationId, queueItemId, newText, editorId) }
         if (failure == null) {
             _activeEditQueueItemId.value = null
@@ -2087,10 +2154,9 @@ class ChatViewModel(
     }
 
     /**
-     * G13 队列拖排序（拖起项移到落点行之前；显式 beforeQueueItemId——CAS reorder，
-     * sendCASWithRetry 同门；iOS ChatViewModel.reorderQueueItem 同构）。
+     * G13 / U7 队列拖排序（拖起项移到 beforeQueueItemId 之前；null = 移至队尾——CAS reorder）。
      */
-    suspend fun reorderQueueItem(queueItemId: String, beforeQueueItemId: String): QueueActionFailure? =
+    suspend fun reorderQueueItem(queueItemId: String, beforeQueueItemId: String?): QueueActionFailure? =
         queueAction { it.reorderQueueItem(conversationId, queueItemId, beforeQueueItemId) }
 
     /** 自动排空开关（CAS）。 */

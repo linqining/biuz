@@ -249,10 +249,10 @@ class WorkflowRunsArbitrationTest {
                 "logicalFrameId" to JSONValue.Str("lf-wf-1"),
                 "logicalFrameOrdinal" to JSONValue.Int(0),
                 "topic" to JSONValue.Str("sessions-index//conn/ws"),
-                "subscriptionId" to JSONValue.Str("sub-sess-test"),
+                "subscriptionId" to JSONValue.Str("sub-sess-1"),
                 "frame" to testObj(
                     "topic" to JSONValue.Str("sessions-index//conn/ws"),
-                    "subscriptionId" to JSONValue.Str("sub-sess-test"),
+                    "subscriptionId" to JSONValue.Str("sub-sess-1"),
                     "fromSeq" to JSONValue.Int(0),
                     "toSeq" to JSONValue.Int(1),
                     "payload" to testObj(

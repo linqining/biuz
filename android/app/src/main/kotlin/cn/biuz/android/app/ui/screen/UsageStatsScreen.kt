@@ -148,10 +148,10 @@ fun UsageStatsScreen(
         when {
             !isConnected -> UsageNotConnected(onGoConnect = onGoConnect)
 
-            refreshing && usage == null && entitlements == null -> UsageLoading()
+            refreshing && usage == null && entitlements == null && appUsage == null -> UsageLoading()
 
-            // 读面失败三态：失败空态 + 重载 CTA（usage 在场时走 last-good 列表共存）
-            !refreshing && usageMissing && usage == null -> UsageEmptyError(
+            // F8：仅当 Coding Plan、权益与本地 App 用量三者均为空时才整页报空错，不得因无 Coding Plan 阻断本地用量统计
+            !refreshing && usageMissing && usage == null && entitlements == null && appUsage == null -> UsageEmptyError(
                 onReload = { scope.launch { reload() } },
             )
 

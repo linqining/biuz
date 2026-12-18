@@ -591,6 +591,7 @@ fun FilesScreen(
                         expanded = file.id in expanded,
                         deciding = file.id in deciding,
                         anyDeciding = deciding.isNotEmpty(),
+                        allowDecision = source != DiffSource.Branch,
                         onToggle = {
                             expanded = if (file.id in expanded) expanded - file.id else expanded + file.id
                         },
@@ -627,8 +628,10 @@ fun FilesScreen(
                 item { Spacer(Modifier.height(BiuZSpacing.lg)) }
             }
         }
-        // 底部动作栏「全部批准」（顶分隔线 + 48dp；未决文件在场才渲染）
-        if (!isLoading && pending.isNotEmpty()) {
+        // 底部动作栏「全部批准」（F4：仅 Unstaged 与 Session 允许；Branch/Staged 不可批准，
+        // 且 Session 仅逐文件暂存本会话变更而非误暂存全工作区）
+        val showsApproveAll = source == DiffSource.WorkspaceUnstaged || source == DiffSource.Session
+        if (!isLoading && pending.isNotEmpty() && showsApproveAll) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -658,7 +661,19 @@ fun FilesScreen(
                             ) {
                                 scope.launch {
                                     approvingAll = true
-                                    actionError = fileStore.approveAll()
+                                    actionError = if (source == DiffSource.Session) {
+                                        var firstErr: String? = null
+                                        for (item in pending) {
+                                            val err = fileStore.setFileDecision(
+                                                path = item.stagePath ?: item.path,
+                                                approved = true,
+                                            )
+                                            if (err != null && firstErr == null) firstErr = err
+                                        }
+                                        firstErr
+                                    } else {
+                                        fileStore.approveAll()
+                                    }
                                     approvingAll = false
                                     if (actionError == null) reloadTick++
                                 }
@@ -722,6 +737,7 @@ private fun DiffFileCard(
     expanded: Boolean,
     deciding: Boolean,
     anyDeciding: Boolean,
+    allowDecision: Boolean = true,
     onToggle: () -> Unit,
     onApprove: () -> Unit,
     onReject: () -> Unit,
@@ -794,6 +810,7 @@ private fun DiffFileCard(
         }
         if (expanded) {
             DiffLineList(lines = file.lines)
+            if (allowDecision) {
             when {
                 file.isApproved -> Row(
                     modifier = Modifier
@@ -881,6 +898,7 @@ private fun DiffFileCard(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -889,10 +907,15 @@ private fun DiffFileCard(
 
 @Composable
 fun DiffLineList(lines: List<DiffLine>, modifier: Modifier = Modifier) {
+    // F9：统一消费 CodePreviewScale（默认 12px、不叠乘 UiFontScale、容器级横向滚动）
+    val preview = cn.biuz.android.app.ui.theme.CodePreviewScale.current
+    val codeSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(preview.fontSizePx)
+    val lineNumSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp((preview.fontSizePx - 1).coerceAtLeast(10))
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(BiuZBgCode),
+            .background(BiuZBgCode)
+            .then(if (preview.wrapLongLines) Modifier else Modifier.horizontalScroll(rememberScrollState())),
     ) {
         // 同类行内序号（iOS IndexedDiffLine :596-603 同构：kind 分组计数器）
         val counters = HashMap<DiffLineKind, Int>()
@@ -914,24 +937,26 @@ fun DiffLineList(lines: List<DiffLine>, modifier: Modifier = Modifier) {
                     .testTag("08-diffrow-${line.kind.name}-$next"),
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
-                Text(
-                    text = line.oldNumber?.toString() ?: "",
-                    style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                    color = BiuZText3,
-                    modifier = Modifier.width(32.dp),
-                )
-                Text(
-                    text = line.newNumber?.toString() ?: "",
-                    style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                    color = BiuZText3,
-                    modifier = Modifier.width(32.dp),
-                )
+                if (preview.showLineNumbers) {
+                    Text(
+                        text = line.oldNumber?.toString() ?: "",
+                        style = TextStyle(fontSize = lineNumSp, fontFamily = FontFamily.Monospace),
+                        color = BiuZText3,
+                        modifier = Modifier.width(32.dp),
+                    )
+                    Text(
+                        text = line.newNumber?.toString() ?: "",
+                        style = TextStyle(fontSize = lineNumSp, fontFamily = FontFamily.Monospace),
+                        color = BiuZText3,
+                        modifier = Modifier.width(32.dp),
+                    )
+                }
                 Text(
                     text = line.text,
-                    style = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                    style = TextStyle(fontSize = codeSp, fontFamily = FontFamily.Monospace),
                     color = fg,
-                    maxLines = 1,
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    maxLines = if (preview.wrapLongLines) Int.MAX_VALUE else 1,
+                    softWrap = preview.wrapLongLines,
                 )
             }
         }
@@ -1006,25 +1031,54 @@ fun FileTreeScreen(
         expanded = expanded + results.filter { !it.isDirectory }.map { it.path.substringBeforeLast('/') }
     }
 
-    // 命中行：搜索回执优先（连接态），否则树内过滤（演示态 + 未命中时回退）（iOS :50-67）
-    val visibleRows = remember(tree, expanded, query, searchResults, showChangedOnly, changedPaths) {
+    val headerPath = surface.workspace?.path
+    fun normalizeRelativePath(raw: String): String {
+        var p = raw.replace('\\', '/')
+        val wsRoot = headerPath?.takeIf { it.isNotEmpty() }
+        if (wsRoot != null) {
+            val prefix = if (wsRoot.endsWith("/")) wsRoot else "$wsRoot/"
+            if (p.startsWith(prefix)) p = p.removePrefix(prefix)
+        }
+        while (p.startsWith("./")) p = p.removePrefix("./")
+        while (p.startsWith("/")) p = p.removePrefix("/")
+        return p
+    }
+    suspend fun refreshChangedPaths() {
+        val unstaged = runCatching { fileStore.diffFiles("unstaged") }.getOrDefault(emptyList())
+        val staged = runCatching { fileStore.diffFiles("staged") }.getOrDefault(emptyList())
+        changedPaths = (unstaged + staged)
+            .map { normalizeRelativePath(it.stagePath ?: it.path) }
+            .toSet()
+    }
+    LaunchedEffect(surface.epoch, tree) {
+        changedPaths = emptySet()
+        if (showChangedOnly) {
+            refreshChangedPaths()
+        }
+    }
+
+    // 命中行：搜索回执优先（连接态），否则树内过滤；F1 仅变更开 → 相对路径匹配 unstaged+staged 并保留含变更后代的祖先目录
+    val visibleRows = remember(tree, expanded, query, searchResults, showChangedOnly, changedPaths, headerPath) {
         searchResults ?: run {
             val rows = ArrayList<FileNode>()
+            fun hasChangedDescendant(node: FileNode): Boolean {
+                if (!node.isDirectory) return normalizeRelativePath(node.path) in changedPaths
+                return (node.children ?: emptyList()).any { hasChangedDescendant(it) }
+            }
             fun walk(nodes: List<FileNode>) {
                 for (node in nodes) {
                     val queryHit = query.isEmpty() || node.name.contains(query, ignoreCase = true)
-                    // G32：仅变更开 → 叠加 path ∈ 变更集（目录行不参与）
-                    val changedHit = !showChangedOnly ||
-                        (!node.isDirectory && node.path in changedPaths)
+                    val changedHit = !showChangedOnly || hasChangedDescendant(node)
                     if (queryHit && changedHit) rows.add(node)
-                    if (node.isDirectory && node.id in expanded) walk(node.children ?: emptyList())
+                    if (node.isDirectory && changedHit && (node.id in expanded || showChangedOnly)) {
+                        walk(node.children ?: emptyList())
+                    }
                 }
             }
             walk(tree)
             rows
         }
     }
-    val headerPath = surface.workspace?.path
 
     Column(
         modifier = modifier
@@ -1099,14 +1153,8 @@ fun FileTreeScreen(
                     .background(if (showChangedOnly) BiuZAccent.copy(alpha = BiuZAlpha.faint) else BiuZBg)
                     .clickable {
                         showChangedOnly = !showChangedOnly
-                        if (showChangedOnly && changedPaths.isEmpty()) {
-                            scope.launch {
-                                runCatching {
-                                    changedPaths = fileStore.diffFiles()
-                                        .map { it.path }
-                                        .toSet()
-                                }
-                            }
+                        if (showChangedOnly) {
+                            scope.launch { refreshChangedPaths() }
                         }
                     }
                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
@@ -1252,8 +1300,14 @@ fun FileTreeScreen(
                         },
                         onCopyReference = if (!node.isDirectory) {
                             {
-                                clipboard.setText(AnnotatedString("@\"${node.path}\" "))
-                                copyHint = "已复制 @\"${node.path}\"，可粘贴到会话引用"
+                                val mention = cn.biuz.android.app.ui.chat.ChatViewModel.buildFileMentionMarkdown(
+                                    path = node.path,
+                                    label = node.name,
+                                    isDirectory = node.isDirectory,
+                                    workspaceRoot = surface.workspace?.path,
+                                )
+                                clipboard.setText(AnnotatedString("$mention "))
+                                copyHint = "已复制引用 ${node.name}，可粘贴到会话"
                             }
                         } else null,
                         onCopyPath = {
@@ -1384,18 +1438,18 @@ private fun GitCommitModalSheet(
     val scope = rememberCoroutineScope()
     var identity by remember { mutableStateOf<GitIdentityInfo?>(null) }
     var identityLoading by remember { mutableStateOf(true) }
-    var diffPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var stagedPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     var message by remember { mutableStateOf("") }
     var generating by remember { mutableStateOf(false) }
     var committing by remember { mutableStateOf(false) }
+    var confirmCommitOpen by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(fileStore) {
         identityLoading = true
         identity = runCatching { fileStore.gitIdentity() }.getOrNull()
         val staged = runCatching { fileStore.diffFiles("staged") }.getOrDefault(emptyList())
-        val unstaged = runCatching { fileStore.diffFiles("unstaged") }.getOrDefault(emptyList())
-        diffPaths = (staged + unstaged).map { it.path }.distinct()
+        stagedPaths = staged.map { it.stagePath ?: it.path }.distinct()
         identityLoading = false
     }
 
@@ -1439,15 +1493,15 @@ private fun GitCommitModalSheet(
             Text(
                 text = if (generating) "正在生成提交说明…" else "自动生成提交说明",
                 fontSize = 13.sp,
-                color = BiuZAccent,
+                color = if (stagedPaths.isNotEmpty() && !generating) BiuZAccent else BiuZText3,
                 modifier = Modifier
                     .clip(BiuZRadius.small)
                     .background(BiuZBgInput)
-                    .clickable(enabled = !generating) {
+                    .clickable(enabled = !generating && stagedPaths.isNotEmpty()) {
                         scope.launch {
                             generating = true
                             val generated = runCatching {
-                                fileStore.generateCommitMessage(diffPaths)
+                                fileStore.generateCommitMessage(stagedPaths)
                             }.getOrNull()
                             generating = false
                             if (!generated.isNullOrBlank()) {
@@ -1459,10 +1513,17 @@ private fun GitCommitModalSheet(
                     }
                     .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
             )
+            if (!identityLoading && stagedPaths.isEmpty()) {
+                Text(
+                    text = "暂存区为空，请先在变更列表中批准/暂存文件后再提交",
+                    fontSize = 12.sp,
+                    color = BiuZOrange,
+                )
+            }
             statusText?.let { Text(text = it, fontSize = 12.sp, color = BiuZOrange) }
-            val canSubmit = !committing && !idMissing && message.isNotBlank()
+            val canSubmit = !committing && !idMissing && stagedPaths.isNotEmpty() && message.isNotBlank()
             Text(
-                text = if (committing) "提交中…" else "提交变更",
+                text = if (committing) "提交中…" else "提交变更（${stagedPaths.size} 个暂存文件）",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (canSubmit) BiuZOnAccent else BiuZText3,
@@ -1472,21 +1533,39 @@ private fun GitCommitModalSheet(
                     .clip(BiuZRadius.medium)
                     .background(if (canSubmit) BiuZAccent else BiuZBgInput)
                     .clickable(enabled = canSubmit) {
-                        scope.launch {
-                            committing = true
-                            val outcome = fileStore.commit(message.trim())
-                            committing = false
-                            if (!outcome.errorMessage.isNullOrEmpty()) {
-                                statusText = "提交失败：${outcome.errorMessage}"
-                            } else {
-                                onCommitted()
-                            }
-                        }
+                        confirmCommitOpen = true
                     }
                     .padding(vertical = BiuZSpacing.md),
             )
             Spacer(Modifier.height(BiuZSpacing.lg))
         }
+    }
+    if (confirmCommitOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmCommitOpen = false },
+            title = { Text("确认提交变更？") },
+            text = { Text("将提交 ${stagedPaths.size} 个已暂存文件：\n${message.trim()}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmCommitOpen = false
+                    scope.launch {
+                        committing = true
+                        val outcome = fileStore.commit(message.trim())
+                        committing = false
+                        if (!outcome.errorMessage.isNullOrEmpty()) {
+                            statusText = "提交失败：${outcome.errorMessage}"
+                        } else {
+                            onCommitted()
+                        }
+                    }
+                }) { Text("确认提交", color = BiuZAccent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCommitOpen = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -1570,24 +1649,10 @@ fun FilePreviewScreen(
     val context = LocalContext.current
 
     var segment by remember(path) { mutableStateOf(0) } // 0=预览 1=源码
-    // G42 残面：代码预览偏好持久化（zcode.code.preview.v1，与外观页共享）
-    var previewSettings by remember(path) {
-        val prefs = context.getSharedPreferences("zcode.code.preview.v1", Context.MODE_PRIVATE)
-        mutableStateOf(
-            CodePreviewSettings(
-                fontSizePx = prefs.getInt("fontSizePx", cn.biuz.android.app.ui.theme.UiFontScale.px).coerceIn(12, 20),
-                showLineNumbers = prefs.getBoolean("showLineNumbers", true),
-                wrapLongLines = prefs.getBoolean("wrapLongLines", false),
-            ),
-        )
-    }
+    // G42 / F9：代码预览偏好统一走全局 CodePreviewScale（默认 12px，与外观页/Diff/Markdown 实时同步）
+    val previewSettings = cn.biuz.android.app.ui.theme.CodePreviewScale.current
     fun updatePreviewSettings(next: CodePreviewSettings) {
-        previewSettings = next
-        context.getSharedPreferences("zcode.code.preview.v1", Context.MODE_PRIVATE).edit()
-            .putInt("fontSizePx", next.fontSizePx)
-            .putBoolean("showLineNumbers", next.showLineNumbers)
-            .putBoolean("wrapLongLines", next.wrapLongLines)
-            .apply()
+        cn.biuz.android.app.ui.theme.CodePreviewScale.current = next
     }
     var content by remember(path) { mutableStateOf("") }
     var isLoading by remember(path) { mutableStateOf(true) }
@@ -1602,14 +1667,23 @@ fun FilePreviewScreen(
 
     val ext = name.substringAfterLast('.', "").lowercase()
     val isImage = ext in setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "bmp")
+    val isPdfOrBinary = ext in setOf(
+        "pdf", "zip", "tar", "gz", "tgz", "7z", "rar", "dmg", "apk", "ipa", "jar",
+        "so", "dylib", "dll", "exe", "bin", "wasm", "mp4", "mov", "avi", "mkv",
+        "mp3", "wav", "m4a", "flac", "ttf", "otf", "woff", "woff2", "doc", "docx",
+        "xls", "xlsx", "ppt", "pptx",
+    )
     val isMarkdown = ext in setOf("md", "markdown")
 
-    // 首屏装载（文本/二进制分派）；文本空内容 + Store 端失败信号 = 读取失败态，
-    // 不渲染空白内容区冒充空文件（iOS loadContent :559-583 直译）
+    // 首屏装载（文本/二进制分派）；F3 PDF/二进制不再走文本读导致白屏
     suspend fun loadContent() {
         if (isImage) {
             binaryData = fileStore.binaryPreview(path, maxBytes = 2_000_000)
             binaryFailed = binaryData == null
+            isLoading = false
+            return
+        }
+        if (isPdfOrBinary) {
             isLoading = false
             return
         }
@@ -1700,8 +1774,8 @@ fun FilePreviewScreen(
                 }
             }
         }
-        // 文本文件两段切换（预览/源码）；二进制不分段（iOS ZSegmentedPicker 对位）
-        if (!isImage) {
+        // 文本文件两段切换（预览/源码）；图片与 PDF/二进制不分段（iOS ZSegmentedPicker 对位）
+        if (!isImage && !isPdfOrBinary) {
             BiuzSegmentedPicker(
                 options = listOf(
                     0 to stringResource(R.string.preview_seg_preview),
@@ -1761,6 +1835,29 @@ fun FilePreviewScreen(
                     }
                 }
 
+                isPdfOrBinary -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(BiuZRadius.medium)
+                            .background(BiuZBgCard)
+                            .padding(BiuZSpacing.lg)
+                            .testTag("09-binary-unsupported"),
+                        verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                    ) {
+                        Text(
+                            text = if (ext == "pdf") "暂不支持移动端直接预览 PDF" else "二进制文件暂不支持文本预览",
+                            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                            color = BiuZText,
+                        )
+                        Text(
+                            text = "请在桌面端打开查看完整内容（$name）",
+                            style = TextStyle(fontSize = 12.sp),
+                            color = BiuZText3,
+                        )
+                    }
+                }
+
                 readFailed -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1807,11 +1904,27 @@ fun FilePreviewScreen(
                     if (isMarkdown) {
                         MarkdownText(text = content, modifier = Modifier.fillMaxWidth())
                     } else {
-                        Text(
-                            text = content,
-                            style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-                            color = BiuZText,
-                        )
+                        val previewSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(previewSettings.fontSizePx)
+                        val previewLineHeight = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(previewSettings.fontSizePx + 6)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (previewSettings.wrapLongLines) Modifier
+                                    else Modifier.horizontalScroll(rememberScrollState()),
+                                ),
+                        ) {
+                            Text(
+                                text = content,
+                                style = TextStyle(
+                                    fontSize = previewSp,
+                                    lineHeight = previewLineHeight,
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = BiuZText,
+                                softWrap = previewSettings.wrapLongLines,
+                            )
+                        }
                     }
                 }
 
@@ -1877,21 +1990,27 @@ fun FilePreviewScreen(
                                 .testTag("09-wrap-toggle"),
                         )
                     }
-                    // 源码视图：等宽 + 行号（横滚禁折行；iOS sourceView :715-741 直译）
+                    // 源码视图：等宽 + 行号（F9：横滚提升到容器层，禁止逐行各自独立横滚）
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(BiuZRadius.medium)
                             .background(BiuZBgCode)
+                            .then(
+                                if (previewSettings.wrapLongLines) Modifier
+                                else Modifier.horizontalScroll(rememberScrollState()),
+                            )
                             .padding(BiuZSpacing.md)
                             .testTag("09-source"),
                     ) {
+                        val sourceSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(previewSettings.fontSizePx)
+                        val lineNumSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp((previewSettings.fontSizePx - 1).coerceAtLeast(10))
                         content.split("\n").forEachIndexed { index, line ->
                             Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md)) {
                                 if (previewSettings.showLineNumbers) {
                                     Text(
                                         text = "${index + 1}",
-                                        style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                                        style = TextStyle(fontSize = lineNumSp, fontFamily = FontFamily.Monospace),
                                         color = BiuZText3,
                                         modifier = Modifier.width(32.dp),
                                     )
@@ -1899,12 +2018,12 @@ fun FilePreviewScreen(
                                 Text(
                                     text = line.ifEmpty { " " },
                                     style = TextStyle(
-                                        fontSize = previewSettings.fontSizePx.sp,
+                                        fontSize = sourceSp,
                                         fontFamily = FontFamily.Monospace,
                                     ),
                                     color = BiuZText2,
                                     maxLines = if (previewSettings.wrapLongLines) Int.MAX_VALUE else 1,
-                                    modifier = if (previewSettings.wrapLongLines) Modifier else Modifier.horizontalScroll(rememberScrollState()),
+                                    softWrap = previewSettings.wrapLongLines,
                                 )
                             }
                         }
@@ -1912,7 +2031,7 @@ fun FilePreviewScreen(
                 }
             }
             // 「已截断 · 加载更多」：追加调用 offset=已读字节数（iOS loadMoreButton :663-693 直译）
-            if (!isLoading && !isImage && !readFailed && isTruncated) {
+            if (!isLoading && !isImage && !isPdfOrBinary && !readFailed && isTruncated) {
                 Text(
                     text = if (isLoadingMore) {
                         stringResource(R.string.preview_loading_more)

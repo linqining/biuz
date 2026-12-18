@@ -103,6 +103,16 @@ private fun cmdHistoryClear(context: Context, workspacePath: String?) {
         .apply()
 }
 
+/** F6：解析 `@`（仅文件）/ `#`（仅会话）搜索前缀（无前缀回退当前 scope tab）。 */
+internal fun parseCommandCenterQuery(raw: String, fallbackScope: String): Pair<String, String> {
+    val trimmed = raw.trim()
+    return when {
+        trimmed.startsWith("@") -> "files" to trimmed.drop(1).trim()
+        trimmed.startsWith("#") -> "conversations" to trimmed.drop(1).trim()
+        else -> fallbackScope to trimmed
+    }
+}
+
 @Composable
 fun CommandCenterScreen(
     session: AppSession,
@@ -124,31 +134,30 @@ fun CommandCenterScreen(
     var searchJob by remember { mutableStateOf<Job?>(null) }
 
     LaunchedEffect(query, activeScope, surface.epoch) {
-        val trimmed = query.trim()
+        val (effectiveScope, term) = parseCommandCenterQuery(query, activeScope)
         val conversationStore = surface.conversation
         val fileStore = surface.file
-        val wantSessions = activeScope == "all" || activeScope == "conversations"
-        val wantFiles = activeScope == "all" || activeScope == "files"
-        if (trimmed.isEmpty()) {
+        val wantSessions = effectiveScope == "all" || effectiveScope == "conversations"
+        val wantFiles = effectiveScope == "all" || effectiveScope == "files"
+        if (term.isEmpty()) {
             searching = true
             sessions = if (wantSessions) {
                 runCatching { conversationStore.conversations().take(12) }.getOrDefault(emptyList())
             } else emptyList()
             files = if (wantFiles) {
-                val searched = runCatching { fileStore.searchFiles("", limit = 15) }.getOrDefault(emptyList())
-                if (searched.isNotEmpty()) searched else {
-                    val tree = runCatching { fileStore.fileTree() }.getOrDefault(emptyList())
-                    val flat = ArrayList<cn.biuz.android.protocol.FileNode>()
-                    fun walk(list: List<cn.biuz.android.protocol.FileNode>) {
-                        for (n in list) {
-                            if (!n.isDirectory) flat.add(n)
-                            n.children?.let(::walk)
-                            if (flat.size >= 15) return
-                        }
+                // F6：不调无意义的 searchFiles("")；直接展平深度有界的 fileTree() 取默认推荐文件
+                val tree = runCatching { fileStore.fileTree() }.getOrDefault(emptyList())
+                val flat = ArrayList<cn.biuz.android.protocol.FileNode>()
+                fun walk(list: List<cn.biuz.android.protocol.FileNode>, depth: Int) {
+                    if (depth >= 4 || flat.size >= 15) return
+                    for (n in list) {
+                        if (flat.size >= 15) return
+                        if (!n.isDirectory) flat.add(n)
+                        n.children?.let { walk(it, depth + 1) }
                     }
-                    walk(tree)
-                    flat
                 }
+                walk(tree, 0)
+                flat
             } else emptyList()
             searching = false
             return@LaunchedEffect
@@ -156,10 +165,10 @@ fun CommandCenterScreen(
         searching = true
         delay(400) // web 防抖同款窗
         val s = if (wantSessions) {
-            runCatching { conversationStore.searchSessions(trimmed) }.getOrDefault(emptyList())
+            runCatching { conversationStore.searchSessions(term) }.getOrDefault(emptyList())
         } else emptyList()
         val f = if (wantFiles) {
-            runCatching { fileStore.searchFiles(trimmed, limit = 20) }.getOrDefault(emptyList())
+            runCatching { fileStore.searchFiles(term, limit = 20) }.getOrDefault(emptyList())
         } else emptyList()
         sessions = s
         files = f
@@ -262,7 +271,11 @@ fun CommandCenterScreen(
                             .testTag("38-history"),
                     ) {
                         Text(
-                            text = (if (scopeId == "files") "@" else ":") + historyQuery,
+                            text = when (scopeId) {
+                                "files" -> "@$historyQuery"
+                                "conversations" -> "#$historyQuery"
+                                else -> historyQuery
+                            },
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             color = BiuZText2,

@@ -200,67 +200,66 @@ final class BotStore {
         }
     }
 
-    /// 解绑（桌面 BotsDialog.tsx:1027-1035 同构）：saveBot 摘除 providerUserId/displayName
-    /// 整对象回传 + resetBotState；仅清绑定身份，不删 Bot 配置。
+    /// 解绑（桌面 BotsDialog.tsx:955-963 同构）：saveBot 摘除 providerUserId/displayName
+    /// 整对象回传 + resetBotState(bot.id)；仅清绑定身份，不删 Bot 配置。
     func unbind(connection: ZCodeServerConnection, bot: BotInfo) async -> Bool {
         let saved = await saveBot(connection: connection, bot: bot, droppingBindingIdentity: true)
         if saved {
-            _ = await resetBotState(connection: connection, botID: bot.id, silent: true)
+            _ = await resetBotState(connection: connection, contextKey: bot.id, silent: true)
             actionNotice = String(localized: "已解绑 · \(bot.name)")
             await refresh(connection: connection)
         }
         return saved
     }
 
-    /// 删除 Bot（deleteBot{botId}）
+    /// 删除 Bot（【实证·上游仓 bots.ts:171】deleteBot(botId: string) 接受裸字符串）
     func delete(connection: ZCodeServerConnection, bot: BotInfo) async -> Bool {
-        let arg = RPCValue.jsonObject { $0.set("botId", bot.id) }
         do {
-            _ = try await connection.call("bots", "deleteBot", arg)
+            _ = try await connection.call("bots", "deleteBot", .string(bot.id))
             actionNotice = String(localized: "已删除 · \(bot.name)")
             bindCode = nil
             await refresh(connection: connection)
             return true
         } catch {
-            actionNotice = String(localized: "删除失败 · \(error.localizedDescription)")
+            let detail = (error as? RPCError)?.message ?? error.localizedDescription
+            actionNotice = String(localized: "删除失败 · \(detail)")
             return false
         }
     }
 
-    /// 移除密钥（removeBotSecret{botId}；桌面同构：同步清理绑定状态，回未配置凭据态）
+    /// 移除密钥（【实证·上游仓 bots.ts:170】removeBotSecret(botId: string) 接受裸字符串）
     func removeSecret(connection: ZCodeServerConnection, bot: BotInfo) async -> Bool {
-        let arg = RPCValue.jsonObject { $0.set("botId", bot.id) }
         do {
-            _ = try await connection.call("bots", "removeBotSecret", arg)
+            _ = try await connection.call("bots", "removeBotSecret", .string(bot.id))
             actionNotice = String(localized: "已移除密钥 · \(bot.name)")
             await refresh(connection: connection)
             return true
         } catch {
-            actionNotice = String(localized: "移除密钥失败 · \(error.localizedDescription)")
+            let detail = (error as? RPCError)?.message ?? error.localizedDescription
+            actionNotice = String(localized: "移除密钥失败 · \(detail)")
             return false
         }
     }
 
-    /// 连通性测试（testBot{botId} → {ok, message, provider?}）
+    /// 连通性测试（【实证·上游仓 bots.ts:172】testBot(botId: string) → {ok, message, provider?}）
     func test(connection: ZCodeServerConnection, bot: BotInfo) async {
-        let arg = RPCValue.jsonObject { $0.set("botId", bot.id) }
         do {
-            let result = try await connection.call("bots", "testBot", arg)
+            let result = try await connection.call("bots", "testBot", .string(bot.id))
             let dict = result.jsonValue?.objectValue ?? [:]
             testResults[bot.id] = BotTestOutcome(
                 ok: dict["ok"]?.boolValue ?? false,
                 message: dict["message"]?.stringValue ?? "",
                 provider: dict["provider"]?.stringValue)
         } catch {
-            testResults[bot.id] = BotTestOutcome(ok: false, message: error.localizedDescription, provider: nil)
+            let detail = (error as? RPCError)?.message ?? error.localizedDescription
+            testResults[bot.id] = BotTestOutcome(ok: false, message: detail, provider: nil)
         }
     }
 
-    /// 重置工作区上下文（resetBotState{botId}；UI 入口为 per-context 清退）
-    func resetBotState(connection: ZCodeServerConnection, botID: String, silent: Bool = false) async -> Bool {
-        let arg = RPCValue.jsonObject { $0.set("botId", botID) }
+    /// 重置工作区上下文（【实证·上游仓 bots.ts:214】resetBotState(contextKey: string) 接受裸字符串）
+    func resetBotState(connection: ZCodeServerConnection, contextKey: String, silent: Bool = false) async -> Bool {
         do {
-            _ = try await connection.call("bots", "resetBotState", arg)
+            _ = try await connection.call("bots", "resetBotState", .string(contextKey))
             if !silent {
                 actionNotice = "已重置该工作区上下文"
             }
@@ -268,7 +267,8 @@ final class BotStore {
             return true
         } catch {
             if !silent {
-                actionNotice = String(localized: "重置失败 · \(error.localizedDescription)")
+                let detail = (error as? RPCError)?.message ?? error.localizedDescription
+                actionNotice = String(localized: "重置失败 · \(detail)")
             }
             return false
         }
@@ -1050,8 +1050,8 @@ struct BotDetailView: View {
             }
         case .removeSecret:
             _ = await store.removeSecret(connection: session.connection, bot: bot)
-        case .resetState:
-            _ = await store.resetBotState(connection: session.connection, botID: botID)
+        case .resetState(let contextKey):
+            _ = await store.resetBotState(connection: session.connection, contextKey: contextKey)
         }
     }
 

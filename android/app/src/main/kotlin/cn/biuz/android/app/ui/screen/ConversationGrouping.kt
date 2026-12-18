@@ -47,8 +47,12 @@ internal const val SECTION_EARLIER = "更早"
  */
 internal enum class ListViewMode { PROJECTS, GROUPED, TIMELINE, UNREAD }
 
-/** 渲染用分区（标题 + 行；标题由调用方给已本地化文案）。 */
-internal data class ListSection(val title: String, val rows: List<Conversation>)
+/** 渲染用分区（标题 + 行；groupId 非空表示按分组视图的真实组 id，供 UI 按 id 匹配元数据）。 */
+internal data class ListSection(
+    val title: String,
+    val rows: List<Conversation>,
+    val groupId: String? = null,
+)
 
 // MARK: 两级分组（web project-sidebar Projects / Tasks 同构，2026-11-23）
 
@@ -93,8 +97,12 @@ internal fun conversationRowOrder(rows: List<Conversation>): List<Conversation> 
             .thenByDescending { it.id },
     )
 
-internal fun projectBoard(rows: List<Conversation>): ProjectBoard {
-    val pinned = conversationRowOrder(rows.filter { it.isPinned })
+internal fun projectBoard(
+    rows: List<Conversation>,
+    pinnedLimit: Int? = PINNED_PAGE_SIZE,
+): ProjectBoard {
+    val allPinned = conversationRowOrder(rows.filter { it.isPinned })
+    val pinned = if (pinnedLimit != null) allPinned.take(pinnedLimit) else allPinned
     val rest = rows.filter { !it.isPinned }
     val projects = rest.filter { !it.projectName.isNullOrBlank() }
         .groupBy { it.directory.trim().ifBlank { it.projectName!! } }
@@ -170,31 +178,43 @@ internal fun timelineSections(
 
 /** 按未读：只保留未读（置顶仍独立成区）。 */
 /**
- * P-013 按分组视图：task-groups.read 结构驱动（web TaskGroupedView 同口径）。
- * taskId ↔ sessions 行 id 对位（members[].taskId = sessionId）；组间按 updatedAt
- * 降序；组内按 updatedAt 降序；不在任何组的会话归 fallbackTitle 尾区。
+ * P-013 / F5 按分组视图：task-groups.read 结构驱动（web TaskGroupedView 同口径）。
+ * - 按 `order` 中 `type == "group"` 顺序排列（未在 order 中的组按声明序追加）；
+ * - 保留空分组（新建组立即可见）；
+ * - 分区携带 `groupId`，避免按 `title` 反查导致重名分组错改他人；
+ * - 不在任何组的会话归 fallbackTitle 尾区。
  */
 internal fun taskGroupSections(
     rows: List<Conversation>,
     groups: List<cn.biuz.android.connection.TaskGroupEntry>,
     members: List<cn.biuz.android.connection.TaskGroupMember>,
     fallbackTitle: String,
+    order: List<cn.biuz.android.connection.TaskGroupOrderEntry> = emptyList(),
 ): List<ListSection> {
     val byId = rows.associateBy { it.id }
-    val taskToGroup = members.associate { it.taskId to it.groupId }
+    val orderRank = HashMap<String, Int>()
+    var rank = 0
+    for (entry in order) {
+        if (entry.type == "group" && entry.key !in orderRank) {
+            orderRank[entry.key] = rank++
+        }
+    }
+    val orderedGroups = groups.withIndex().sortedWith(
+        compareBy<IndexedValue<cn.biuz.android.connection.TaskGroupEntry>> { orderRank[it.value.id] ?: Int.MAX_VALUE }
+            .thenBy { it.index },
+    ).map { it.value }
+
     val out = mutableListOf<ListSection>()
     val assigned = mutableSetOf<String>()
-    for (group in groups) {
+    for (group in orderedGroups) {
         val groupTasks = members.filter { it.groupId == group.id }
         val items = groupTasks.mapNotNull { m -> byId[m.taskId] }
             .sortedByDescending { it.updatedAt }
         assigned.addAll(groupTasks.map { it.taskId })
-        if (items.isNotEmpty()) {
-            out.add(ListSection(group.title, items))
-        }
+        out.add(ListSection(group.title, items, groupId = group.id))
     }
     val ungrouped = rows.filter { it.id !in assigned }.sortedByDescending { it.updatedAt }
-    if (ungrouped.isNotEmpty()) out.add(ListSection(fallbackTitle, ungrouped))
+    if (ungrouped.isNotEmpty()) out.add(ListSection(fallbackTitle, ungrouped, groupId = null))
     return out
 }
 
@@ -204,8 +224,8 @@ internal fun unreadSections(
     title: String,
     emptyTitle: String,
 ): List<ListSection> {
-    // 置顶区内运行优先（web kind=pinned → compareProjectTaskRows 同构）
-    val pinned = conversationRowOrder(rows.filter { it.isPinned })
+    // F5：按未读视图仅保留未读会话（置顶区同样只留未读置顶，避免已读置顶刷屏）
+    val pinned = conversationRowOrder(rows.filter { it.isPinned && it.unreadCount > 0 })
     val unread = rows.filter { !it.isPinned && it.unreadCount > 0 }.sortedByDescending { it.updatedAt }
     val out = ArrayList<ListSection>()
     if (pinned.isNotEmpty()) out.add(ListSection(pinnedTitle, pinned))

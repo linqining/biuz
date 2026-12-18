@@ -290,7 +290,7 @@ class ForeignSessionsIndexTest {
         // 注外区快照帧 → 行 phase 即时刷新（第二个转圈点亮）
         val frame = V4TopicFrame(
             topic = "sessions-index/$foreignWs",
-            subscriptionId = "sub-x",
+            subscriptionId = "sub-sessions-index/$foreignWs",
             fromSeq = 0,
             toSeq = 1,
             sentAt = null,

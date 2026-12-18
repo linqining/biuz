@@ -689,8 +689,9 @@ actor RelayTransport {
     }
 
     private func timeoutAppRequest(requestId: String, zcodeType: String, bridgeSessionId: String?) {
-        if bridgeSessionId != nil {
-            guard let waiter = bridgeOpenWaiter else { return }
+        if let bridgeSessionId {
+            // P11：核对 bridgeSessionId 匹配当前 waiter，防旧桥 15s 超时定时器误杀新桥请求
+            guard let waiter = bridgeOpenWaiter, waiter.bridgeSessionId == bridgeSessionId else { return }
             bridgeOpenWaiter = nil
             log(.error, "\(zcodeType) 响应超时")
             waiter.continuation.resume(throwing: RPCError(message: String(localized: "\(zcodeType) 响应超时"), name: "TimeoutError"))

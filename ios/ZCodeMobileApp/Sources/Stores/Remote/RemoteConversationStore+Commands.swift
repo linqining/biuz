@@ -269,7 +269,7 @@ extension RemoteConversationStore {
         heldQueueDisposition: String?, expectedHeldQueueItemIds: [String]?,
         in conversationID: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         let echoID = "local-send-\(UUID().uuidString)"
         // 信封 commandId 前置生成并登记到回显条目（A12 幂等：重发不变）——服务端
         // userInput 行 sourceCommandId 即它，精确消费回显的依据
@@ -646,7 +646,7 @@ extension RemoteConversationStore {
     /// 置顶：本地 override 即时反馈 + setTaskPinned 远端写（修复重启后置顶丢失）。
     /// 远端失败回滚本地态；服务端 sessions-index 投影 pinned 时以快照兜底。
     func setPinned(_ pinned: Bool, conversationID: String) async {
-        let previous = localPinnedOverrides[conversationID] ?? false
+        let previous = localPinnedOverrides[conversationID]
         localPinnedOverrides[conversationID] = pinned
         yieldConversationsReplaced()
         guard let connection else { return }
@@ -671,7 +671,11 @@ extension RemoteConversationStore {
             }
             _lastTaskWriteFailureText = ""
         } catch {
-            localPinnedOverrides[conversationID] = previous
+            if let previous {
+                localPinnedOverrides[conversationID] = previous
+            } else {
+                localPinnedOverrides.removeValue(forKey: conversationID)
+            }
             yieldConversationsReplaced()
             _lastTaskWriteFailureText = Self.loadFailureText(verb: "置顶", error: error)
         }
@@ -696,7 +700,8 @@ extension RemoteConversationStore {
         }
         let targetIdentity = archivedTaskWorkspaces[conversationID]?.identity
             ?? bootstrapWorkspaces.first { $0.path == resolvedPath }?.workspaceIdentity
-        let previous = localArchivedOverrides[conversationID] ?? false
+        let previous = localArchivedOverrides[conversationID]
+        let previousCache = localArchivedCache[conversationID]
         localArchivedOverrides[conversationID] = archived
         if archived {
             // 归档行动作即写入本地缓存（「已归档」分区即时呈现，不依赖 listArchivedTasks 回执）
@@ -742,12 +747,18 @@ extension RemoteConversationStore {
             }
             _lastArchiveFailureText = ""
         } catch {
-            // 写失败完整回滚（override + 乐观缓存 + membership）——此前缓存不回滚：
-            // 归档区本会话仍显示该行、重启后随缓存蒸发（用户报障「归档的会话又丢了」
-            // 第三次的写失败路径），且失败原因不透出（写面禁止静默，§5.11）
-            localArchivedOverrides[conversationID] = previous
-            localArchivedCache.removeValue(forKey: conversationID)
-            archivedTaskIds.remove(conversationID)
+            // 写失败按原值精确回滚（移除原本不存在的 override 键、恢复旧归档缓存；
+            // archivedTaskIds 在 RPC 成功前尚未修改，绝不能在此误删已归档项）
+            if let previous {
+                localArchivedOverrides[conversationID] = previous
+            } else {
+                localArchivedOverrides.removeValue(forKey: conversationID)
+            }
+            if let previousCache {
+                localArchivedCache[conversationID] = previousCache
+            } else {
+                localArchivedCache.removeValue(forKey: conversationID)
+            }
             if let rpcError = error as? RPCError {
                 _lastArchiveFailureText = "\(rpcError.name): \(rpcError.message)"
             } else {
@@ -863,20 +874,19 @@ extension RemoteConversationStore {
         }
     }
 
-    /// 已读清零：本地清零 + setTaskUnread（compare-and-clear 防并发覆盖；
-    /// 失败不回滚——未读态会在下一次快照/增量恢复，本地清零无破坏性）。
+    /// 已读清零：本地清除未读置位 + setTaskUnread（不抹掉服务端待批/待答计数，
+    /// 审批计数权威在 sessions-index 实时推送，已读不等于已审批）。
     func markRead(conversationID: String) async {
-        if var summary = sessions[conversationID] {
-            summary.pendingPermissionCount = 0
-            summary.pendingUserInputCount = 0
-            sessions[conversationID] = summary
-        }
         localUnreadFlags[conversationID] = nil
         yieldConversationsReplaced()
         guard let connection else { return }
+        let target = taskWriteTarget(conversationID)
         var builder = JSONObjectBuilder()
         builder.set("taskId", conversationID)
-        builder.set("workspacePath", rowWorkspacePath(conversationID))
+        builder.set("workspacePath", target.path)
+        if let identity = target.identity {
+            builder.set("workspaceIdentity", identity)
+        }
         builder.set("unread", false)
         _ = try? await connection.call("zcode-task", "setTaskUnread", .json(.object(builder.fields)))
     }
@@ -1079,25 +1089,28 @@ extension RemoteConversationStore {
                 interaction.title = prompt
             }
         }
+        let detailObj = payload["detail"]?.objectValue ?? dict["detail"]?.objectValue
         interaction.command = dict["command"]?.stringValue
             ?? dict["inputText"]?.stringValue
             ?? payload["command"]?.stringValue
+            ?? detailObj?["command"]?.stringValue
             ?? payload["inputText"]?.stringValue
             ?? payload["text"]?.stringValue
         interaction.path = dict["path"]?.stringValue
             ?? dict["workspacePath"]?.stringValue
             ?? payload["path"]?.stringValue
+            ?? detailObj?["file_path"]?.stringValue
+            ?? detailObj?["path"]?.stringValue
             ?? payload["workspacePath"]?.stringValue
         interaction.impact = dict["impact"]?.stringValue
             ?? dict["description"]?.stringValue
             ?? payload["impact"]?.stringValue
+            ?? payload["summary"]?.stringValue
             ?? payload["description"]?.stringValue
         interaction.options = (dict["options"]?.arrayValue ?? payload["options"]?.arrayValue ?? [])
             .compactMap { element -> RemoteInteractionOption? in
-                // A-3（A-3）：options 保留 (id,label) 对——应答时原样回传
-                // optionId，按钮 label 仅作展示。服务端 options 元素形状【未取证】（现有
-                // 解析只见过 label 键），按宽容链：对象取 id/optionId + label/title，
-                // 裸字符串 id=label=该串。
+                // A-3（A-3）：options 保留 (id,label,kind)——应答时原样回传
+                // optionId，kind 为上游 permissionOptionSchema 权威字段（snapshot.ts:266-271）。
                 if let text = element.stringValue, !text.isEmpty {
                     return RemoteInteractionOption(id: text, label: text)
                 }
@@ -1108,7 +1121,8 @@ extension RemoteConversationStore {
                 return RemoteInteractionOption(
                     id: id,
                     label: label ?? id,
-                    description: object["description"]?.stringValue)
+                    description: object["description"]?.stringValue,
+                    kind: object["kind"]?.stringValue)
             }
         // userInput / AskUserQuestion / MCP elicitation：题目列表（上游
         // userInputRequestPayloadSchema.questions，options 元素用 value/label，
@@ -1264,10 +1278,12 @@ extension RemoteConversationStore {
                 !id.isEmpty else { return nil }
             return WorkspaceHookReviewItem(
                 id: id,
-                title: object["title"]?.stringValue
+                title: object["displayName"]?.stringValue
+                    ?? object["title"]?.stringValue
                     ?? object["name"]?.stringValue
                     ?? object["hookName"]?.stringValue,
-                detail: object["summary"]?.stringValue
+                detail: object["displayCommand"]?.stringValue
+                    ?? object["summary"]?.stringValue
                     ?? object["description"]?.stringValue
                     ?? object["command"]?.stringValue,
                 trustState: object["trustState"]?.stringValue)

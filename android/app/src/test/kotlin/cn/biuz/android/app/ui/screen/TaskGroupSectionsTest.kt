@@ -93,16 +93,27 @@ class TaskGroupSectionsTest {
     }
 
     @Test
-    fun emptyGroupsProduceNoSection() {
-        val rows = listOf(conversation("t1", 100))
+    fun emptyGroupsArePreservedAndOrderIsRespected() {
+        val rows = listOf(conversation("t1", 100), conversation("t2", 200))
         val structure = TaskGroupStructure(
-            groups = listOf(TaskGroupEntry("g1", "空组", null)),
-            members = emptyList(),
+            groups = listOf(
+                TaskGroupEntry("g1", "空组", null),
+                TaskGroupEntry("g2", "后端", "green"),
+            ),
+            members = listOf(TaskGroupMember("g2", "t2")),
+            order = listOf(
+                cn.biuz.android.connection.TaskGroupOrderEntry("group", "g2"),
+                cn.biuz.android.connection.TaskGroupOrderEntry("group", "g1"),
+            ),
         )
-        val sections = taskGroupSections(rows, structure.groups, structure.members, "未分组")
-        // 空组不产 section，t1 归尾区
-        assertEquals(1, sections.size)
-        assertEquals("未分组", sections[0].title)
-        assertEquals(1, sections[0].rows.size)
+        val sections = taskGroupSections(
+            rows, structure.groups, structure.members, "未分组", order = structure.order,
+        )
+        // F5：按 order 排（g2 → g1）、保留空组、未分配归尾区，且携带精确 groupId
+        assertEquals(listOf("g2", "g1", null), sections.map { it.groupId })
+        assertEquals(listOf("后端", "空组", "未分组"), sections.map { it.title })
+        assertEquals(listOf("t2"), sections[0].rows.map { it.id })
+        assertTrue(sections[1].rows.isEmpty())
+        assertEquals(listOf("t1"), sections[2].rows.map { it.id })
     }
 }

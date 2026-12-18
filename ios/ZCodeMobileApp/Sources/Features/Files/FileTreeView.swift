@@ -51,20 +51,41 @@ struct FileTreeView: View {
         return String(localized: "未连接桌面端")
     }
 
-    /// 命中行：搜索回执优先（连接态），否则树内过滤（演示态 + 未命中时回退）；
-    /// G32 仅变更开 → 叠加 changedOnly 过滤（file 行 path ∈ 变更集——web
-    /// workspace-file-tree/model.ts:341-360 同式，目录行不参与）
+    /// 归一化路径为工作区相对路径（F1：FileNode.path 为绝对路径而 DiffFile.path 为相对路径，
+    /// 直接 contains 永远为 false；统一剥离工作区根前缀与前导 `./` 后比对）。
+    private func normalizedRelativePath(_ rawPath: String) -> String {
+        var p = rawPath.replacingOccurrences(of: "\\", with: "/")
+        if let wsRoot = session.connection.workspace?.path, !wsRoot.isEmpty {
+            let root = wsRoot.hasSuffix("/") ? wsRoot : wsRoot + "/"
+            if p.hasPrefix(root) {
+                p = String(p.dropFirst(root.count))
+            }
+        }
+        while p.hasPrefix("./") { p = String(p.dropFirst(2)) }
+        while p.hasPrefix("/") { p = String(p.dropFirst()) }
+        return p
+    }
+
+    /// 命中行：搜索回执优先（连接态），否则树内过滤；
+    /// G32/F1 仅变更开 → 聚合 unstaged+staged 相对路径，保留含变更后代的祖先目录并展示匹配文件
     private var visibleRows: [FileNode] {
         if let searchResults {
             return searchResults
         }
         var rows: [FileNode] = []
+        func hasChangedDescendant(_ node: FileNode) -> Bool {
+            if !node.isDirectory {
+                return changedPaths.contains(normalizedRelativePath(node.path))
+            }
+            return (node.children ?? []).contains(where: hasChangedDescendant)
+        }
         func walk(_ nodes: [FileNode]) {
             for node in nodes {
-                if matches(node), changedOnlyMatches(node) {
+                let changedHit = !showChangedOnly || hasChangedDescendant(node)
+                if matches(node), changedHit {
                     rows.append(node)
                 }
-                if node.isDirectory, expanded.contains(node.id) {
+                if node.isDirectory, changedHit, (expanded.contains(node.id) || showChangedOnly) {
                     walk(node.children ?? [])
                 }
             }
@@ -73,9 +94,12 @@ struct FileTreeView: View {
         return rows
     }
 
-    private func changedOnlyMatches(_ node: FileNode) -> Bool {
-        guard showChangedOnly else { return true }
-        return !node.isDirectory && changedPaths.contains(node.path)
+    private func reloadChangedPaths() async {
+        async let unstaged = store.diffFiles(sourceId: "unstaged")
+        async let staged = store.diffFiles(sourceId: "staged")
+        let combined = await unstaged + staged
+        let normalized = Set(combined.map { normalizedRelativePath($0.stagePath ?? $0.path) })
+        changedPaths = normalized
     }
 
     private func matches(_ node: FileNode) -> Bool {
@@ -97,11 +121,8 @@ struct FileTreeView: View {
                         // 开 = file 行按 git unstaged 变更集过滤；空变更集如实给空态不回落全树
                         Button {
                             showChangedOnly.toggle()
-                            if showChangedOnly, changedPaths.isEmpty {
-                                Task {
-                                    let files = await store.diffFiles()
-                                    changedPaths = Set(files.map(\.path))
-                                }
+                            if showChangedOnly {
+                                Task { await reloadChangedPaths() }
                             }
                         } label: {
                             HStack(spacing: 4) {
@@ -221,17 +242,24 @@ struct FileTreeView: View {
         // 工作区切换产生新 Store 时重拉文件树 + 重挂观察流（无 id 时已挂载页面永不刷新）
         .task(id: ObjectIdentifier(store)) {
             stagedCount = nil
+            changedPaths = []
             // 首load才给整页 loading；Store 换绑保留旧树（返回本页时滚动位置不跳）
             isLoading = tree.isEmpty
             await loadTree()
             isLoading = false
             await refreshStagedCount()
+            if showChangedOnly {
+                await reloadChangedPaths()
+            }
         }
         .task(id: ObjectIdentifier(store)) {
             // 文件树活性（file-watcher.onDynamicChange）：变更即重拉；演示态流立即结束。
             // 重拉失败由 loadTree 保旧树 + 挂横幅（原实现失败即空列表无提示）
             for await _ in store.observeFileTreeChanges() {
                 await loadTree()
+                if showChangedOnly {
+                    await reloadChangedPaths()
+                }
             }
         }
         .onChange(of: query) { _, newValue in
@@ -422,9 +450,14 @@ struct FileTreeView: View {
                 .accessibilityIdentifier("09-row-file-\(node.id)")
                 .contextMenu {
                     Button {
-                        UIPasteboard.general.string = "@\"\(node.path)\" "
+                        let mention = ChatViewModel.buildFileMentionMarkdown(
+                            path: node.path,
+                            label: node.name,
+                            isDirectory: node.isDirectory,
+                            workspaceRoot: session.connection.workspace?.path)
+                        UIPasteboard.general.string = mention + " "
                         noticeIsError = false
-                        notice = String(localized: "已复制引用 @\"\(node.name)\"")
+                        notice = String(localized: "已复制引用 \(node.name)")
                     } label: {
                         Label(String(localized: "引用到对话 (@)"), systemImage: "at")
                     }
@@ -772,30 +805,30 @@ struct FilePreviewView: View {
         return "—"
     }
 
-    /// 源码视图：等宽 + 行号（G42 三键生效——fontSizePx 12–20 / showLineNumbers /
-    /// wrapLongLines；web codePreviewSettings 同语义）
+    /// 源码视图：等宽 + 行号（F9：消费 CodePreviewSettingsState 并用 T.fixedMono 避免叠乘 UiFontSize）
     private var sourceView: some View {
         let lines = content.components(separatedBy: "\n")
-        let px = previewSettings.fontSizePx
-        let wrap = previewSettings.wrapLongLines
+        let settings = CodePreviewSettingsState.shared.values
+        let px = settings.fontSizePx
+        let wrap = settings.wrapLongLines
         return ScrollView(.horizontal, showsIndicators: !wrap) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                     HStack(alignment: .firstTextBaseline, spacing: T.sp3) {
-                        if previewSettings.showLineNumbers {
+                        if settings.showLineNumbers {
                             Text("\(index + 1)")
-                                .font(T.mono(11))
+                                .font(T.fixedMono(max(10, px - 1)))
                                 .foregroundColor(T.text3)
                                 .frame(width: 32, alignment: .trailing)
                         }
                         Text(line.isEmpty ? " " : line)
-                            .font(T.mono(px))
+                            .font(T.fixedMono(px))
                             .foregroundColor(T.text2)
                             .lineLimit(wrap ? nil : 1)
                             .fixedSize(horizontal: !wrap, vertical: wrap)
                         Spacer(minLength: 0)
                     }
-                    .frame(minHeight: (px * UiFontSize.multiplier) * 1.45, alignment: .leading)
+                    .frame(minHeight: px * 1.45, alignment: .leading)
                 }
             }
             .padding(T.sp3)

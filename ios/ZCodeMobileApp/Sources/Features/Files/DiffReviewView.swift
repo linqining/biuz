@@ -177,8 +177,10 @@ struct DiffFileCardView: View {
             if isExpanded {
                 DiffLineListView(lines: file.lines, screenPrefix: "08")
                     .accessibilityIdentifier("08-filecard-body")
-                Divider().overlay(T.border)
-                decisionRow
+                if viewModel.source != .branch {
+                    Divider().overlay(T.border)
+                    decisionRow
+                }
             }
         }
         .background(T.bgCard)
@@ -208,10 +210,12 @@ struct DiffFileCardView: View {
                 .font(T.mono(11))
                 .foregroundColor(T.del)
             Menu {
-                Button(role: .destructive) {
-                    Task { await viewModel.decide(file, approved: false, store: store) }
-                } label: {
-                    Label(String(localized: "回退此文件"), systemImage: "arrow.uturn.backward")
+                if viewModel.source != .branch {
+                    Button(role: .destructive) {
+                        Task { await viewModel.decide(file, approved: false, store: store) }
+                    } label: {
+                        Label(String(localized: "回退此文件"), systemImage: "arrow.uturn.backward")
+                    }
                 }
                 Button {
                     UIPasteboard.general.string = file.path
@@ -360,25 +364,30 @@ struct DiffLineRowView: View {
 
     var body: some View {
         let colors = rowColors
-        HStack(alignment: .firstTextBaseline, spacing: T.sp2) {
-            Text(line.oldNumber.map(String.init) ?? "")
-                .font(T.mono(11))
-                .foregroundColor(T.text3)
-                .frame(width: 32, alignment: .trailing)
-            Text(line.newNumber.map(String.init) ?? "")
-                .font(T.mono(11))
-                .foregroundColor(T.text3)
-                .frame(width: 32, alignment: .trailing)
+        let preview = CodePreviewSettingsState.shared.values
+        let px = preview.fontSizePx
+        let wrap = preview.wrapLongLines
+        return HStack(alignment: .firstTextBaseline, spacing: T.sp2) {
+            if preview.showLineNumbers {
+                Text(line.oldNumber.map(String.init) ?? "")
+                    .font(T.fixedMono(max(10, px - 1)))
+                    .foregroundColor(T.text3)
+                    .frame(width: 32, alignment: .trailing)
+                Text(line.newNumber.map(String.init) ?? "")
+                    .font(T.fixedMono(max(10, px - 1)))
+                    .foregroundColor(T.text3)
+                    .frame(width: 32, alignment: .trailing)
+            }
             Text(line.text)
-                .font(T.mono(12))
+                .font(T.fixedMono(px))
                 .foregroundColor(colors.fg)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .lineLimit(wrap ? nil : 1)
+                .fixedSize(horizontal: !wrap, vertical: wrap)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, T.sp2)
         .padding(.vertical, 2)
-        .frame(minHeight: (line.kind == .hunk ? 24 : 21) * UiFontSize.multiplier)
+        .frame(minHeight: (line.kind == .hunk ? px * 1.9 : px * 1.65))
         .background(colors.bg)
         .accessibilityIdentifier("\(screenPrefix)-diffrow-\(line.kind.rawValue)-\(indexInKind)")
     }

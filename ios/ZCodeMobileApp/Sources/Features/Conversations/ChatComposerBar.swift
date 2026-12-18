@@ -943,6 +943,12 @@ struct ComposerBar: View {
             viewModel.draft = text
             return
         }
+        if let start = ChatViewModel.trailingTriggerStartIndex(in: draft) {
+            let prefix = String(draft[..<start])
+            let needsLeadingSpace = !prefix.isEmpty && prefix.last?.isWhitespace == false
+            viewModel.draft = prefix + (needsLeadingSpace ? " " : "") + text
+            return
+        }
         var start = draft.endIndex
         while start > draft.startIndex {
             let prev = draft.index(before: start)
@@ -1061,7 +1067,12 @@ struct ComposerBar: View {
                                 description: node.path,
                                 id: "05-file-row-\(node.id)"
                             ) {
-                                replaceTrailingTrigger(with: "@\"\(node.path)\" ")
+                                let mention = ChatViewModel.buildFileMentionMarkdown(
+                                    path: node.path,
+                                    label: node.name,
+                                    isDirectory: node.isDirectory,
+                                    workspaceRoot: session.connection.workspace?.path)
+                                replaceTrailingTrigger(with: mention + " ")
                                 inputFocused.wrappedValue = true
                             }
                         }

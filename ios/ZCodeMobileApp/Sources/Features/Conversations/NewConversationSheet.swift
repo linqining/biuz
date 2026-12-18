@@ -176,10 +176,14 @@ struct NewConversationSheet: View {
         .sheet(isPresented: $showFilePicker) {
             ReferenceFilePickerSheet(store: fileStore) { node in
                 showFilePicker = false
-                // G-024 验收①：选文件 → 输入区出现 @路径，随标题（firstInput）一并下发
-                let reference = " @\(node.path)"
-                if !title.contains(reference) {
-                    title += reference
+                // G-024 / U8：按上游 mentionMarkdown 格式 `[label](./relative/path)` 插入并保证前导空格
+                let mention = ChatViewModel.buildFileMentionMarkdown(
+                    path: node.path,
+                    label: node.name,
+                    isDirectory: node.isDirectory,
+                    workspaceRoot: projectPath.isEmpty ? session.connection.workspace?.path : projectPath)
+                if !title.contains(mention) {
+                    title = ChatViewModel.appendMentionToken(mention, to: title)
                 }
                 inputFocused = true
             }

@@ -761,4 +761,118 @@ extension GapParityRoundTests {
         ]), "缺 attempt = 无重试态")
         XCTAssertNil(RemoteConversationStore.parseApiRetry(nil))
     }
+
+    // MARK: Batch 2C 回归门（F2 / F6 / F8 / U6 / U7 / U8）
+
+    func testParsePatchSkipsFileHeadersBeforePlusMinus() {
+        let patch = """
+        diff --git a/src/a.swift b/src/a.swift
+        index 111..222 100644
+        --- a/src/a.swift
+        +++ b/src/a.swift
+        @@ -10,2 +10,2 @@
+         unchanged
+        -oldLine
+        +newLine
+        """
+        let lines = RemoteFileStore.parsePatch(patch)
+        XCTAssertEqual(lines.count, 4, "+++ / --- / diff / index 文件头必须被过滤")
+        XCTAssertEqual(lines[0].kind, .hunk)
+        XCTAssertEqual(lines[1].kind, .ctx)
+        XCTAssertEqual(lines[1].oldNumber, 10)
+        XCTAssertEqual(lines[1].newNumber, 10)
+        XCTAssertEqual(lines[2].kind, .del)
+        XCTAssertEqual(lines[2].oldNumber, 11)
+        XCTAssertEqual(lines[3].kind, .add)
+        XCTAssertEqual(lines[3].newNumber, 11)
+    }
+
+    @MainActor
+    func testCodingPlanCandidatesAndRemainingPercentFormula() {
+        // F8：动态解析 BigModel / Team 源 + CREDIT_LIMIT 等价 + 只用 100 - percentage
+        let settings: [String: JSONValue] = [
+            "providerFamilyDomain": .string("bigmodel"),
+            "providerFamilyConnectionSelections": .object([
+                "bigmodel": .object([
+                    "kind": .string("team-coding-plan"),
+                    "organizationId": .string("org-1"),
+                    "projectId": .string("proj-1"),
+                ]),
+            ]),
+        ]
+        let candidates = AppSession.buildCodingPlanCandidates(from: settings)
+        XCTAssertEqual(candidates.first?.providerId, "account:bigmodel-team-coding-plan")
+        XCTAssertEqual(candidates.first?.accountAccess["family"]?.stringValue, "bigmodel")
+        XCTAssertEqual(candidates.first?.accountAccess["planKind"]?.stringValue, "team-coding-plan")
+        XCTAssertTrue(AppSession.isSameCodingPlanLimitCategory("CREDIT_LIMIT", queryType: "TOKENS_LIMIT"))
+
+        let limitDict: [String: JSONValue] = [
+            "type": .string("CREDIT_LIMIT"),
+            "unit": .int(3),
+            "number": .int(5),
+            "percentage": .double(35),
+            "remaining": .double(100),
+        ]
+        XCTAssertEqual(AppSession.codingPlanRemainingPercent(limitDict), 65)
+        // 缺 percentage 时绝不拿 remaining / number * 100 误算
+        XCTAssertNil(AppSession.codingPlanRemainingPercent([
+            "unit": .int(3), "number": .int(5), "remaining": .double(100),
+        ]))
+    }
+
+    func testPermissionMatrixPreservesAllowSessionAndDeny() {
+        // U6：CLI 下发 allowOnce + allowAlways + allowSession + deny + refine 均不丢失
+        let matrix = PermissionOptionMatrix(options: [
+            RemoteInteractionOption(id: "allowOnce", label: "允许一次", kind: "allowOnce"),
+            RemoteInteractionOption(id: "allowAlways", label: "始终允许", kind: "allowAlways"),
+            RemoteInteractionOption(id: "allowSession", label: "本会话允许", kind: "allowAlways"),
+            RemoteInteractionOption(id: "deny", label: "拒绝", kind: "deny"),
+            RemoteInteractionOption(id: "refine", label: "调整", kind: "custom"),
+        ])
+        XCTAssertEqual(matrix.allowOnce?.id, "allowOnce")
+        XCTAssertEqual(matrix.allowAlways?.id, "allowAlways")
+        XCTAssertEqual(matrix.rejectOnce?.id, "deny")
+        XCTAssertEqual(matrix.rejectAlways?.id, "deny")
+        XCTAssertEqual(matrix.customOptions.map(\.id), ["allowSession", "refine"])
+    }
+
+    func testQueueReorderAnchorMovesDownwardToTail() {
+        let ids = ["q1", "q2", "q3"]
+        // 向上拖：插到目标之前
+        XCTAssertEqual(QueueBarView.resolveReorderAnchor(itemIds: ids, draggedId: "q3", targetId: "q1"), "q1")
+        // 向下拖到中间：插到目标后一项之前
+        XCTAssertEqual(QueueBarView.resolveReorderAnchor(itemIds: ids, draggedId: "q1", targetId: "q2"), "q3")
+        // 向下拖到末尾：beforeQueueItemId == nil（队尾）
+        XCTAssertNil(QueueBarView.resolveReorderAnchor(itemIds: ids, draggedId: "q1", targetId: "q3"))
+    }
+
+    func testComposerMentionMarkdownAndExtendedTriggers() {
+        // U8：文件提及格式 [label](./relative/path) + 目录补斜杠
+        XCTAssertEqual(
+            ChatViewModel.buildFileMentionMarkdown(
+                path: "/ws/src/App.swift",
+                label: "App.swift",
+                isDirectory: false,
+                workspaceRoot: "/ws"),
+            "[App.swift](./src/App.swift)")
+        XCTAssertEqual(
+            ChatViewModel.buildFileMentionMarkdown(
+                path: "src/components",
+                label: "components",
+                isDirectory: true),
+            "[components](./src/components/)")
+        // 汉字后直接 @、¥/￥ 归一 $、query 允许 :
+        XCTAssertEqual(ChatViewModel.parseComposerTrigger("请看@foo:bar")?.symbol, "@")
+        XCTAssertEqual(ChatViewModel.parseComposerTrigger("请看@foo:bar")?.query, "foo:bar")
+        XCTAssertEqual(ChatViewModel.parseComposerTrigger("¥code-review")?.symbol, "$")
+        XCTAssertEqual(ChatViewModel.parseComposerTrigger("￥skill:test")?.symbol, "$")
+        XCTAssertEqual(ChatViewModel.parseComposerTrigger("￥skill:test")?.query, "skill:test")
+        // F6：命令中心 @ / # 前缀解析
+        let f = CommandCenterSheet.parseSearchQuery("@App.swift", fallbackScope: "all")
+        XCTAssertEqual(f.scope, "files")
+        XCTAssertEqual(f.term, "App.swift")
+        let s = CommandCenterSheet.parseSearchQuery("#登录", fallbackScope: "all")
+        XCTAssertEqual(s.scope, "conversations")
+        XCTAssertEqual(s.term, "登录")
+    }
 }

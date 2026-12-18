@@ -208,6 +208,8 @@ fun ChatScreen(
     onOpenConversation: (String) -> Unit = {},
 ) {
     val session = LocalAppSession.current
+    val appSettings = LocalAppSettings.current
+    val showTodosInStream by appSettings.showTodosInStream.collectAsStateWithLifecycle()
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val focusManager: FocusManager = LocalFocusManager.current
@@ -278,18 +280,25 @@ fun ChatScreen(
                     onBack = { mentionPickerOpen = false },
                     onPick = { node ->
                         mentionPickerOpen = false
-                        val reference = "@\"${node.path}\" "
-                        val current = viewModel.draft.value
-                        viewModel.updateDraft(if (current.isEmpty()) reference else current + reference)
+                        val mention = ChatViewModel.buildFileMentionMarkdown(
+                            path = node.path,
+                            label = node.name,
+                            isDirectory = node.isDirectory,
+                            workspaceRoot = surface.workspace?.path,
+                        )
+                        viewModel.updateDraft(
+                            ChatViewModel.appendMentionToken(viewModel.draft.value, mention),
+                        )
                     },
                     // 插件点选（web plugins 分组对位）：插 `[@名称](plugin://pluginId) `
                     // ——身份只在 destination，裸 @名称 在桌面解析为 subagent 类别不可用
                     // 【实证·上游仓 mentionMarkdown.ts buildPluginMentionMarkdown】
                     onPickPlugin = { entry ->
                         mentionPickerOpen = false
-                        val reference = pluginMentionMarkdown(entry.name, entry.pluginId) + " "
-                        val current = viewModel.draft.value
-                        viewModel.updateDraft(if (current.isEmpty()) reference else current + reference)
+                        val reference = pluginMentionMarkdown(entry.name, entry.pluginId)
+                        viewModel.updateDraft(
+                            ChatViewModel.appendMentionToken(viewModel.draft.value, reference),
+                        )
                     },
                 )
             }
@@ -422,10 +431,16 @@ fun ChatScreen(
     var prependWasAtTail by remember(sessionId) {
         androidx.compose.runtime.mutableStateOf(false)
     }
-    // 距底判定：最后可见条目临近末尾 = 跟随中
+    // U9：距底判定对齐 LazyColumn 真实项数（含顶部 LOAD_OLDER_HEAD_KEY 偏移）并校验末项底边像素贴近视口底
+    val headerOffset = if (canLoadOlder) 1 else 0
+    val layoutInfo = listState.layoutInfo
+    val totalItems = layoutInfo.totalItemsCount
+    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
     val atTail = turnUnits.isEmpty() ||
-        listState.firstVisibleItemIndex >= turnUnits.size - 1 ||
-        (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= turnUnits.size - 1
+        totalItems == 0 ||
+        (lastVisible != null &&
+            lastVisible.index >= totalItems - 1 &&
+            lastVisible.offset + lastVisible.size <= layoutInfo.viewportEndOffset + 48)
 
     LaunchedEffect(atTail) {
         // 锚定在途（头部插入后、收口前）atTail 会瞬时翻 false——此时**不得**翻转
@@ -496,12 +511,23 @@ fun ChatScreen(
             index < 0 -> listState.scrollToBottomAligned()
             // 底部翻页：内容未变，回底保位（瞬时，不动画——头部插入后逐项动画会闪）
             wasAtTail -> listState.scrollToBottomAligned()
-            // 史区翻页：锚行新 index 复位（LazyColumn prepend 按索引保位会跳，按 key 校正）
-            index > 0 -> listState.scrollToItem(index)
+            // 史区翻页：锚行新 index 复位（U9：补算顶部 LOAD_OLDER_HEAD_KEY 偏移）
+            index >= 0 -> listState.scrollToItem(index + headerOffset)
         }
         prependAnchorKey = null
     }
-    LaunchedEffect(turnUnits.size) {
+    // U9：同回合内流式文本/工具输出增长时也触发自动跟随滚底（不仅看 turnUnits.size）
+    val tailFollowSignature = remember(turnUnits, messages) {
+        val last = messages.lastOrNull()
+        val lastMetric = last?.let {
+            it.id.hashCode() * 31 +
+                it.text.length +
+                (it.toolCall?.output?.length ?: 0) +
+                (it.thinking?.text?.length ?: 0)
+        } ?: 0
+        Triple(turnUnits.size, messages.size, lastMetric)
+    }
+    LaunchedEffect(tailFollowSignature) {
         if (turnUnits.isEmpty()) return@LaunchedEffect
         if (!initialScrollDone) {
             initialScrollDone = true
@@ -1368,6 +1394,7 @@ fun ChatScreen(
                     askQuestionDraft = ""
                     askInNewSessionMessage = origin
                 },
+                showTodosInStream = showTodosInStream,
             )
         }
 
@@ -1609,13 +1636,15 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
                 visibleInteractions.forEach { interaction ->
-                    val hold = stampHolds[interaction.id]
-                    Box {
-                        InteractionCard(interaction = interaction, actions = actions)
-                        // 盖章动效（motion-spec）：ACK 权威成功后落印「照办/不准」，
-                        // 停驻期满由 VM 入账 decidedIds 收卡；失败不落印（U-5）
-                        hold?.let {
-                            SealStamp(approved = it.approved, modifier = Modifier.align(Alignment.Center))
+                    androidx.compose.runtime.key(interaction.id) {
+                        val hold = stampHolds[interaction.id]
+                        Box {
+                            InteractionCard(interaction = interaction, actions = actions)
+                            // 盖章动效（motion-spec）：ACK 权威成功后落印「照办/不准」，
+                            // 停驻期满由 VM 入账 decidedIds 收卡；失败不落印（U-5）
+                            hold?.let {
+                                SealStamp(approved = it.approved, modifier = Modifier.align(Alignment.Center))
+                            }
                         }
                     }
                 }
@@ -2147,12 +2176,12 @@ fun ChatScreen(
                     value = draft,
                     onValueChange = { text ->
                         viewModel.updateDraft(text)
-                        // G15 @ 自动触发（web promptInputTriggers.ts:38-47 字符触发对位：
-                        // 新输入 "@" 且位于行首/空白之后即弹提及面板并撤掉裸 @——点选后
-                        // 插 @"path" 不留双 @。iOS 因游标监听成本高保留按钮，Android
-                        // TextWatcher 侧零成本对齐 web 心智）
+                        // G15 / U8 @ 自动触发（对齐 web promptInputTriggers.ts:44-45：
+                        // 支持行首、空白/非字母数字、以及汉字/CJK 标点后紧接 "@" 即弹提及面板）
                         if (text.endsWith("@") &&
-                            (text.length == 1 || !text[text.length - 2].isLetterOrDigit())
+                            (text.length == 1 ||
+                                !text[text.length - 2].isLetterOrDigit() ||
+                                ChatViewModel.isCjkTriggerBoundary(text[text.length - 2]))
                         ) {
                             viewModel.updateDraft(text.dropLast(1))
                             mentionPickerOpen = true
@@ -2207,7 +2236,7 @@ fun ChatScreen(
                             it.turnWork?.state == cn.biuz.android.protocol.TurnWorkStatus.State.Running
                     }
                 val showStopCta = viewModel.isReadOnly && sessionIsRunning && !hasDraftToSubmit
-                val sendCanFire = draft.isNotBlank() && !sending && !uploadsBlocksSend
+                val sendCanFire = hasDraftToSubmit && !sending && !uploadsBlocksSend
                 val approvalCoPresent = visibleInteractions.isNotEmpty()
                 val sendInteraction = remember { MutableInteractionSource() }
                 if (showStopCta) {

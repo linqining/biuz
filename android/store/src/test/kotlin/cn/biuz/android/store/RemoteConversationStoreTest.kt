@@ -337,7 +337,7 @@ internal class FakeConversationTransport(internal val ops: CopyOnWriteArrayList<
                 attachmentReadArgs.add(args)
                 attachmentReadScript.pollFirst() ?: RPCValue.json(testObj())
             }
-            "session/subagents" -> {
+            "listSessionSubagents" -> {
                 subagentDirectoryArgs.add(args)
                 RPCValue.json(subagentDirectoryReply)
             }

@@ -208,6 +208,8 @@ fun MessageRow(
     /** 划词动作：引用到输入框 / 在新会话询问（长按正文触发；null = 不渲染入口）。 */
     onQuoteToComposer: ((ChatMessage) -> Unit)? = null,
     onAskInNewSession: ((ChatMessage) -> Unit)? = null,
+    /** U4 / G7：消息流内待办工具卡开关（web messageStreamShowTodos 默认关）。 */
+    showTodosInStream: Boolean = false,
 ) {
     // v4 timelineMarker 行：时间轴分隔（不做气泡/头像；web ConversationTimelineMarkerDivider 同构）。
     // 不可见类型（web default: return null 同口径）整行不渲染。
@@ -243,6 +245,7 @@ fun MessageRow(
             highlightQuery = highlightQuery,
             onQuoteToComposer = onQuoteToComposer,
             onAskInNewSession = onAskInNewSession,
+            showTodosInStream = showTodosInStream,
         )
     }
 }
@@ -824,6 +827,7 @@ private fun AgentMessageRow(
     highlightQuery: String = "",
     onQuoteToComposer: ((ChatMessage) -> Unit)? = null,
     onAskInNewSession: ((ChatMessage) -> Unit)? = null,
+    showTodosInStream: Boolean = false,
 ) {
     val clipboard = LocalClipboardManager.current
     var agentMenuOpen by remember { mutableStateOf(false) }
@@ -967,8 +971,13 @@ private fun AgentMessageRow(
         message.toolCall?.let { call ->
             // ExitPlanMode 计划预览卡优先——载荷形状门命中即整卡替换（官方 renderer 同为整块替换）
             val plan = remember(call.target) { PlanToolCallSupport.parse(call.target) }
+            val hasParsedTodos = !message.todos.isNullOrEmpty()
             if (plan != null) {
                 PlanToolCallCard(plan = plan)
+            } else if (call.kind == ToolKind.todo && (hasParsedTodos || !showTodosInStream)) {
+                // U4 / G7：与 iOS MessageViews & web ToolPresentation.tsx:74-75 同口径：
+                // 1) showTodosInStream 关闭时 todo 工具行整块不渲染；
+                // 2) 开启且已解析出 message.todos 时仅渲染下方结构化待办卡，避免工具卡与待办卡双重渲染。
             } else {
                 ToolCallCard(
                     call = call,
@@ -982,6 +991,7 @@ private fun AgentMessageRow(
                 )
             }
         }
+        if (showTodosInStream) {
         message.todos?.takeIf { it.isNotEmpty() }?.let { todos ->
             var todoExpanded by remember(message.id) { mutableStateOf(true) }
             val doneCount = todos.count { it.state == TodoState.done }
@@ -1084,6 +1094,7 @@ private fun AgentMessageRow(
                     }
                 }
             }
+        }
         }
         // 工作流完成卡（桌面 ConversationWorkflowCompletion 同款，2026-10-09 点单；
         // iOS MessageViews.swift:113-121 同位挂点——整卡替换在 todos 之后、流式光标之前）
@@ -1895,6 +1906,10 @@ private fun kindGlyph(kind: ToolKind): String = when (kind) {
     ToolKind.edit -> "✎"
     ToolKind.ask -> "?"
     ToolKind.browser -> "◉"
+    ToolKind.todo -> "☑"
+    ToolKind.mcp -> "⌘"
+    ToolKind.webfetch -> "↗"
+    ToolKind.search -> "⌕"
 }
 
 /** 工具种类中文动词（桌面「编辑/读取/正在执行」同构；资源化）。 */
@@ -1905,6 +1920,10 @@ private fun kindLabel(kind: ToolKind): String = when (kind) {
     ToolKind.edit -> stringResource(R.string.chat_tool_verb_edit)
     ToolKind.ask -> stringResource(R.string.chat_tool_verb_ask)
     ToolKind.browser -> stringResource(R.string.chat_tool_verb_browser)
+    ToolKind.todo -> stringResource(R.string.chat_tool_verb_todo)
+    ToolKind.mcp -> stringResource(R.string.chat_tool_verb_mcp)
+    ToolKind.webfetch -> stringResource(R.string.chat_tool_verb_webfetch)
+    ToolKind.search -> stringResource(R.string.chat_tool_verb_search)
 }
 
 // MARK: - ExitPlanMode 计划预览卡（官方 SwitchModeToolCallBlock 移动端同构，iOS :697-811 直译）
@@ -2455,13 +2474,20 @@ private fun PermissionInteractionCard(
         modifier = modifier,
     ) {
         interaction.command?.takeIf { it.isNotEmpty() }?.let { command ->
-            Box(
+            var commandExpanded by remember(interaction.id) { mutableStateOf(false) }
+            val canExpand = command.length > 120 || command.count { it == '\n' } >= 2
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(BiuZRadius.small)
                     .background(BiuZBgCode)
                     .border(1.dp, BiuZBorder, BiuZRadius.small)
+                    .then(
+                        if (canExpand) Modifier.clickable { commandExpanded = !commandExpanded }
+                        else Modifier,
+                    )
                     .padding(BiuZSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xxs),
             ) {
                 Text(
                     text = command,
@@ -2471,9 +2497,16 @@ private fun PermissionInteractionCard(
                         lineHeight = 17.sp,
                     ),
                     color = BiuZText,
-                    maxLines = 3,
+                    maxLines = if (commandExpanded) Int.MAX_VALUE else 3,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (canExpand) {
+                    Text(
+                        text = if (commandExpanded) "收起命令" else "展开完整命令",
+                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                        color = BiuZAccent,
+                    )
+                }
             }
         }
         interaction.impact?.takeIf { it.isNotEmpty() }?.let { impact ->
@@ -2817,7 +2850,13 @@ private fun QuestionInteractionCard(
                                         wizardSelections[index] = if (current.multiSelect) {
                                             if (selected) chosen - option.id else chosen + option.id
                                         } else {
-                                            if (selected) emptySet() else setOf(option.id)
+                                            if (selected) {
+                                                emptySet()
+                                            } else {
+                                                // U6：单选题选项与自定义文本互斥
+                                                wizardTexts[index] = ""
+                                                setOf(option.id)
+                                            }
                                         }
                                     }
                                     .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
@@ -2851,7 +2890,13 @@ private fun QuestionInteractionCard(
                                 wizardSelections[index] = if (current.multiSelect) {
                                     if (selected) chosen - option.id else chosen + option.id
                                 } else {
-                                    if (selected) emptySet() else setOf(option.id)
+                                    if (selected) {
+                                        emptySet()
+                                    } else {
+                                        // U6：单选题选项与自定义文本互斥
+                                        wizardTexts[index] = ""
+                                        setOf(option.id)
+                                    }
                                 }
                             }
                         }
@@ -2865,6 +2910,10 @@ private fun QuestionInteractionCard(
                     value = wizardTexts[index] ?: "",
                     onValueChange = {
                         if (it.isNotEmpty()) snoozeOnInteract()
+                        if (!current.multiSelect && it.trim().isNotEmpty()) {
+                            // U6：单选题输入自定义文本时清空已选预设项
+                            wizardSelections[index] = emptySet()
+                        }
                         wizardTexts[index] = it
                     },
                     singleLine = true,
@@ -2914,20 +2963,59 @@ private fun QuestionInteractionCard(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (isMultiQuestion) {
+                    Text(
+                        text = "取消",
+                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        color = BiuZText3,
+                        modifier = Modifier
+                            .clip(BiuZRadius.medium)
+                            .clickable(enabled = !sending) {
+                                sending = true
+                                scope.launch {
+                                    failure = actions.onQuestionAnswer(
+                                        interaction,
+                                        JSONValue.Obj(mapOf("action" to JSONValue.Str("cancel"))),
+                                    )
+                                    sending = false
+                                }
+                            }
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
+                            .testTag("05-userinput-cancel"),
+                    )
+                }
                 Text(
-                    text = stringResource(R.string.chat_card_question_skip),
+                    text = if (isMultiQuestion) "跳过此题" else stringResource(R.string.chat_card_question_skip),
                     style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                     color = BiuZText3,
                     modifier = Modifier
                         .clip(BiuZRadius.medium)
                         .clickable(enabled = !sending) {
-                            sending = true
-                            scope.launch {
-                                failure = actions.onQuestionAnswer(
-                                    interaction,
-                                    JSONValue.Obj(mapOf("action" to JSONValue.Str("cancel"))),
-                                )
-                                sending = false
+                            if (isMultiQuestion) {
+                                snoozeOnInteract()
+                                wizardSelections.remove(index)
+                                wizardTexts.remove(index)
+                                if (index < wizardQuestions.size - 1) {
+                                    wizardIndex = index + 1
+                                } else {
+                                    sending = true
+                                    scope.launch {
+                                        failure = actions.onQuestionAnswer(
+                                            interaction,
+                                            questionAnswersAnswer(wizardQuestions, wizardSelections, wizardTexts),
+                                        )
+                                        sending = false
+                                    }
+                                }
+                            } else {
+                                sending = true
+                                scope.launch {
+                                    failure = actions.onQuestionAnswer(
+                                        interaction,
+                                        JSONValue.Obj(mapOf("action" to JSONValue.Str("cancel"))),
+                                    )
+                                    sending = false
+                                }
                             }
                         }
                         .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
@@ -3020,7 +3108,8 @@ private fun QuestionInteractionCard(
                 }
             }
         }
-        // 自由文本行（空文本禁发；sensitive 开启密码掩码）
+        // 自由文本行（U6：遵循 freeTextEnabled 门控；无选项题恒显；空文本禁发；sensitive 开启密码掩码）
+        if (interaction.options.isEmpty() || interaction.freeTextEnabled) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
                 value = reply,
@@ -3067,6 +3156,7 @@ private fun QuestionInteractionCard(
                     }
                 },
             )
+        }
         }
         }
         if (interaction.autoResolutionState == "visibleCountdown" && !autoSnoozeSent && !snoozeUnsupported) {
@@ -3252,9 +3342,15 @@ fun questionAnswersAnswer(
     val answers = LinkedHashMap<String, JSONValue>()
     val content = LinkedHashMap<String, JSONValue>()
     questions.forEachIndexed { index, question ->
-        val values = (selections[index] ?: emptySet()).sorted().toMutableList()
         val text = (texts[index] ?: "").trim()
-        if (text.isNotEmpty()) values.add(text)
+        val values = if (!question.multiSelect && text.isNotEmpty()) {
+            // U6：单选题自定义文本优先（与选项互斥），避免 values[0] 丢弃用户输入
+            mutableListOf(text)
+        } else {
+            val list = (selections[index] ?: emptySet()).sorted().toMutableList()
+            if (text.isNotEmpty()) list.add(text)
+            list
+        }
         if (values.isEmpty()) return@forEachIndexed
         answers[question.question] = JSONValue.Str(values.joinToString(", "))
         content["answer_$index"] = if (question.multiSelect) {

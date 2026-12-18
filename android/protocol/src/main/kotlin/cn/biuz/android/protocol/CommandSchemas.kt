@@ -147,7 +147,14 @@ object CommandSchemas {
                         ),
                     ),
                 )
-            "discardSharedContext" -> PSchema.Obj(PObjectShape.empty())
+            "discardSharedContext" ->
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf("contextId" to PField.required(PSchema.nonEmptyString)),
+                        strict = true,
+                        deny = emptySet(),
+                    ),
+                )
             "createSession" -> PSchema.Obj(createSessionShape())
             "switchModelConfig" ->
                 PSchema.Obj(

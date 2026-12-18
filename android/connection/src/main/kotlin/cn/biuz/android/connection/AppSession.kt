@@ -1061,9 +1061,10 @@ class AppSession(
             percentUsed = null,
             resetsAtText = null,
         )
+        // 【实证·上游仓 codingPlanQuotaPresentation.ts:61-82】：mcpQuota.aggregate percentage 为 0–100 已用百分数，不得 ×100
         val pct = d["percentage"]?.doubleValue
-        if (pct != null) {
-            window = window.copy(percentUsed = (pct * 100).coerceIn(0.0, 100.0))
+        if (pct != null && pct.isFinite()) {
+            window = window.copy(percentUsed = pct.coerceIn(0.0, 100.0))
         }
         val nextReset = d["nextResetTime"].millisValue()
         if (nextReset != null && nextReset > 0) {
@@ -1085,15 +1086,15 @@ class AppSession(
             return "未连接桌面端"
         }
         val idempotencyKey = UUID.randomUUID().toString()
-        // ① 幂等探测领取机会（web 手动路径同构：探测失败不阻断用卡，仅记日志——
-        // 用卡资格以先前 getCodingPlanResetStatus 读数为准）
+        // ① 幂等探测领取机会（使用动态解析的 active Coding Plan 源）
+        val activeSource = resolvedCodingPlanSource
         try {
             usageStatsCall(
                 connection,
                 "requestCodingPlanResetOpportunity",
                 JSONObjectBuilder.build {
-                    set("preferredProviderId", CODING_PLAN_PROVIDER_ID)
-                    set("accountAccess", CODING_PLAN_ACCOUNT_ACCESS)
+                    set("preferredProviderId", activeSource.providerId)
+                    set("accountAccess", activeSource.accountAccess)
                     set("idempotencyKey", idempotencyKey)
                 },
             )
@@ -1108,8 +1109,8 @@ class AppSession(
                 connection,
                 "useCodingPlanReset",
                 JSONObjectBuilder.build {
-                    set("preferredProviderId", CODING_PLAN_PROVIDER_ID)
-                    set("accountAccess", CODING_PLAN_ACCOUNT_ACCESS)
+                    set("preferredProviderId", activeSource.providerId)
+                    set("accountAccess", activeSource.accountAccess)
                     set("idempotencyKey", idempotencyKey)
                     set("resetType", type.rawValue)
                 },
@@ -1125,8 +1126,8 @@ class AppSession(
                 connection,
                 "markCodingPlanResetHistoryRead",
                 JSONObjectBuilder.build {
-                    set("preferredProviderId", CODING_PLAN_PROVIDER_ID)
-                    set("accountAccess", CODING_PLAN_ACCOUNT_ACCESS)
+                    set("preferredProviderId", activeSource.providerId)
+                    set("accountAccess", activeSource.accountAccess)
                 },
             )
         } catch (e: CancellationException) {
@@ -1270,63 +1271,80 @@ class AppSession(
         return AppUsageInfo(summary = summary, models = models, daily = daily, tools = tools)
     }
 
-    // MARK: usage-stats 个人 Coding Plan 统一参数（web bundle 取证 2026-10-06；iOS :719-921 直译）
+    // MARK: usage-stats Coding Plan 动态源解析（F8 对齐上游 codingPlanUsageSources.ts & codingPlanQuotaPresentation.ts）
 
-    /**
-     * preferredProviderId 必须用注册表完整 id（「zai」短 id 匹配不到任何 provider，
-     * 桌面端落到 bigmodel API-key 面 → no_bigmodel_api_key——§9.10 实证先例）。
-     */
+    data class CodingPlanSourceTarget(
+        val providerId: String,
+        val accountAccess: JSONValue,
+    )
+
+    @Volatile
+    private var resolvedCodingPlanSource: CodingPlanSourceTarget = CodingPlanSourceTarget(
+        providerId = CODING_PLAN_PROVIDER_ID,
+        accountAccess = CODING_PLAN_ACCOUNT_ACCESS,
+    )
+
     val codingPlanProviderID: String
-        get() = CODING_PLAN_PROVIDER_ID
+        get() = resolvedCodingPlanSource.providerId
 
-    /**
-     * web 端 accountAccess 统一形状【实证·bundle 逆向】：所有 usage-stats 调用点恒传
-     * `{type:'zhipu-account', family, planKind}`（family 由 provider id 推导——account:zai-* → 'zai'）。
-     */
     val codingPlanAccountAccess: JSONValue
-        get() = CODING_PLAN_ACCOUNT_ACCESS
+        get() = resolvedCodingPlanSource.accountAccess
 
     private suspend fun fetchCodingPlanUsage(connection: ZCodeServerConnection): CodingPlanUsageInfo? {
-        var usage = CodingPlanUsageInfo()
-        val snapshotArgs = JSONObjectBuilder.build {
-            set("range", "30d")
-            // preferredProviderId 完整 id 口径见 CODING_PLAN_PROVIDER_ID 注；web 端另带 timeZone
-            set("preferredProviderId", CODING_PLAN_PROVIDER_ID)
-            set("accountAccess", CODING_PLAN_ACCOUNT_ACCESS)
-            set("timeZone", TimeZone.getDefault().id)
-        }
-        val snapshotDict: Map<String, JSONValue>? = try {
-            usageStatsCall(connection, "getCodingPlanUsageSnapshot", snapshotArgs).jsonValue?.objectValue
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // 失败不再静默（「桌面端未返回 Coding Plan 用量」的取证口）
-            if (diagModeEnabled) {
-                diag("diag.usage.snapshot.error", "err=${(e.message ?: e.toString()).take(500)}")
+        val settingsDict: Map<String, JSONValue>? = runCatching {
+            val raw = connection.call("setting", "get", RPCValue.json(JSONValue.Obj(emptyMap()))).jsonValue?.objectValue
+            raw?.get("settings")?.objectValue ?: raw?.get("data")?.objectValue ?: raw
+        }.getOrNull()
+        val candidates = buildCodingPlanCandidates(settingsDict)
+        var chosenSource = candidates.firstOrNull() ?: resolvedCodingPlanSource
+        var snapshotDict: Map<String, JSONValue>? = null
+
+        for (candidate in candidates) {
+            val snapshotArgs = JSONObjectBuilder.build {
+                set("range", "30d")
+                set("preferredProviderId", candidate.providerId)
+                set("accountAccess", candidate.accountAccess)
+                set("timeZone", TimeZone.getDefault().id)
             }
-            null
+            try {
+                val dict = usageStatsCall(connection, "getCodingPlanUsageSnapshot", snapshotArgs).jsonValue?.objectValue
+                if (dict != null) {
+                    val limits = dict["quota"]?.objectValue?.get("limits")?.arrayValue ?: emptyList()
+                    val hasQuota = limits.isNotEmpty() || dict["quota"]?.objectValue != null
+                    if (hasQuota) {
+                        snapshotDict = dict
+                        chosenSource = candidate
+                        break
+                    }
+                    if (snapshotDict == null) {
+                        snapshotDict = dict
+                        chosenSource = candidate
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (diagModeEnabled) {
+                    diag("diag.usage.snapshot.error", "err=${(e.message ?: e.toString()).take(500)}")
+                }
+            }
         }
         if (snapshotDict != null) {
-            // 取证（一次性）：quota.limits 全量窗口形态（level 词表定位 5h/周/月）
+            resolvedCodingPlanSource = chosenSource
+        }
+
+        var usage = CodingPlanUsageInfo()
+        if (snapshotDict != null) {
             if (diagModeEnabled) {
                 diag("diag.usage.snapshot", snapshotDict.toString())
             }
-            // quota = {level:"max"|…, limits:[…], mcpQuota?}。
-            // 窗口映射（2026-10-06 桌面 web bundle 精确取证，app.asar 内 U5/JH 选择器）：
-            // 按 type+unit+number 三元组匹配（与数组顺序无关）：
-            //   5 小时   = TOKENS_LIMIT, unit:3, number:5（v2/v3 百分比窗）
-            //   每周     = TOKENS_LIMIT, unit:6
-            //   工具调用 = TIME_LIMIT,   unit:5, number:1（v1 条数窗）
-            //   ZCode MCP = quota.mcpQuota.aggregate（独立字段，合并见 mergeMcpQuotaWindow）
-            // 百分比口径（web vGt/yGt 同构，2026-10-06 校正）：percentage 为 **0–100 已用
-            // 百分数** → 剩余 = 100 − pct；v1 条数套餐 percentage 缺席时 remaining/number×100
-            // 兜底（分母是 number，不是 usage）。未识别条目回退 generic 行（≤3）。
             val limits = snapshotDict["quota"]?.objectValue?.get("limits")?.arrayValue ?: emptyList()
 
             fun findLimit(type: String, unit: Int, number: Int? = null): Map<String, JSONValue>? {
                 for (limit in limits) {
                     val d = limit.objectValue ?: continue
-                    if (d["type"]?.stringValue?.uppercase() != type.uppercase()) continue
+                    val limitType = d["type"]?.stringValue ?: continue
+                    if (!isSameCodingPlanLimitCategory(limitType, type)) continue
                     if (d["unit"]?.intValue != unit) continue
                     if (number != null && d["number"]?.intValue != number) continue
                     return d
@@ -1334,18 +1352,8 @@ class AppSession(
                 return null
             }
 
-            // 剩余百分比（web vGt 同构）：percentage 为 0–100 已用百分数 → 剩余 = 100 − pct；
-            // v1 条数套餐 percentage 缺席时 remaining/number×100 兜底（分母 number）
-            fun remainingPercent(d: Map<String, JSONValue>?): Double? {
-                if (d == null) return null
-                d["percentage"]?.doubleValue?.let { return (100 - it).coerceIn(0.0, 100.0) }
-                val remaining = d["remaining"]?.doubleValue
-                val number = d["number"]?.doubleValue
-                if (remaining != null && number != null && number > 0) {
-                    return (remaining / number * 100).coerceIn(0.0, 100.0)
-                }
-                return null
-            }
+            fun remainingPercent(d: Map<String, JSONValue>?): Double? =
+                codingPlanRemainingPercent(d)
 
             fun makeWindow(label: String, d: Map<String, JSONValue>?): CodingPlanQuotaWindow? {
                 if (d == null) return null
@@ -1401,8 +1409,8 @@ class AppSession(
                 connection,
                 "getCodingPlanResetStatus",
                 JSONObjectBuilder.build {
-                    set("preferredProviderId", CODING_PLAN_PROVIDER_ID)
-                    set("accountAccess", CODING_PLAN_ACCOUNT_ACCESS)
+                    set("preferredProviderId", chosenSource.providerId)
+                    set("accountAccess", chosenSource.accountAccess)
                 },
             )
         }.getOrNull()?.jsonValue?.objectValue
@@ -1454,10 +1462,11 @@ class AppSession(
      * 调用失败 → null；成功但无在期订阅条目 → 空 entitlements（UI 不渲染子块）。
      */
     private suspend fun fetchCodingPlanEntitlements(connection: ZCodeServerConnection): CodingPlanEntitlementInfo? {
+        val activeSource = resolvedCodingPlanSource
         val args = JSONObjectBuilder.build {
             set("includeSubscription", true)
-            set("preferredProviderId", CODING_PLAN_PROVIDER_ID)
-            set("accountAccess", CODING_PLAN_ACCOUNT_ACCESS)
+            set("preferredProviderId", activeSource.providerId)
+            set("accountAccess", activeSource.accountAccess)
             set("allowDisabledPreferredProvider", true)
             set("requirePreferredProvider", true)
             set("allowEnvApiKey", false)
@@ -1827,6 +1836,88 @@ class AppSession(
                 "planKind" to JSONValue.Str("individual-coding-plan"),
             ),
         )
+
+        fun buildCodingPlanCandidates(settings: Map<String, JSONValue>?): List<CodingPlanSourceTarget> {
+            val out = ArrayList<CodingPlanSourceTarget>()
+            val seen = HashSet<String>()
+            fun add(providerId: String, access: Map<String, JSONValue>) {
+                val key = "$providerId|${access["family"]?.stringValue.orEmpty()}|${access["planKind"]?.stringValue.orEmpty()}|" +
+                    "${access["productId"]?.stringValue.orEmpty()}|${access["organizationId"]?.stringValue.orEmpty()}|" +
+                    "${access["projectId"]?.stringValue.orEmpty()}"
+                if (seen.add(key)) out.add(CodingPlanSourceTarget(providerId, JSONValue.Obj(access)))
+            }
+            val preferred = if (settings?.get("providerFamilyDomain")?.stringValue?.lowercase() == "bigmodel") {
+                "bigmodel"
+            } else {
+                "zai"
+            }
+            val families = if (preferred == "bigmodel") listOf("bigmodel", "zai") else listOf("zai", "bigmodel")
+            val selections = settings?.get("providerFamilyConnectionSelections")?.objectValue
+            for (family in families) {
+                val sel = selections?.get(family)?.objectValue ?: continue
+                when (sel["kind"]?.stringValue) {
+                    "team-coding-plan" -> {
+                        val access = LinkedHashMap<String, JSONValue>()
+                        access["type"] = JSONValue.Str("zhipu-account")
+                        access["family"] = JSONValue.Str(family)
+                        access["planKind"] = JSONValue.Str("team-coding-plan")
+                        sel["productId"]?.stringValue?.takeIf { it.isNotEmpty() }?.let { access["productId"] = JSONValue.Str(it) }
+                        sel["organizationId"]?.stringValue?.takeIf { it.isNotEmpty() }?.let { access["organizationId"] = JSONValue.Str(it) }
+                        sel["projectId"]?.stringValue?.takeIf { it.isNotEmpty() }?.let { access["projectId"] = JSONValue.Str(it) }
+                        add("account:$family-team-coding-plan", access)
+                    }
+                    "start-plan" -> add(
+                        "account:$family-start-plan",
+                        mapOf(
+                            "type" to JSONValue.Str("zhipu-account"),
+                            "family" to JSONValue.Str(family),
+                            "planKind" to JSONValue.Str("start-plan"),
+                        ),
+                    )
+                    "individual-coding-plan" -> add(
+                        "account:$family-individual-coding-plan",
+                        mapOf(
+                            "type" to JSONValue.Str("zhipu-account"),
+                            "family" to JSONValue.Str(family),
+                            "planKind" to JSONValue.Str("individual-coding-plan"),
+                        ),
+                    )
+                }
+            }
+            for (family in families) {
+                add(
+                    "account:$family-individual-coding-plan",
+                    mapOf(
+                        "type" to JSONValue.Str("zhipu-account"),
+                        "family" to JSONValue.Str(family),
+                        "planKind" to JSONValue.Str("individual-coding-plan"),
+                    ),
+                )
+                add(
+                    "account:$family-start-plan",
+                    mapOf(
+                        "type" to JSONValue.Str("zhipu-account"),
+                        "family" to JSONValue.Str(family),
+                        "planKind" to JSONValue.Str("start-plan"),
+                    ),
+                )
+            }
+            return out
+        }
+
+        fun isSameCodingPlanLimitCategory(limitType: String, queryType: String): Boolean {
+            val lhs = limitType.uppercase()
+            val rhs = queryType.uppercase()
+            if (lhs == rhs) return true
+            val tokenTypes = setOf("TOKENS_LIMIT", "CREDIT_LIMIT")
+            return lhs in tokenTypes && rhs in tokenTypes
+        }
+
+        fun codingPlanRemainingPercent(dict: Map<String, JSONValue>?): Double? {
+            val pct = dict?.get("percentage")?.doubleValue ?: return null
+            if (!pct.isFinite()) return null
+            return (100.0 - pct).coerceIn(0.0, 100.0)
+        }
 
         /** 重置卡 resetType 词表（web 端 FIVE_HOUR|WEEK；iOS :1035-1038 直译）。 */
         enum class CodingPlanResetType(val rawValue: String) {

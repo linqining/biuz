@@ -347,17 +347,19 @@ class SessionMergeTable {
         if (items.isEmpty()) {
             return BootstrapMergeStats(0, 0, mutex.withLock { sessions.size }, 0)
         }
-        // 留存量（快照/新行后重放，防归属被 sessions-index 快照冲掉）
-        retainedBootstrapItems = items
         val wsSeen = HashSet<String>()
         for (item in items) {
             item.objectValue?.get("workspacePath")?.stringValue?.let { wsSeen.add(it) }
         }
-        val merged = mutex.withLock { mergeBootstrapRowsLocked(items) }
+        val (merged, totalSessions) = mutex.withLock {
+            // 留存量（快照/新行后重放，锁内写入防并发竞态）
+            retainedBootstrapItems = items.toList()
+            mergeBootstrapRowsLocked(items) to sessions.size
+        }
         val stats = BootstrapMergeStats(
             rows = items.size,
             merged = merged,
-            totalSessions = mutex.withLock { sessions.size },
+            totalSessions = totalSessions,
             distinctWorkspaces = wsSeen.size,
         )
         diagListener?.invoke(
@@ -401,20 +403,31 @@ class SessionMergeTable {
         items: List<JSONValue>,
         titleOverriddenIds: Set<String> = emptySet(),
     ): Pair<Int, Int> {
-        // 留存本轮行（快照/listSessions 兜底整表替换后重放——快照只覆盖当前 workspace
-        // topic，不留存则 host 回填的跨区行随每次快照丢失；mergeBootstrapTasks 同纪律）
-        if (items.isNotEmpty()) {
-            retainedTaskIndexItems = items
-            retainedTitleOverriddenIds = titleOverriddenIds
-        }
-        var merged = 0
-        var backfilled = 0
         val workspacesSeen = HashSet<String>()
-        // 批内去重（键级插入序 = 首见序；严格新 updatedAt 才顶替，平手保首个）
+        val deduped = dedupeTaskIndexItems(items, workspacesSeen)
+        val result = mutex.withLock {
+            if (items.isNotEmpty()) {
+                retainedTaskIndexItems = items.toList()
+                retainedTitleOverriddenIds = titleOverriddenIds.toSet()
+            }
+            mergeDedupedTaskIndexRowsLocked(deduped, titleOverriddenIds)
+        }
+        if (workspacesSeen.isNotEmpty()) {
+            diagListener?.invoke(
+                "diag.tasks.merge.workspaces",
+                workspacesSeen.sorted().joinToString(","),
+            )
+        }
+        return result
+    }
+
+    private fun dedupeTaskIndexItems(
+        items: List<JSONValue>,
+        workspacesSeen: MutableSet<String>? = null,
+    ): LinkedHashMap<String, SessionSummary> {
         val deduped = LinkedHashMap<String, SessionSummary>()
         for (item in items) {
             var dict = item.objectValue ?: continue
-            // 任务行主键是 taskId；统一成 sessions-index 的 sessionId 口径（iOS :536-539）
             if (dict["sessionId"] == null) {
                 val taskId = dict["taskId"]?.stringValue
                 if (taskId != null) {
@@ -423,7 +436,7 @@ class SessionMergeTable {
                     dict = patched
                 }
             }
-            dict["workspacePath"]?.stringValue?.let { workspacesSeen.add(it) }
+            dict["workspacePath"]?.stringValue?.let { workspacesSeen?.add(it) }
             val summary = SessionSummaryParser.parse(JSONValue.Obj(dict)) ?: continue
             val previous = deduped[summary.sessionId]
             if (previous == null) {
@@ -436,50 +449,45 @@ class SessionMergeTable {
                 }
             }
         }
-        mutex.withLock {
-            for ((_, summary) in deduped) {
-                val existing = sessions[summary.sessionId]
-                if (existing == null) {
-                    sessions[summary.sessionId] = summary
-                    merged += 1
-                    continue
-                }
-                var updated = existing
-                // 标题回填：让位本地改名 override；空标题/同值不写（iOS :563-567）
-                if (summary.sessionId !in titleOverriddenIds &&
-                    summary.title.isNotEmpty() &&
-                    summary.title != existing.title
-                ) {
-                    updated = updated.copy(title = summary.title)
-                    backfilled += 1
-                }
-                // 归属纠正（乙-6① 2026-11-23 修订「更新者赢」；iOS :568-570 同向）：
-                // 只在既有归属缺失或本行严格更新时覆盖（KDoc 详述幽灵行防翻面）
-                val ws = summary.workspacePath
-                if (!ws.isNullOrEmpty()) {
-                    val incomingAt = summary.lastActivityAt ?: Long.MIN_VALUE
-                    val existingAt = existing.lastActivityAt ?: Long.MIN_VALUE
-                    if (updated.workspacePath.isNullOrEmpty() || incomingAt > existingAt) {
-                        updated = updated.copy(workspacePath = ws)
-                    }
-                }
-                // task-index 是 status 权威源：行携带即覆盖（含 running→completed
-                // 收口推进；缺席不动——不剥掉既有值）（iOS :571-575）
-                if (summary.taskStatus != null) {
-                    updated = updated.copy(taskStatus = summary.taskStatus)
-                }
-                // 活跃时间仅缺值时补（iOS :576-578）
-                if (updated.lastActivityAt == null) {
-                    updated = updated.copy(lastActivityAt = summary.lastActivityAt)
-                }
-                sessions[summary.sessionId] = updated
+        return deduped
+    }
+
+    private fun mergeDedupedTaskIndexRowsLocked(
+        deduped: Map<String, SessionSummary>,
+        titleOverriddenIds: Set<String>,
+    ): Pair<Int, Int> {
+        var merged = 0
+        var backfilled = 0
+        for ((_, summary) in deduped) {
+            val existing = sessions[summary.sessionId]
+            if (existing == null) {
+                sessions[summary.sessionId] = summary
+                merged += 1
+                continue
             }
-        }
-        if (workspacesSeen.isNotEmpty()) {
-            diagListener?.invoke(
-                "diag.tasks.merge.workspaces",
-                workspacesSeen.sorted().joinToString(","),
-            )
+            var updated = existing
+            if (summary.sessionId !in titleOverriddenIds &&
+                summary.title.isNotEmpty() &&
+                summary.title != existing.title
+            ) {
+                updated = updated.copy(title = summary.title)
+                backfilled += 1
+            }
+            val ws = summary.workspacePath
+            if (!ws.isNullOrEmpty()) {
+                val incomingAt = summary.lastActivityAt ?: Long.MIN_VALUE
+                val existingAt = existing.lastActivityAt ?: Long.MIN_VALUE
+                if (updated.workspacePath.isNullOrEmpty() || incomingAt > existingAt) {
+                    updated = updated.copy(workspacePath = ws)
+                }
+            }
+            if (summary.taskStatus != null) {
+                updated = updated.copy(taskStatus = summary.taskStatus)
+            }
+            if (updated.lastActivityAt == null) {
+                updated = updated.copy(lastActivityAt = summary.lastActivityAt)
+            }
+            sessions[summary.sessionId] = updated
         }
         return merged to backfilled
     }
@@ -487,42 +495,37 @@ class SessionMergeTable {
     // MARK: sessions-index 快照/增量（iOS :814-858 直译）
 
     /**
-     * 快照整表替换（键级整体替换，A10）。sessions-index 行不携 status：整行替换前
-     * 保住 task-index 已回填的状态（丢掉则运行行在两源交替推送间闪断）（iOS :845-858）。
+     * 快照整表替换（键级整体替换，A10；M10 原子锁内完成整表替换 + 留存行重放 +
+     * 外区活性 overlay 重放，消除释锁瞬间的跨区行撕裂闪空）。
      */
     suspend fun applySessionsSnapshot(snapshot: JSONValue) {
         val dict = snapshot.objectValue ?: return
-        val previous = mutex.withLock { sessions.toMap() }
-        val next = LinkedHashMap<String, SessionSummary>()
-        for (item in dict["sessions"]?.arrayValue ?: emptyList()) {
-            var summary = SessionSummaryParser.parse(item) ?: continue
-            if (summary.taskStatus == null) {
-                summary = summary.copy(taskStatus = previous[summary.sessionId]?.taskStatus)
-            }
-            // 归属跨快照保全：行 schema 无 workspacePath（只有 workspaceId），整表替换时
-            // 沿用既有归属（bootstrap/listTaskList 已回填），否则列表分组随每次快照丢失。
-            if (summary.workspacePath.isNullOrEmpty()) {
-                summary = summary.copy(workspacePath = previous[summary.sessionId]?.workspacePath)
-            }
-            next[summary.sessionId] = summary
-        }
+        val parsed = (dict["sessions"]?.arrayValue ?: emptyList()).mapNotNull { SessionSummaryParser.parse(it) }
         mutex.withLock {
+            val previous = sessions.toMap()
+            val next = LinkedHashMap<String, SessionSummary>()
+            for (raw in parsed) {
+                var summary = raw
+                if (summary.taskStatus == null) {
+                    summary = summary.copy(taskStatus = previous[summary.sessionId]?.taskStatus)
+                }
+                if (summary.workspacePath.isNullOrEmpty()) {
+                    summary = summary.copy(workspacePath = previous[summary.sessionId]?.workspacePath)
+                }
+                next[summary.sessionId] = summary
+            }
             sessions.clear()
             sessions.putAll(next)
             lastCurrentScopeSnapshotIds = next.keys.toSet()
-            // bootstrap 留存行重放（补齐本快照未覆盖/新到行的项目归属与状态）
             if (retainedBootstrapItems.isNotEmpty()) {
                 mergeBootstrapRowsLocked(retainedBootstrapItems)
             }
+            if (retainedTaskIndexItems.isNotEmpty()) {
+                val deduped = dedupeTaskIndexItems(retainedTaskIndexItems)
+                mergeDedupedTaskIndexRowsLocked(deduped, retainedTitleOverriddenIds)
+            }
+            replayForeignOverlayLocked()
         }
-        // 跨区行重放（快照只覆盖当前 workspace topic；字段级回填语义，见
-        // retainedTaskIndexItems——否则 host 回填的跨区行被 clear 清掉）
-        if (retainedTaskIndexItems.isNotEmpty()) {
-            mergeTaskIndexRows(retainedTaskIndexItems, titleOverriddenIds = retainedTitleOverriddenIds)
-        }
-        // 跨区 sessions-index 活性重放（快照整表替换会把外区行的实时 phase/
-        // hasBackgroundWork 一并清掉——转圈随连接区快照闪断；overlay 重放同规）
-        replayForeignOverlay()
     }
 
     // MARK: 跨工作区 sessions-index 帧（字段级刷新，不建行——web 左表 join 纪律）
@@ -604,48 +607,47 @@ class SessionMergeTable {
         return applied
     }
 
-    /** 快照/兜底整表替换后重放外区实时活性（只刷既有行；行尚未回填则等下轮）。 */
-    private suspend fun replayForeignOverlay() {
-        val (overlay, snapshotIds) = mutex.withLock {
-            foreignOverlay.values.toList() to lastCurrentScopeSnapshotIds
-        }
-        for (summary in overlay) {
+    /** 快照/兜底整表替换后重放外区实时活性（锁内原子执行，调用方持锁）。 */
+    private fun replayForeignOverlayLocked() {
+        val snapshotIds = lastCurrentScopeSnapshotIds
+        for (summary in foreignOverlay.values) {
             if (summary.sessionId in snapshotIds) continue // 连接区快照权威，不反盖（幽灵行防线）
-            applyForeignSummaryRow(summary)
+            applyForeignSummaryRowLocked(summary)
         }
     }
 
     /** 已解析行变体（[applyForeignRow] 与 overlay 重放共用同一刷新语义）。 */
-    private suspend fun applyForeignSummaryRow(summary: SessionSummary): Boolean {
-        mutex.withLock {
-            val existing = sessions[summary.sessionId] ?: return false
-            // 幽灵行防线：连接区快照覆盖的 id 权威在连接区流（整行替换）；外区帧对同
-            // id 只能是乙-6 历史幽灵行，帧时即跳过（不反盖实时 phase/活性）
-            if (summary.sessionId in lastCurrentScopeSnapshotIds) return false
-            var updated = existing.copy(
-                phase = summary.phase,
-                phaseExplicit = true,
-                hasBackgroundWork = summary.hasBackgroundWork,
-                pendingPermissionCount = summary.pendingPermissionCount,
-                pendingUserInputCount = summary.pendingUserInputCount,
-                pendingInteractionId = summary.pendingInteractionId,
-                pendingInteractionKind = summary.pendingInteractionKind,
-                pendingInteractionDeadline = summary.pendingInteractionDeadline,
-                pendingInteractionVisibleAt = summary.pendingInteractionVisibleAt,
-                pendingInteractionSnoozedAt = summary.pendingInteractionSnoozedAt,
-            )
-            val incomingAt = summary.lastActivityAt
-            val currentAt = updated.lastActivityAt
-            if (incomingAt != null && (currentAt == null || incomingAt > currentAt)) {
-                updated = updated.copy(lastActivityAt = incomingAt)
-            }
-            if (!summary.lastAssistantPreview.isNullOrEmpty() &&
-                summary.lastAssistantPreview != existing.lastAssistantPreview
-            ) {
-                updated = updated.copy(lastAssistantPreview = summary.lastAssistantPreview)
-            }
-            sessions[summary.sessionId] = updated
+    private suspend fun applyForeignSummaryRow(summary: SessionSummary): Boolean =
+        mutex.withLock { applyForeignSummaryRowLocked(summary) }
+
+    private fun applyForeignSummaryRowLocked(summary: SessionSummary): Boolean {
+        val existing = sessions[summary.sessionId] ?: return false
+        // 幽灵行防线：连接区快照覆盖的 id 权威在连接区流（整行替换）；外区帧对同
+        // id 只能是乙-6 历史幽灵行，帧时即跳过（不反盖实时 phase/活性）
+        if (summary.sessionId in lastCurrentScopeSnapshotIds) return false
+        var updated = existing.copy(
+            phase = summary.phase,
+            phaseExplicit = true,
+            hasBackgroundWork = summary.hasBackgroundWork,
+            pendingPermissionCount = summary.pendingPermissionCount,
+            pendingUserInputCount = summary.pendingUserInputCount,
+            pendingInteractionId = summary.pendingInteractionId,
+            pendingInteractionKind = summary.pendingInteractionKind,
+            pendingInteractionDeadline = summary.pendingInteractionDeadline,
+            pendingInteractionVisibleAt = summary.pendingInteractionVisibleAt,
+            pendingInteractionSnoozedAt = summary.pendingInteractionSnoozedAt,
+        )
+        val incomingAt = summary.lastActivityAt
+        val currentAt = updated.lastActivityAt
+        if (incomingAt != null && (currentAt == null || incomingAt > currentAt)) {
+            updated = updated.copy(lastActivityAt = incomingAt)
         }
+        if (!summary.lastAssistantPreview.isNullOrEmpty() &&
+            summary.lastAssistantPreview != existing.lastAssistantPreview
+        ) {
+            updated = updated.copy(lastAssistantPreview = summary.lastAssistantPreview)
+        }
+        sessions[summary.sessionId] = updated
         return true
     }
 
@@ -701,14 +703,15 @@ class SessionMergeTable {
             sessions.clear()
             sessions.putAll(next)
             lastCurrentScopeSnapshotIds = next.keys.toSet()
+            if (retainedBootstrapItems.isNotEmpty()) {
+                mergeBootstrapRowsLocked(retainedBootstrapItems)
+            }
+            if (retainedTaskIndexItems.isNotEmpty()) {
+                val deduped = dedupeTaskIndexItems(retainedTaskIndexItems)
+                mergeDedupedTaskIndexRowsLocked(deduped, retainedTitleOverriddenIds)
+            }
+            replayForeignOverlayLocked()
         }
-        // 兜底读同样只覆盖当前 workspace（listSessions 按 workspacePath 界定范围）：
-        // 跨区行重放（applySessionsSnapshot 同口径）
-        if (retainedTaskIndexItems.isNotEmpty()) {
-            mergeTaskIndexRows(retainedTaskIndexItems, titleOverriddenIds = retainedTitleOverriddenIds)
-        }
-        // 外区实时活性重放（整表替换同样清掉外区行的 phase/后台工作——转圈不闪断）
-        replayForeignOverlay()
         return true
     }
 

@@ -320,9 +320,55 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         var goalStatus: String?
     }
 
+    /// 帧入队 FIFO 路由（M7：替代非结构化 `Task { await ... }` 乱序派发，保证同一 topic 下
+    /// 快照与连续 delta 严格按线缆到达序进入 actor）。
+    enum IncomingFrame: Sendable {
+        case conversation(String, V4TopicFrame)
+        case sessionsIndex(V4TopicFrame)
+        case foreignSessionsIndex(String, V4TopicFrame)
+    }
+
+    private let frameQueueContinuation: AsyncStream<IncomingFrame>.Continuation
+
+    /// 附件预览实例级缓存（M10：actor 隔离 + 换服/重连随 Store 重建自动清空，消除 static var 数据竞争）
+    var attachmentPreviewCache: [String: AttachmentPreview] = [:]
+    var attachmentPreviewCacheOrder: [String] = []
+    /// M7：每会话单飞订阅任务 + 世代号（防并发订阅泄漏句柄及迟到回执覆写新世代）
+    var inFlightConversationSubscriptions: [String: Task<Void, Never>] = [:]
+    var conversationSubscriptionGeneration: [String: Int] = [:]
+    /// M8：每会话单飞向上翻页任务（防滚动抖动并发打重游标）
+    var inFlightLoadOlder: [String: Task<Bool, Never>] = [:]
+
     init(connection: ZCodeServerConnection, workspace: ServerWorkspaceInfo) {
         self.connection = connection
         self.workspace = workspace
+        let (stream, continuation) = AsyncStream<IncomingFrame>.makeStream()
+        self.frameQueueContinuation = continuation
+        Task { [weak self] in
+            for await item in stream {
+                guard let self else { break }
+                await self.dispatchQueuedFrame(item)
+            }
+        }
+    }
+
+    deinit {
+        frameQueueContinuation.finish()
+    }
+
+    nonisolated func enqueueFrame(_ item: IncomingFrame) {
+        frameQueueContinuation.yield(item)
+    }
+
+    private func dispatchQueuedFrame(_ item: IncomingFrame) async {
+        switch item {
+        case .conversation(let conversationID, let frame):
+            await routeConversationFrame(conversationID, frame: frame)
+        case .sessionsIndex(let frame):
+            handleSessionsIndexFrame(frame)
+        case .foreignSessionsIndex(let topicKey, let frame):
+            handleForeignSessionsIndexFrame(topicKey, frame)
+        }
     }
 
     // MARK: 跨扩展共享状态（从子域切分上提）
@@ -442,6 +488,8 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             all: allWorkspaces, bootstrap: bootstrapWorkspaces, current: workspace)
         var pinned: Set<String> = []
         var archived: Set<String> = []
+        var pinnedSucceeded = 0
+        var archivedSucceeded = 0
         var membershipRows: [JSONValue] = []
         // ① host-scope 专查优先（跨项目置顶/归档；与 timeline 同源口径）——逐区枚举只能覆盖
         // 桌面当前打开的 tabs，非当前项目的置顶/归档永远拿不到（与 Android 2026-11-24 同修）
@@ -459,10 +507,16 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
                     $0.objectValue?["taskId"]?.stringValue
                         ?? $0.objectValue?["sessionId"]?.stringValue
                 }
-                if isPinned { pinned.formUnion(ids) } else { archived.formUnion(ids) }
+                if isPinned {
+                    pinnedSucceeded += 1
+                    pinned.formUnion(ids)
+                } else {
+                    archivedSucceeded += 1
+                    archived.formUnion(ids)
+                }
             }
         }
-        await withTaskGroup(of: (Bool, [String], [JSONValue]).self) { group in
+        await withTaskGroup(of: (Bool, Bool, [String], [JSONValue]).self) { group in
             for scope in scopes {
                 let method = scope.pinned ? "listPinnedTasks" : "listArchivedTasks"
                 group.addTask { [connection] in
@@ -481,19 +535,27 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
                             $0.objectValue?["taskId"]?.stringValue
                                 ?? $0.objectValue?["sessionId"]?.stringValue
                         }
-                        return (scope.pinned, ids, items)
+                        return (scope.pinned, true, ids, items)
                     } catch {
-                        return (scope.pinned, [], []) // 单区失败跳过（web 同构）
+                        return (scope.pinned, false, [], []) // 单区失败跳过（web 同构）
                     }
                 }
             }
-            for await (isPinned, ids, items) in group {
+            for await (isPinned, ok, ids, items) in group {
+                guard ok else { continue }
                 membershipRows.append(contentsOf: items)
-                if isPinned { pinned.formUnion(ids) } else { archived.formUnion(ids) }
+                if isPinned {
+                    pinnedSucceeded += 1
+                    pinned.formUnion(ids)
+                } else {
+                    archivedSucceeded += 1
+                    archived.formUnion(ids)
+                }
             }
         }
-        pinnedTaskIds = pinned
-        archivedTaskIds = archived
+        // M10：仅在对应集合至少有一次 RPC 成功时才覆盖，全区瞬断保留上次成功集合不清空
+        if pinnedSucceeded > 0 { pinnedTaskIds = pinned }
+        if archivedSucceeded > 0 { archivedTaskIds = archived }
         // 行注入 + 留存（整批替换语义：本轮重新拉全量 membership，旧行已被本轮覆盖；
         // 全空 = 本轮拉取全失败，保旧留存不倒退）
         mergeMembershipIndexRows(membershipRows)
@@ -644,10 +706,9 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             if topicKey == currentKey { continue } // 连接区建行面由自有订阅承载（快照整行替换）
             guard foreignSessionsIndexSubscriptions[topicKey] == nil else { continue }
             let topic = "sessions-index/\(topicKey)"
-            // §5-3：帧 handler 先于订阅注册
+            // §5-3：帧 handler 先于订阅注册（M7：FIFO 队列保序进入 actor）
             await connection?.setFrameHandler(topic: topic) { [weak self] frame in
-                guard let self else { return }
-                Task { await self.handleForeignSessionsIndexFrame(topicKey, frame) }
+                self?.enqueueFrame(.foreignSessionsIndex(topicKey, frame))
             }
             let topicKeyForDrop = topicKey
             await connection?.setFrameDropHandler(key: "sessions/\(topicKeyForDrop)") { [weak self] in
@@ -696,15 +757,28 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         }
     }
 
-    /// 跨区流帧应用：水位记账 + 快照/增量进会话表（字段级刷新，不建行）+ 列表替换。
+    /// 跨区流帧应用：subscriptionId/水位校验 + 快照/增量进会话表（字段级刷新，不建行）+ 列表替换。
     func handleForeignSessionsIndexFrame(_ topicKey: String, _ frame: V4TopicFrame) {
-        guard foreignSessionsIndexSubscriptions[topicKey] != nil else { return }
-        var sub = foreignSessionsIndexSubscriptions[topicKey]!
-        if let snapshot = frame.snapshot {
-            sub.watermarkLogEpoch = snapshot.objectValue?["logEpoch"]?.stringValue
-                ?? sub.watermarkLogEpoch
+        guard var sub = foreignSessionsIndexSubscriptions[topicKey] else { return }
+        if let knownSubId = sub.subscriptionId,
+           !frame.subscriptionId.isEmpty, frame.subscriptionId != knownSubId {
+            return
         }
-        sub.watermarkSeq = frame.toSeq
+        if frame.snapshot == nil, sub.watermarkLogEpoch != nil {
+            if frame.toSeq <= sub.watermarkSeq { return }
+            if frame.fromSeq != sub.watermarkSeq && frame.fromSeq != 0 {
+                Task { await self.resyncForeignSessionsIndex(topicKey) }
+                return
+            }
+        }
+        let previousEpoch = sub.watermarkLogEpoch
+        let nextEpoch = frame.snapshot?.objectValue?["logEpoch"]?.stringValue ?? previousEpoch
+        if let nextEpoch, let previousEpoch, nextEpoch == previousEpoch {
+            sub.watermarkSeq = max(frame.toSeq, sub.watermarkSeq)
+        } else {
+            sub.watermarkSeq = frame.toSeq
+        }
+        sub.watermarkLogEpoch = nextEpoch
         foreignSessionsIndexSubscriptions[topicKey] = sub
         if let snapshot = frame.snapshot {
             applyForeignSessionsSnapshot(snapshot)
@@ -933,34 +1007,48 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         var rows: [String: [Int: RowRecord]]
         var messages: [String: [ChatMessage]]
         var snapshotState: [String: JSONValue]
-        var conversationStateRevisions: [String: Int]
         var allWorkspaces: [ServerWorkspaceInfo]
         var bootstrapTasksJSON: JSONValue?
     }
 
     /// 导出缓存（旧 store 实例上调用）：重连同工作区重建 Store 时行/消息投影与
-    /// 会话合并表不丢——重连后首开命中缓存即渲染，不等订阅与全量拉取
+    /// 会话合并表不丢——重连后首开命中缓存即渲染，不等订阅与全量拉取。
+    /// M6：故意不导出 conversationStateRevisions（无对应 logEpoch 水位时迁移旧 revision
+    /// 会令 ensureStateRevision 误判已就绪并触发本地 CAS 拒发）。
     func exportCaches() -> ExportedCaches {
         ExportedCaches(
             sessions: sessions, rows: rows, messages: messages,
             snapshotState: snapshotState,
-            conversationStateRevisions: conversationStateRevisions,
             allWorkspaces: allWorkspaces,
             bootstrapTasksJSON: bootstrapTasksJSON)
     }
 
-    /// 采纳缓存（新 store 实例上调用）。订阅簿记（subscriptionIds/subscriptions）
-    /// 有意不迁移：subscriptionId 属于旧连接，重新订阅拿新 id；重订阅快照按 rowId
-    /// 字典键级合并去重（旧行保留、尾部窗口照常覆盖），与 web 冷/热判定同构。
-    /// loadFailures 亦不迁移（重连=新一次加载尝试）
+    /// 采纳缓存（新 store 实例上调用，M6 仅补缺不覆新）：
+    /// - 订阅簿记与 conversationStateRevisions 均不迁移（新连接需重订阅拿新水位与 revision）；
+    /// - 所有已采纳行缓存会话记入 fullResyncSnapshotsPending，保证重连后首帧权威快照整表替换
+    ///   旧行（不残留断连期间已被删除/rewind 的幽灵行）。
     func adoptCaches(_ caches: ExportedCaches) {
-        sessions = caches.sessions
-        rows = caches.rows
-        messages = caches.messages
-        snapshotState = caches.snapshotState
-        conversationStateRevisions = caches.conversationStateRevisions
-        allWorkspaces = caches.allWorkspaces
-        bootstrapTasksJSON = caches.bootstrapTasksJSON
+        for (id, summary) in caches.sessions where sessions[id] == nil {
+            sessions[id] = summary
+        }
+        for (id, table) in caches.rows where rows[id] == nil {
+            rows[id] = table
+            if !table.isEmpty {
+                fullResyncSnapshotsPending.insert(id)
+            }
+        }
+        for (id, list) in caches.messages where messages[id] == nil {
+            messages[id] = list
+        }
+        for (id, state) in caches.snapshotState where snapshotState[id] == nil {
+            snapshotState[id] = state
+        }
+        if allWorkspaces.isEmpty {
+            allWorkspaces = caches.allWorkspaces
+        }
+        if bootstrapTasksJSON == nil {
+            bootstrapTasksJSON = caches.bootstrapTasksJSON
+        }
     }
 
     var allWorkspaces: [ServerWorkspaceInfo] = [] {
@@ -1272,10 +1360,9 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
                 }
                 builder.set("runtimePolicy", "existing-only")
             }
-            // handler 先于订阅注册：中继桥快照帧在 subscribe 回执前即推，
-            // routeFrame 对未注册 topic 的帧会丢弃（workspace-config 的 replay 机制同一动因）
+            // handler 先于订阅注册（M7：FIFO 队列保序进入 actor）
             await connection.setFrameHandler(topic: topic) { [weak self] frame in
-                Task { await self?.handleSessionsIndexFrame(frame) }
+                self?.enqueueFrame(.sessionsIndex(frame))
             }
             await connection.setFrameDropHandler(key: "sessions") { [weak self] in
                 guard let self else { return }
@@ -1385,10 +1472,26 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     }
 
     func handleSessionsIndexFrame(_ frame: V4TopicFrame) {
-        sessionsIndexWatermark.seq = frame.toSeq
+        if let knownSubId = sessionsIndexSubscriptionId,
+           !frame.subscriptionId.isEmpty, frame.subscriptionId != knownSubId {
+            return
+        }
+        if frame.snapshot == nil, sessionsIndexWatermark.logEpoch != nil {
+            if frame.toSeq <= sessionsIndexWatermark.seq { return }
+            if frame.fromSeq != sessionsIndexWatermark.seq && frame.fromSeq != 0 {
+                Task { await self.resyncSessionsIndex() }
+                return
+            }
+        }
+        let previousEpoch = sessionsIndexWatermark.logEpoch
+        let nextEpoch = frame.snapshot?.objectValue?["logEpoch"]?.stringValue ?? previousEpoch
+        if let nextEpoch, let previousEpoch, nextEpoch == previousEpoch {
+            sessionsIndexWatermark.seq = max(frame.toSeq, sessionsIndexWatermark.seq)
+        } else {
+            sessionsIndexWatermark.seq = frame.toSeq
+        }
+        sessionsIndexWatermark.logEpoch = nextEpoch
         if let snapshot = frame.snapshot {
-            sessionsIndexWatermark.logEpoch = snapshot.objectValue?["logEpoch"]?.stringValue
-                ?? sessionsIndexWatermark.logEpoch
             applySessionsSnapshot(snapshot)
         }
         for delta in frame.deltas {

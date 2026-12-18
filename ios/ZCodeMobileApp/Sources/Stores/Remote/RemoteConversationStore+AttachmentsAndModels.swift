@@ -38,12 +38,10 @@ extension RemoteConversationStore {
     /// （`zcode-artifact://…/tool-result-<uuid>`），同一 ref 内容不变，可安全长期缓存。
     /// 上限 60 项（LRU 淘汰；单张最大 ~30MB 上限下取 60 是内存与命中率的折中）。
     static let attachmentPreviewCacheLimit = 60
-    static var attachmentPreviewCache: [String: AttachmentPreview] = [:]
-    static var attachmentPreviewCacheOrder: [String] = []
 
-    static func cachedPreview(_ key: String) -> AttachmentPreview? {
+    func cachedPreview(_ key: String) -> AttachmentPreview? {
         guard let hit = attachmentPreviewCache[key] else { return nil }
-        // LRU 提权
+        // LRU 提权（actor 隔离实例态，换服/重连随 Store 重建自动清空）
         if let idx = attachmentPreviewCacheOrder.firstIndex(of: key) {
             attachmentPreviewCacheOrder.remove(at: idx)
             attachmentPreviewCacheOrder.append(key)
@@ -51,11 +49,11 @@ extension RemoteConversationStore {
         return hit
     }
 
-    static func storePreview(_ key: String, _ value: AttachmentPreview) {
+    func storePreview(_ key: String, _ value: AttachmentPreview) {
         attachmentPreviewCache[key] = value
         attachmentPreviewCacheOrder.removeAll { $0 == key }
         attachmentPreviewCacheOrder.append(key)
-        while attachmentPreviewCacheOrder.count > attachmentPreviewCacheLimit {
+        while attachmentPreviewCacheOrder.count > Self.attachmentPreviewCacheLimit {
             let evicted = attachmentPreviewCacheOrder.removeFirst()
             attachmentPreviewCache.removeValue(forKey: evicted)
         }
@@ -64,15 +62,15 @@ extension RemoteConversationStore {
     func attachmentPreview(sessionID: String, ref: String) async -> AttachmentPreview? {
         // 命中缓存直接返回（同一会话反复进出、列表滚动重挂都不再发 RPC）
         let cacheKey = "\(sessionID)|\(ref)"
-        if let hit = Self.cachedPreview(cacheKey) { return hit }
+        if let hit = cachedPreview(cacheKey) { return hit }
         // 中继瞬断（Reconnecting）会打断分块读：首败退避 1.2s 重试一次
         if let first = await attachmentPreviewOnce(sessionID: sessionID, ref: ref) {
-            Self.storePreview(cacheKey, first)
+            storePreview(cacheKey, first)
             return first
         }
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         let retried = await attachmentPreviewOnce(sessionID: sessionID, ref: ref)
-        if let retried { Self.storePreview(cacheKey, retried) }
+        if let retried { storePreview(cacheKey, retried) }
         return retried
     }
 

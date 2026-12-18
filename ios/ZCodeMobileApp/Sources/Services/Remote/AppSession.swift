@@ -575,7 +575,7 @@ final class AppSession {
         }
         switch result {
         case .success(let info):
-            finishConnected(server: server, info: info)
+            await finishConnected(server: server, info: info)
             // 诊断探针（-ZCodeDiagQueueCASProbe new）：PTY 受限期间队列 CAS/模型选择
             // schema 的活体验证入口——连接就绪后一次性运行，ack 落 diag.qcas.N；
             // （-ZCodeDiagStopProbe new）stop 命令信封活体验证，ack 落 diag.stop.N
@@ -621,10 +621,10 @@ final class AppSession {
 
     /// 连接成功的统一落点（首连/手动重连/自动重连共用）：装配 Store → connected →
     /// 收起登录/连接流程 → 更新注册表。
-    private func finishConnected(server: ServerConfig, info: ServerRemoteInfo) {
+    private func finishConnected(server: ServerConfig, info: ServerRemoteInfo) async {
         cancelAutoReconnect()
         // 先装配 Store 再切 mode（装配完成后 UI 才切换数据源）
-        assembleRemoteStores(info: info, workspace: connection.workspace)
+        await assembleRemoteStores(info: info, workspace: connection.workspace)
         mode = .connected(server)
         // 008 版本守卫：链接声明 vs 实际桌面版本（web webRemoteControlVersion 同口径）
         versionMismatch = VersionGuard.mismatch(
@@ -655,11 +655,17 @@ final class AppSession {
             return
         }
         desktopOAuthInfo = await Self.fetchDesktopOAuthInfo(connection: connection)
-        codingPlanUsage = await Self.fetchCodingPlanUsage(connection: connection)
+        let usageOutcome = await Self.fetchCodingPlanUsage(connection: connection)
+        if let resolved = usageOutcome.source {
+            resolvedCodingPlanSource = resolved
+        }
+        codingPlanUsage = usageOutcome.usage
         appUsageSnapshot = await Self.fetchAppUsageSnapshot(connection: connection)
         // 权益快照顺读链末位（usage-stats 对并发快照请求拒绝——见 usageStatsCall 注释，
         // 与上方两读保持串行，不 async let）
-        codingPlanEntitlements = await Self.fetchCodingPlanEntitlements(connection: connection)
+        codingPlanEntitlements = await Self.fetchCodingPlanEntitlements(
+            connection: connection,
+            source: resolvedCodingPlanSource)
         mergeMcpQuotaWindow()
         await probeRemoteControlBootstrap()
     }
@@ -689,8 +695,10 @@ final class AppSession {
             unit: d["currentValue"] != nil ? String(localized: "条") : nil,
             percentUsed: nil,
             resetsAtText: nil)
-        if let pct = d["percentage"]?.doubleValue {
-            window.percentUsed = max(0, min(100, pct * 100))
+        // 【实证·上游仓 codingPlanQuotaPresentation.ts:61-82】：mcpQuota.aggregate 同为 UsageQuotaLimit，
+        // percentage 为 0–100 已用百分数，不得再 ×100
+        if let pct = d["percentage"]?.doubleValue, pct.isFinite {
+            window.percentUsed = max(0, min(100, pct))
         }
         if let nextReset = d["nextResetTime"]?.doubleValue, nextReset > 0 {
             window.resetsAtText = Self.shortFormatter.string(
@@ -704,7 +712,11 @@ final class AppSession {
     /// 失败不清既有缓存值（读面 last-good 纪律）。
     func refreshCodingPlanUsage() async {
         guard connection.isActive else { return }
-        codingPlanUsage = await Self.fetchCodingPlanUsage(connection: connection)
+        let outcome = await Self.fetchCodingPlanUsage(connection: connection)
+        if let resolved = outcome.source {
+            resolvedCodingPlanSource = resolved
+        }
+        codingPlanUsage = outcome.usage
         mergeMcpQuotaWindow()
     }
 
@@ -870,69 +882,158 @@ final class AppSession {
         }
     }
 
-    // MARK: usage-stats 个人 Coding Plan 统一参数（web bundle 取证 2026-10-06）
+    // MARK: usage-stats Coding Plan 动态源解析（F8 对齐上游 codingPlanUsageSources.ts & codingPlanQuotaPresentation.ts）
 
-    /// preferredProviderId 必须用注册表完整 id（「zai」短 id 匹配不到任何 provider，
-    /// 桌面端落到 bigmodel API-key 面 → no_bigmodel_api_key——§9.10 实证先例）
+    struct CodingPlanSourceTarget: Equatable {
+        let providerId: String
+        let accountAccess: JSONValue
+    }
+
     static let codingPlanProviderID = "account:zai-individual-coding-plan"
 
-    /// web 端 accountAccess 统一形状【实证·bundle 逆向】：所有 usage-stats 调用点恒传
-    /// `{type:'zhipu-account', family, planKind}`（换算函数 ET：access.accountType→family、
-    /// access.mode→planKind；family 由 provider id 推导——account:zai-* → 'zai'）。
-    /// 此前发注册表 access 形态 {accountType,mode,entitled}（bundle 另一 zod schema jb
-    /// 的形状）——当前桌面两种都收，按 web 对齐防未来收紧落错面（审查报告 L-2）。
     static let codingPlanAccountAccess: JSONValue = .object([
         "type": .string("zhipu-account"),
         "family": .string("zai"),
         "planKind": .string("individual-coding-plan"),
     ])
 
-    private static func fetchCodingPlanUsage(connection: ZCodeServerConnection) async -> CodingPlanUsageInfo? {
-        let accountAccess = Self.codingPlanAccountAccess
-        var usage = CodingPlanUsageInfo()
-        var builder = JSONObjectBuilder()
-        builder.set("range", "30d")
-        // preferredProviderId 完整 id 口径见 codingPlanProviderID 注释；web 端另带 timeZone
-        builder.set("preferredProviderId", Self.codingPlanProviderID)
-        builder.set("accountAccess", accountAccess)
-        builder.set("timeZone", TimeZone.current.identifier)
-        let snapshotResult: RPCValue?
-        do {
-            snapshotResult = try await usageStatsCall(connection, "getCodingPlanUsageSnapshot", builder.fields)
-        } catch {
-            // 失败不再静默（「桌面端未返回 Coding Plan 用量」的取证口）
-            if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
-                UserDefaults.standard.set(
-                    "err=\(String(describing: error).prefix(500))", forKey: "diag.usage.snapshot.error")
-                UserDefaults.standard.synchronize()
-            }
-            snapshotResult = nil
+    private var resolvedCodingPlanSource = CodingPlanSourceTarget(
+        providerId: AppSession.codingPlanProviderID,
+        accountAccess: AppSession.codingPlanAccountAccess)
+
+    var activeCodingPlanProviderID: String { resolvedCodingPlanSource.providerId }
+    var activeCodingPlanAccountAccess: JSONValue { resolvedCodingPlanSource.accountAccess }
+
+    static func buildCodingPlanCandidates(from settings: [String: JSONValue]?) -> [CodingPlanSourceTarget] {
+        var candidates: [CodingPlanSourceTarget] = []
+        var seenKeys: Set<String> = []
+        func append(_ providerId: String, _ access: [String: JSONValue]) {
+            let key = "\(providerId)|\(access["family"]?.stringValue ?? "")|\(access["planKind"]?.stringValue ?? "")|\(access["productId"]?.stringValue ?? "")|\(access["organizationId"]?.stringValue ?? "")|\(access["projectId"]?.stringValue ?? "")"
+            guard seenKeys.insert(key).inserted else { return }
+            candidates.append(CodingPlanSourceTarget(providerId: providerId, accountAccess: .object(access)))
         }
-        if let dict = snapshotResult?.jsonValue?.objectValue {
-            // 取证（一次性）：quota.limits 全量窗口形态（level 词表定位 5h/周/月）
+        let preferredFamily = settings?["providerFamilyDomain"]?.stringValue?.lowercased() == "bigmodel"
+            ? "bigmodel" : "zai"
+        let orderedFamilies = preferredFamily == "bigmodel" ? ["bigmodel", "zai"] : ["zai", "bigmodel"]
+        let selections = settings?["providerFamilyConnectionSelections"]?.objectValue
+
+        for family in orderedFamilies {
+            if let sel = selections?[family]?.objectValue,
+               let kind = sel["kind"]?.stringValue {
+                switch kind {
+                case "team-coding-plan":
+                    var access: [String: JSONValue] = [
+                        "type": .string("zhipu-account"),
+                        "family": .string(family),
+                        "planKind": .string("team-coding-plan"),
+                    ]
+                    if let pid = sel["productId"]?.stringValue, !pid.isEmpty { access["productId"] = .string(pid) }
+                    if let oid = sel["organizationId"]?.stringValue, !oid.isEmpty { access["organizationId"] = .string(oid) }
+                    if let prj = sel["projectId"]?.stringValue, !prj.isEmpty { access["projectId"] = .string(prj) }
+                    append("account:\(family)-team-coding-plan", access)
+                case "start-plan":
+                    append("account:\(family)-start-plan", [
+                        "type": .string("zhipu-account"),
+                        "family": .string(family),
+                        "planKind": .string("start-plan"),
+                    ])
+                case "individual-coding-plan":
+                    append("account:\(family)-individual-coding-plan", [
+                        "type": .string("zhipu-account"),
+                        "family": .string(family),
+                        "planKind": .string("individual-coding-plan"),
+                    ])
+                default:
+                    break
+                }
+            }
+        }
+        for family in orderedFamilies {
+            append("account:\(family)-individual-coding-plan", [
+                "type": .string("zhipu-account"),
+                "family": .string(family),
+                "planKind": .string("individual-coding-plan"),
+            ])
+            append("account:\(family)-start-plan", [
+                "type": .string("zhipu-account"),
+                "family": .string(family),
+                "planKind": .string("start-plan"),
+            ])
+        }
+        return candidates
+    }
+
+    static func isSameCodingPlanLimitCategory(_ limitType: String, queryType: String) -> Bool {
+        let lhs = limitType.uppercased()
+        let rhs = queryType.uppercased()
+        if lhs == rhs { return true }
+        let tokenTypes: Set<String> = ["TOKENS_LIMIT", "CREDIT_LIMIT"]
+        return tokenTypes.contains(lhs) && tokenTypes.contains(rhs)
+    }
+
+    static func codingPlanRemainingPercent(_ dict: [String: JSONValue]?) -> Double? {
+        guard let pct = dict?["percentage"]?.doubleValue, pct.isFinite else { return nil }
+        return max(0, min(100, 100 - pct))
+    }
+
+    private static func fetchCodingPlanUsage(
+        connection: ZCodeServerConnection
+    ) async -> (usage: CodingPlanUsageInfo?, source: CodingPlanSourceTarget?) {
+        let settingsDict: [String: JSONValue]? = (try? await connection.call("setting", "get", .json(.object([:]))))
+            .flatMap { val in
+                let obj = val.jsonValue?.objectValue
+                return obj?["settings"]?.objectValue ?? obj?["data"]?.objectValue ?? obj
+            }
+        let candidates = buildCodingPlanCandidates(from: settingsDict)
+        var chosenSource = candidates.first ?? CodingPlanSourceTarget(
+            providerId: Self.codingPlanProviderID,
+            accountAccess: Self.codingPlanAccountAccess)
+        var snapshotDict: [String: JSONValue]? = nil
+
+        for candidate in candidates {
+            var builder = JSONObjectBuilder()
+            builder.set("range", "30d")
+            builder.set("preferredProviderId", candidate.providerId)
+            builder.set("accountAccess", candidate.accountAccess)
+            builder.set("timeZone", TimeZone.current.identifier)
+            do {
+                let res = try await usageStatsCall(connection, "getCodingPlanUsageSnapshot", builder.fields)
+                if let dict = res.jsonValue?.objectValue {
+                    let limits = dict["quota"]?.objectValue?["limits"]?.arrayValue ?? []
+                    let hasQuota = !limits.isEmpty || dict["quota"]?.objectValue != nil
+                    if hasQuota {
+                        snapshotDict = dict
+                        chosenSource = candidate
+                        break
+                    }
+                    if snapshotDict == nil {
+                        snapshotDict = dict
+                        chosenSource = candidate
+                    }
+                }
+            } catch {
+                if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
+                    UserDefaults.standard.set(
+                        "err=\(String(describing: error).prefix(500))", forKey: "diag.usage.snapshot.error")
+                    UserDefaults.standard.synchronize()
+                }
+            }
+        }
+
+        var usage = CodingPlanUsageInfo()
+        if let dict = snapshotDict {
             if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil,
                UserDefaults.standard.string(forKey: "diag.usage.snapshot") == nil {
                 UserDefaults.standard.set(
                     String(describing: dict), forKey: "diag.usage.snapshot")
             }
-            // quota = {level:"max"|…, limits:[…], mcpQuota?}。
-            // 窗口映射（2026-10-06 桌面 web bundle 精确取证，app.asar 内 U5/JH 选择器）：
-            // 按 type+unit+number 三元组匹配（与数组顺序无关）：
-            //   5 小时   = TOKENS_LIMIT, unit:3, number:5（v2/v3 百分比窗）
-            //   每周     = TOKENS_LIMIT, unit:6
-            //   工具调用 = TIME_LIMIT,   unit:5, number:1（v1 条数窗：usage 总量/
-            //            currentValue 已用/remaining 剩余）
-            //   ZCode MCP = quota.mcpQuota.aggregate（独立字段）
-            // 百分比口径（web vGt/yGt 同构，2026-10-06 校正——旧注释「0–1 已用小数」
-            // 是错误口径勿再引用）：percentage 为 **0–100 已用百分数** → 剩余 = 100 − pct；
-            // v1 条数套餐 percentage 缺席时 remaining/number×100 兜底（分母是 number，
-            // 不是 usage）。未识别条目回退 generic 行（≤3）。
             let limits = dict["quota"]?.objectValue?["limits"]?.arrayValue ?? []
 
             func findLimit(_ type: String, unit: Int, number: Int? = nil) -> JSONValue? {
                 for limit in limits {
                     guard let d = limit.objectValue,
-                          d["type"]?.stringValue?.uppercased() == type.uppercased(),
+                          let limitType = d["type"]?.stringValue,
+                          Self.isSameCodingPlanLimitCategory(limitType, queryType: type),
                           d["unit"]?.intValue == unit else { continue }
                     if let number, d["number"]?.intValue != number { continue }
                     return limit
@@ -940,19 +1041,8 @@ final class AppSession {
                 return nil
             }
 
-            // 剩余百分比（web vGt 同构）：percentage 为 **0–100 已用百分数** → 剩余 = 100 − pct；
-            // v1 条数套餐 percentage 缺席时 remaining/number×100 兜底（分母 number，web
-            // vGt 原式——旧 remaining/usage×100 是拍脑袋口径，已校正）
             func remainingPercent(_ d: [String: JSONValue]?) -> Double? {
-                guard let d else { return nil }
-                if let pct = d["percentage"]?.doubleValue {
-                    return max(0, min(100, 100 - pct))
-                }
-                if let remaining = d["remaining"]?.doubleValue,
-                   let number = d["number"]?.doubleValue, number > 0 {
-                    return max(0, min(100, remaining / number * 100))
-                }
-                return nil
+                Self.codingPlanRemainingPercent(d)
             }
 
             func makeWindow(_ label: String, _ d: [String: JSONValue]?) -> CodingPlanQuotaWindow? {
@@ -1007,8 +1097,8 @@ final class AppSession {
             }
         }
         var resetBuilder = JSONObjectBuilder()
-        resetBuilder.set("preferredProviderId", Self.codingPlanProviderID)
-        resetBuilder.set("accountAccess", accountAccess)
+        resetBuilder.set("preferredProviderId", chosenSource.providerId)
+        resetBuilder.set("accountAccess", chosenSource.accountAccess)
         if let dict = try? await usageStatsCall(
             connection, "getCodingPlanResetStatus", resetBuilder.fields),
            let dict = dict.jsonValue?.objectValue {
@@ -1071,7 +1161,9 @@ final class AppSession {
                 UserDefaults.standard.set(String(report.prefix(2400)), forKey: "diag.usage.app")
             }
         }
-        return usage.used != nil || usage.limit != nil || usage.percentRemaining != nil ? usage : nil
+        let resolvedUsage: CodingPlanUsageInfo? =
+            (usage.used != nil || usage.limit != nil || usage.percentRemaining != nil || !usage.windows.isEmpty) ? usage : nil
+        return (resolvedUsage, snapshotDict != nil ? chosenSource : nil)
     }
 
     /// 套餐权益快照（usage-stats.getEntitlementSnapshot；P3-9 额度页）。
@@ -1085,11 +1177,14 @@ final class AppSession {
     /// expireTime?}]}, remaining?}。
     /// 调用失败 → nil；成功但无在期订阅条目 → 空 entitlements（UI 不渲染子块）。
     /// 诊断：diag.usage.entitlement 一次性原始回执（diag.wf.mode 存在才写；§11 登记，验收后清理）。
-    private static func fetchCodingPlanEntitlements(connection: ZCodeServerConnection) async -> CodingPlanEntitlementInfo? {
+    private static func fetchCodingPlanEntitlements(
+        connection: ZCodeServerConnection,
+        source: CodingPlanSourceTarget
+    ) async -> CodingPlanEntitlementInfo? {
         var builder = JSONObjectBuilder()
         builder.set("includeSubscription", true)
-        builder.set("preferredProviderId", Self.codingPlanProviderID)
-        builder.set("accountAccess", Self.codingPlanAccountAccess)
+        builder.set("preferredProviderId", source.providerId)
+        builder.set("accountAccess", source.accountAccess)
         builder.set("allowDisabledPreferredProvider", true)
         builder.set("requirePreferredProvider", true)
         builder.set("allowEnvApiKey", false)
@@ -1209,8 +1304,8 @@ final class AppSession {
         // ① 幂等探测领取机会（web 手动路径同构：探测失败不阻断用卡，仅记日志——
         // 用卡资格以先前的 getCodingPlanResetStatus 读数为准，UI 按钮本就以它 gating）
         var request = JSONObjectBuilder()
-        request.set("preferredProviderId", Self.codingPlanProviderID)
-        request.set("accountAccess", Self.codingPlanAccountAccess)
+        request.set("preferredProviderId", resolvedCodingPlanSource.providerId)
+        request.set("accountAccess", resolvedCodingPlanSource.accountAccess)
         request.set("idempotencyKey", idempotencyKey)
         do {
             _ = try await Self.usageStatsCall(
@@ -1221,8 +1316,8 @@ final class AppSession {
         }
         // ② 使用重置卡（平铺四键；失败如实回传 UI）
         var use = JSONObjectBuilder()
-        use.set("preferredProviderId", Self.codingPlanProviderID)
-        use.set("accountAccess", Self.codingPlanAccountAccess)
+        use.set("preferredProviderId", resolvedCodingPlanSource.providerId)
+        use.set("accountAccess", resolvedCodingPlanSource.accountAccess)
         use.set("idempotencyKey", idempotencyKey)
         use.set("resetType", type.rawValue)
         do {
@@ -1232,8 +1327,8 @@ final class AppSession {
         }
         // ③ 清历史未读角标（web fire-and-forget 同构：失败仅记日志，不影响用卡结果）
         var mark = JSONObjectBuilder()
-        mark.set("preferredProviderId", Self.codingPlanProviderID)
-        mark.set("accountAccess", Self.codingPlanAccountAccess)
+        mark.set("preferredProviderId", resolvedCodingPlanSource.providerId)
+        mark.set("accountAccess", resolvedCodingPlanSource.accountAccess)
         do {
             _ = try await Self.usageStatsCall(
                 connection, "markCodingPlanResetHistoryRead", mark.fields)
@@ -1380,7 +1475,7 @@ final class AppSession {
                 if Task.isCancelled { return }
                 switch result {
                 case .success(let info):
-                    self.finishConnected(server: server, info: info)
+                    await self.finishConnected(server: server, info: info)
                     self.cancelAutoReconnect()
                     return
                 case .failure(let error):
@@ -1732,20 +1827,19 @@ final class AppSession {
 
     // MARK: Store 装配
 
-    private func assembleRemoteStores(info: ServerRemoteInfo, workspace: ServerWorkspaceInfo?) {
+    private func assembleRemoteStores(info: ServerRemoteInfo, workspace: ServerWorkspaceInfo?) async {
         UserDefaults.standard.set("assemble: workspace=\(workspace == nil ? "nil!" : (workspace?.path ?? "?")) info=\(String(describing: info).prefix(200))", forKey: "diag.assemble")
         guard let workspace else { return }
-        // P1 重连缓存迁移：同工作区重连时行/消息缓存跨 Store 重建保留（重连不再清空
-        // 全部会话首屏缓存）；工作区切换不迁移——会话行属于原工作区
+        // P1/M6 重连缓存迁移：同工作区重连时先同步完成行/消息缓存采纳（不迁 conversationStateRevisions，
+        // 且已采纳会话记入 fullResyncSnapshotsPending 待首帧整表替换），再公开新 Store 并递增
+        // storeEpoch，杜绝异步 adoptCaches 覆写重连后已到达新快照的竞态；工作区切换不迁移。
         let previousConversationStore = remoteConversationStore
         let reuseCaches = assembledWorkspacePath == workspace.path
         let conversationStore = RemoteConversationStore(connection: connection, workspace: workspace)
         assembledWorkspacePath = workspace.path
         if let previousConversationStore, reuseCaches {
-            Task {
-                let caches = await previousConversationStore.exportCaches()
-                await conversationStore.adoptCaches(caches)
-            }
+            let caches = await previousConversationStore.exportCaches()
+            await conversationStore.adoptCaches(caches)
         }
         // 多 workspace：连接期 workspace-list-response 采集的桌面全部工作区回写
         // （聚合任务列表用；active 在首位，单 workspace 行为不变）。store 是 actor，
@@ -1860,7 +1954,7 @@ final class AppSession {
             guard case .connected = mode, let info = connection.serverInfo else {
                 return String(localized: "切换结果未落定 · 连接已变化，请重试")
             }
-            assembleRemoteStores(info: info, workspace: workspace)
+            await assembleRemoteStores(info: info, workspace: workspace)
             return nil
         case .failure(let error):
             // 失败带出底层原因（原 Store/工作区不动）；.transport 携桥层原文

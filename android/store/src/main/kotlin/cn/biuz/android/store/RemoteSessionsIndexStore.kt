@@ -29,12 +29,15 @@ import cn.biuz.android.protocol.RPCChannelTransport
 import cn.biuz.android.protocol.RPCError
 import cn.biuz.android.protocol.RPCValue
 import cn.biuz.android.protocol.TopicWireFrame
+import cn.biuz.android.protocol.TopicWireFrameAssembler
 import cn.biuz.android.protocol.V4TopicFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -57,12 +60,23 @@ class RemoteSessionsIndexStore(
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + backgroundDispatcher)
     private val events = MutableSharedFlow<ConversationEvent>(extraBufferCapacity = 64)
+    /** M7：sessions-index 分片重组器 + FIFO 串行帧队列（防多片快照被静默丢弃与并发乱序应用） */
+    private val frameAssembler = TopicWireFrameAssembler()
+    private val payloadQueue = Channel<JSONValue?>(Channel.UNLIMITED)
 
     private var subscription: EventSubscription? = null
     private var subscriptionId: String? = null
     private var watermarkLogEpoch: String? = null
     private var watermarkSeq: Int = 0
     @Volatile private var listLoadFailure: String? = null
+
+    init {
+        scope.launch {
+            for (payload in payloadQueue) {
+                handleSessionsIndexPayload(payload)
+            }
+        }
+    }
 
     /** 本地改名 override（renameTask 写失败回滚；投影时让位服务端权威标题）。 */
     @Volatile
@@ -149,7 +163,7 @@ class RemoteSessionsIndexStore(
         val handle = transport.listen(
             "zcode-agent", EVENT_SESSIONS_INDEX_FRAME, listenArg,
             handler = { payload ->
-                scope.launch { handleSessionsIndexPayload(payload.jsonValue) }
+                payloadQueue.trySend(payload.jsonValue)
             },
         )
         mutex.withLock {
@@ -225,15 +239,17 @@ class RemoteSessionsIndexStore(
      * iOS 由 connection.setFrameDropHandler 触发（:721-724）；:connection 移植接同一钩子。
      */
     suspend fun resyncSessionsIndex() {
-        val subId = mutex.withLock { subscriptionId } ?: return
+        val (subId, logEpoch, seq) = mutex.withLock {
+            Triple(subscriptionId, watermarkLogEpoch, watermarkSeq)
+        }
+        if (subId == null) return
         val fields = LinkedHashMap<String, JSONValue>()
         fields["subscriptionId"] = JSONValue.Str(subId)
-        val logEpoch = watermarkLogEpoch
         fields["base"] = if (logEpoch != null) {
             JSONValue.Obj(
                 mapOf(
                     "logEpoch" to JSONValue.Str(logEpoch),
-                    "seq" to JSONValue.Int(watermarkSeq),
+                    "seq" to JSONValue.Int(seq),
                 ),
             )
         } else {
@@ -252,38 +268,74 @@ class RemoteSessionsIndexStore(
     /** 会话关闭/Store 释放：handler 反注册 + 按 subscriptionId 精确退订（§11.1#2）。 */
     suspend fun dispose() {
         val (handle, subId) = mutex.withLock {
-            val h = subscription ?: return
+            val h = subscription
             subscription = null
             val s = subscriptionId
             subscriptionId = null
+            frameAssembler.dropAll()
             h to s
         }
-        handle.cancel()
-        val fields = LinkedHashMap<String, JSONValue>()
-        fields["topic"] = JSONValue.Str("sessions-index/$sessionsIndexTopicKey")
-        fields["workspacePath"] = JSONValue.Str(workspace.path)
-        // 退订按 subscriptionId 精确匹配，必带（§11.1#2）
-        subId?.let { fields["subscriptionId"] = JSONValue.Str(it) }
-        try {
-            transport.call("zcode-agent", "unsubscribeSessionsIndexV4", RPCValue.json(JSONValue.Obj(fields)))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // iOS `_ = try?` 同口径
+        payloadQueue.close()
+        handle?.cancel()
+        if (handle != null) {
+            val fields = LinkedHashMap<String, JSONValue>()
+            fields["topic"] = JSONValue.Str("sessions-index/$sessionsIndexTopicKey")
+            fields["workspacePath"] = JSONValue.Str(workspace.path)
+            // 退订按 subscriptionId 精确匹配，必带（§11.1#2）
+            subId?.let { fields["subscriptionId"] = JSONValue.Str(it) }
+            try {
+                transport.call("zcode-agent", "unsubscribeSessionsIndexV4", RPCValue.json(JSONValue.Obj(fields)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // iOS `_ = try?` 同口径
+            }
         }
+        scope.cancel()
     }
 
-    // MARK: 帧应用（iOS handleSessionsIndexFrame :814-858 直译）
+    // MARK: 帧应用（iOS handleSessionsIndexFrame :814-858 + M7 分片重组与水位校验）
 
     private suspend fun handleSessionsIndexPayload(json: JSONValue?) {
         val envelope = json?.let { TopicWireFrame.parse(it) } ?: return
-        val complete = envelope.completeFrame ?: return
-        val frame = V4TopicFrame.parse(complete) ?: return
-        watermarkSeq = frame.toSeq
+        val (complete, dropped) = mutex.withLock {
+            val assembled = frameAssembler.accept(envelope)
+            assembled to frameAssembler.consumeDroppedFlag()
+        }
+        if (dropped) {
+            scope.launch { resyncSessionsIndex() }
+        }
+        val frame = complete?.let { V4TopicFrame.parse(it) } ?: return
+        var needResync = false
+        val accepted = mutex.withLock {
+            val knownSubId = subscriptionId
+            if (knownSubId != null && frame.subscriptionId.isNotEmpty() && frame.subscriptionId != knownSubId) {
+                return@withLock false
+            }
+            if (frame.snapshot == null && watermarkLogEpoch != null) {
+                if (frame.toSeq <= watermarkSeq) return@withLock false
+                if (frame.fromSeq != watermarkSeq && frame.fromSeq != 0) {
+                    needResync = true
+                    return@withLock false
+                }
+            }
+            val previousEpoch = watermarkLogEpoch
+            val nextEpoch = frame.snapshot?.objectValue?.get("logEpoch")?.stringValue ?: previousEpoch
+            watermarkSeq = if (nextEpoch != null && previousEpoch != null && nextEpoch == previousEpoch) {
+                maxOf(frame.toSeq, watermarkSeq)
+            } else {
+                frame.toSeq
+            }
+            watermarkLogEpoch = nextEpoch
+            true
+        }
+        if (needResync) {
+            scope.launch { resyncSessionsIndex() }
+            return
+        }
+        if (!accepted) return
         val snapshot = frame.snapshot
         if (snapshot != null) {
-            val epoch = snapshot.objectValue?.get("logEpoch")?.stringValue
-            if (epoch != null) watermarkLogEpoch = epoch
             table.applySessionsSnapshot(snapshot)
         }
         for (delta in frame.deltas) {

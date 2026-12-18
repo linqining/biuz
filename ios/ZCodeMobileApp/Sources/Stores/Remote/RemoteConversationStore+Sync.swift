@@ -30,26 +30,39 @@ extension RemoteConversationStore {
         return messages[conversationID] ?? []
     }
 
-    /// 向上分页（named gap 补全：beforeRowId 此前无调用入口）：
-    /// 取 rows 最小 rowId 为游标拉更早一页，rowId 字典天然拼接去重；
-    /// 返回是否还有更早数据。结果经 messagesReplaced 事件推给 UI。
+    /// 向上分页（M8 单飞 + 游标校验 + 仅 RPC 失败退避重试）：
+    /// 取 rows 最小 rowId 为游标拉更早一页，仅合并 rowId < oldest 的行；
+    /// 正常到顶返回 0 行不再误等 1.2s 重试，仅 RPC/传输错误时退避重试一次。
     @discardableResult
     func loadOlder(conversationID: String) async -> Bool {
+        if let existing = inFlightLoadOlder[conversationID] {
+            return await existing.value
+        }
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            return await self.performLoadOlder(conversationID: conversationID)
+        }
+        inFlightLoadOlder[conversationID] = task
+        let result = await task.value
+        inFlightLoadOlder.removeValue(forKey: conversationID)
+        return result
+    }
+
+    private func performLoadOlder(conversationID: String) async -> Bool {
         guard let oldest = rows[conversationID]?.keys.min() else { return false }
-        let beforeCount = rows[conversationID]?.count ?? 0
-        var hasMore = await loadHistory(
+        var outcome = await loadHistoryResult(
             conversationID: conversationID, beforeRowId: oldest,
             timeout: Self.pageFetchTimeout)
-        // 中继瞬断会让单页拉取静默失败（表未增长且报无更多）：退避重试一次
-        if !hasMore, (rows[conversationID]?.count ?? 0) == beforeCount {
+        // 中继瞬断会让单页拉取抛错：仅真实 RPC 失败时退避重试一次（正常到顶不白等 1.2s）
+        if outcome.failed {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            hasMore = await loadHistory(
+            outcome = await loadHistoryResult(
                 conversationID: conversationID, beforeRowId: oldest,
                 timeout: Self.pageFetchTimeout)
         }
         rebuildMessages(conversationID)
         yieldReplacedSyncingBaseline(conversationID)
-        return hasMore
+        return outcome.hasMore
     }
 
     /// 精确「还有更早历史」判定（快照尾窗 firstRowId 驱动；web hasOlderRows
@@ -63,7 +76,7 @@ extension RemoteConversationStore {
     }
 
     func ensureConversationSubscribed(_ conversationID: String) async {
-        guard conversationSubscriptions[conversationID] == nil, let connection else {
+        guard conversationSubscriptions[conversationID] == nil, connection != nil else {
             if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
                 UserDefaults.standard.set(
                     "guard 拦截 already=\(conversationSubscriptions[conversationID] != nil) connection=\(connection != nil)",
@@ -71,20 +84,35 @@ extension RemoteConversationStore {
             }
             return
         }
+        // M7 单飞守卫：并发调用复用同一在途订阅，避免重复向桌面建订阅覆盖句柄泄漏
+        if let inFlight = inFlightConversationSubscriptions[conversationID] {
+            await inFlight.value
+            return
+        }
+        let generation = (conversationSubscriptionGeneration[conversationID] ?? 0) + 1
+        conversationSubscriptionGeneration[conversationID] = generation
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performConversationSubscribe(conversationID, generation: generation)
+        }
+        inFlightConversationSubscriptions[conversationID] = task
+        await task.value
+        if conversationSubscriptionGeneration[conversationID] == generation {
+            inFlightConversationSubscriptions.removeValue(forKey: conversationID)
+        }
+    }
+
+    private func performConversationSubscribe(_ conversationID: String, generation: Int) async {
+        guard conversationSubscriptions[conversationID] == nil, let connection else { return }
         if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
             UserDefaults.standard.set("进入", forKey: "diag.sub.entry")
         }
         let topic = "conversation/\(conversationID)"
         do {
-            // 帧 handler 先于订阅调用注册【工程纪律 3】+ ACK 激活屏障（官方
-            // ackActivationBarrier.ts:34-64 同构）：回执前到达的帧经
-            // routeConversationFrame 暂存、subId 落库后原序回放——「subscriptionId
-            // 必须先入 store 再 activate 释放暂存帧」（conversationProjectionStore.ts:460-463）。
-            // handler 只是本地路由表，先注册无副作用；订阅失败时残留无害（幂等落表，
-            // 重订阅覆盖）。
+            // 帧 handler 先于订阅调用注册【工程纪律 3】+ ACK 激活屏障 + M7 FIFO 帧路由
             await frameBarrier.begin(conversationID)
             await connection.setFrameHandler(topic: topic) { [weak self] frame in
-                Task { await self?.routeConversationFrame(conversationID, frame: frame) }
+                self?.enqueueFrame(.conversation(conversationID, frame))
             }
             // 丢帧自愈：conversation assembler 是单键（多会话共用），dropped 时对全部
             // 已保存 subscriptionId 的订阅逐个 resync（幂等；无水位传 null 走全量快照）
@@ -94,10 +122,6 @@ extension RemoteConversationStore {
             }
             // 服务端签名要求 topic + sessionId + workspace 信封（zcodeAgent.ts:144-146）
             let target = workspaceTarget(for: conversationID, overridePath: nil)
-            // 帧面与订阅同 workspace【P0-1，2026-10-08 真机实据 sess_e8677b05】：订阅按
-            // 归属寻址落 B 区 CLI，而 eventListen 恒绑连接区 A——上游 ownsFrame 按
-            // workspaceKey 硬匹配，B 区帧永不投递（快照/revision/增量全丢）。幂等：
-            // 已挂路直接返回。identity 型工作区携 identity（emitter 键口径，§11.2）。
             await connection.ensureConversationFrameStream(
                 workspacePath: target.path, workspaceIdentity: target.identity)
             let arg = RPCValue.jsonObject { builder in
@@ -108,16 +132,9 @@ extension RemoteConversationStore {
                 String(describing: arg.jsonValue).prefix(600),
                 forKey: "diag.wire.sub.\(conversationID.prefix(14))")
             let reply = try await connection.call("zcode-agent", "subscribeConversationV4", arg)
-            // 回执形状取证（临时无条件；定位 ack 包裹解析问题后移除）。
-            // synchronize：simctl terminate=SIGKILL 不冲洗 cfprefsd，不 sync 则取证值丢失
             UserDefaults.standard.set(
                 String(describing: reply.jsonValue).prefix(400), forKey: "diag.sub.reply")
             UserDefaults.standard.synchronize()
-            // 回执形态：{ack:{subscriptionId,mode,logEpoch}}（中继桥实测，同 sessions-index）；
-            // 顶层兼容局域网直连。取不到 = 自愈链路失效（AGENTS §5-7：resync/丢帧自愈
-            // 全依赖 subId），视为订阅失败走兜底链——此前静默落 nil 仍清 loadFailures
-            // 走成功路径，连锁 ensureStateRevision 永不回填 revision → CAS 全族被
-            // 本地拒发门永久拒发该会话（P1②，2026-10-07 审查轮亲证）
             let ack = reply.jsonValue?.objectValue?["ack"]?.objectValue
             guard let subscriptionId = ack?["subscriptionId"]?.stringValue
                 ?? reply.jsonValue?["subscriptionId"]?.stringValue else {
@@ -130,14 +147,23 @@ extension RemoteConversationStore {
                 await reconcileViaReadSession(conversationID)
                 return
             }
+            // M7 世代校验：若订阅在途期间已被 dispose/新一轮取代，立即退订迟到 subId 避免桌面句柄泄漏
+            guard conversationSubscriptionGeneration[conversationID] == generation else {
+                await frameBarrier.abort(conversationID)
+                let unsubArg = RPCValue.jsonObject { builder in
+                    builder.set("topic", topic)
+                    builder.set("subscriptionId", subscriptionId)
+                    applySessionTarget(&builder, sessionID: conversationID)
+                }
+                _ = try? await connection.call("zcode-agent", "unsubscribeConversationV4", unsubArg)
+                return
+            }
             conversationSubscriptionIds[conversationID] = subscriptionId
             if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
                 UserDefaults.standard.set(
                     "subId=\(subscriptionId) reply=\(String(describing: reply.jsonValue).prefix(280))",
                     forKey: "diag.sub.reply")
             }
-            // 屏障放行：subId 已落库，暂存帧按原序回放；overflow=暂存超限（增量连续性
-            // 不可保证）→ 全量 resync 重建（上游 initialFrameStagingOverflow 同语义）
             switch await frameBarrier.finish(conversationID) {
             case .frames(let stagedFrames):
                 for frame in stagedFrames {
@@ -265,17 +291,23 @@ extension RemoteConversationStore {
     }
 
     func disposeConversation(_ conversationID: String) async {
+        // M7：先递增世代（即使当前无已登记句柄，也可截停正在途中的 subscribeConversationV4）
+        conversationSubscriptionGeneration[conversationID, default: 0] += 1
+        inFlightConversationSubscriptions.removeValue(forKey: conversationID)
         guard let connection, conversationSubscriptions.removeValue(forKey: conversationID) != nil else { return }
         let subscriptionId = conversationSubscriptionIds.removeValue(forKey: conversationID)
         await frameBarrier.abort(conversationID)
         await connection.removeFrameHandler(topic: "conversation/\(conversationID)")
         conversationWatermarks.removeValue(forKey: conversationID)
-        // 水位与 revision 同清（2026-10-08 回归审核轮 §11.3：此前只清水位不清
-        // revision——重进会话快照未回放窗口内 ensureStateRevision 会被残留旧值
-        // 立即满足，而 logEpoch 已清，非 row-target CAS 命令被本地拒发门误拦）
+        // 水位与 revision 同清（2026-10-08 回归审核轮 §11.3）
         conversationStateRevisions.removeValue(forKey: conversationID)
         snapshotState.removeValue(forKey: conversationID)
         pendingInteractions.removeValue(forKey: conversationID)
+        // M6：keep-warm 到期后若仍留有旧行缓存供下次快速首屏，必须记入 fullResyncSnapshotsPending，
+        // 保证冷重订收到的首帧权威快照整表替换旧行，不残留断订期间已被删除/rewind 或跨纪元的幽灵行
+        if !(rows[conversationID]?.isEmpty ?? true) {
+            fullResyncSnapshotsPending.insert(conversationID)
+        }
         let arg = RPCValue.jsonObject { builder in
             builder.set("topic", "conversation/\(conversationID)")
             // subscriptionId 必带（2026-10-08 回归审核轮 §11.1#2）：上游
@@ -312,7 +344,18 @@ extension RemoteConversationStore {
         conversationID: String, beforeRowId: Int?, retryOnTimeout: Bool = true,
         timeout: TimeInterval = RemoteConversationStore.historyFetchTimeout
     ) async -> Bool {
-        guard let connection else { return false }
+        await loadHistoryResult(
+            conversationID: conversationID,
+            beforeRowId: beforeRowId,
+            retryOnTimeout: retryOnTimeout,
+            timeout: timeout).hasMore
+    }
+
+    private func loadHistoryResult(
+        conversationID: String, beforeRowId: Int?, retryOnTimeout: Bool = true,
+        timeout: TimeInterval = RemoteConversationStore.historyFetchTimeout
+    ) async -> (hasMore: Bool, failed: Bool) {
+        guard let connection else { return (false, true) }
         var builder = JSONObjectBuilder()
         applySessionTarget(&builder, sessionID: conversationID)
         builder.set("limit", 200)
@@ -323,28 +366,25 @@ extension RemoteConversationStore {
             let result = try await connection.call(
                 "zcode-agent", "conversationRowsRangeV4", .json(.object(buildFields(builder))),
                 timeout: timeout)
-            guard let dict = result.jsonValue?.objectValue else { return false }
-            // A9 读面校验（2026-10-08 回归审核轮 §11.2，官方 conversationProjection
-            // Store.ts:1004-1012 同构）：在途分页回执的 atLogEpoch 与订阅水位 epoch
-            // 不符（CLI 重启/换代窗口）→ 整批作废不并入——rowId 只在一个 epoch 内
-            // 有意义，旧纪元行复活进新表 = 跨纪元混行
+            guard let dict = result.jsonValue?.objectValue else { return (false, false) }
             if let atEpoch = dict["atLogEpoch"]?.stringValue,
                let currentEpoch = conversationWatermarks[conversationID]?.logEpoch,
                !currentEpoch.isEmpty, atEpoch != currentEpoch {
                 UserDefaults.standard.set(
                     "rowsRange epoch 失配作废（at=\(atEpoch) current=\(currentEpoch)）",
                     forKey: "diag.rowsrange.\(conversationID.prefix(14))")
-                return false
+                return (false, false)
             }
+            // M8：向上翻页游标守卫——只接收严格早于 beforeRowId 的行，防越界或重复行污染窗口
             let pageRows = (dict["rows"]?.arrayValue ?? []).compactMap { row -> RowRecord? in
                 guard let rowId = row.objectValue?["rowId"]?.intValue else { return nil }
+                if let beforeRowId, rowId >= beforeRowId { return nil }
                 return RowRecord(rowId: rowId, json: row)
             }
             var table = rows[conversationID] ?? [:]
             for record in pageRows { table[record.rowId] = record }
             rows[conversationID] = table
             rebuildMessages(conversationID)
-            // 诊断：向上分页取证（游标/页行数/页行号范围/表总量/hasMore）
             let pageIds = pageRows.map(\.rowId).sorted()
             UserDefaults.standard.set(
                 "cursor=\(beforeRowId.map(String.init) ?? "nil") page=\(pageRows.count)"
@@ -353,22 +393,17 @@ extension RemoteConversationStore {
                     + " hasMoreField=\(dict["hasMore"]?.boolValue.map(String.init) ?? "absent")"
                     + " respKeys=\(dict.keys.sorted().prefix(8))",
                 forKey: "diag.rowsrange.ok")
-            // hasMore 显式字段优先；缺席时非空页视为可能还有更早数据（loadOlder 再探一页）
             loadFailures[conversationID] = nil
-            return dict["hasMore"]?.boolValue ?? (!pageRows.isEmpty)
+            return (dict["hasMore"]?.boolValue ?? (!pageRows.isEmpty), false)
         } catch {
-            // 超时首败：1.2s 退避自动重试一次再落错误态（AGENTS §5.8 退避重试同口径；
-            // 仅初始拉取重试——loadOlder 已有「表未增长」重试，叠加会三连发）。重试也超时
-            // 才记录失败（手动重试按钮保留，ViewModel 退避链不受影响）
             if retryOnTimeout, beforeRowId == nil, Self.isTimeoutError(error) {
                 UserDefaults.standard.set(
                     "rowsRange TIMEOUT 首败，1.2s 后重试一次",
                     forKey: "diag.rowsrange.\(conversationID.prefix(14))")
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
-                return await loadHistory(
+                return await loadHistoryResult(
                     conversationID: conversationID, beforeRowId: nil, retryOnTimeout: false)
             }
-            // 历史拉取失败：以实时流为准（诊断：落盘错误详情，空列表类问题取证）
             let detail: String
             if let rpcError = error as? RPCError {
                 detail = "name=\(rpcError.name) msg=\(rpcError.message) detail=\(rpcError.detail.map(String.init(describing:)) ?? "nil")"
@@ -378,9 +413,8 @@ extension RemoteConversationStore {
             UserDefaults.standard.set(
                 "rowsRange ERR \(detail)",
                 forKey: "diag.rowsrange.\(conversationID.prefix(14))")
-            // 失败透出（同订阅失败口径）：UI 错误态+重试的数据源
             loadFailures[conversationID] = Self.loadFailureText(verb: "拉取历史", error: error)
-            return false
+            return (false, true)
         }
     }
 
@@ -638,9 +672,15 @@ extension RemoteConversationStore {
     func applyDelta(_ conversationID: String, _ delta: JSONValue) -> Bool {
         guard case .object(let dict) = delta else { return false }
         switch dict["op"]?.stringValue {
-        case "row.appended", "row.upserted":
+        case "row.appended":
             guard let row = dict["row"], let rowId = row.objectValue?["rowId"]?.intValue else { return false }
             rows[conversationID, default: [:]][rowId] = RowRecord(rowId: rowId, json: row)
+            return false
+        case "row.upserted":
+            // 【实证·上游仓 apply.ts:87-98】：未加载窗口外 rowId 必须 no-op，禁止凭空插入造成分页空洞
+            guard let row = dict["row"], let rowId = row.objectValue?["rowId"]?.intValue else { return false }
+            guard rows[conversationID]?[rowId] != nil else { return false }
+            rows[conversationID]?[rowId] = RowRecord(rowId: rowId, json: row)
             return false
         case "row.removed":
             guard let fromRowId = dict["fromRowId"]?.intValue else { return false }
@@ -700,7 +740,9 @@ extension RemoteConversationStore {
                 table.runs.removeAll {
                     $0.objectValue?["runId"]?.stringValue == runId
                 }
-                if let revision = dict["revision"]?.intValue { table.revision = revision }
+                if let revision = dict["revision"]?.intValue {
+                    table.revision = max(table.revision, revision)
+                }
                 workflowRunTables[conversationID] = table
             }
             workflowRunStates.removeValue(forKey: conversationID)
@@ -1475,7 +1517,9 @@ extension RemoteConversationStore {
                       let mimeType = dict["mimeType"]?.stringValue
                         ?? dict["mime_type"]?.stringValue,
                       mimeType.hasPrefix("image/") else { continue }
-                let base64 = dict["data"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+                // 【实证·上游仓 toolDisplay.ts:221】：node_repl_images 使用 base64 键，cua media 使用 data 键
+                let base64 = (dict["base64"]?.stringValue ?? dict["data"]?.stringValue)
+                    .flatMap { $0.isEmpty ? nil : $0 }
                 let artifactUri = dict["artifactUri"]?.stringValue
                     ?? dict["uri"]?.stringValue
                 // data 与 artifactUri 都没有 = 无法展示的空条目，不入列
@@ -1499,6 +1543,8 @@ extension RemoteConversationStore {
         let status = row["status"]?.stringValue ?? "running"
         let outputText = row["output"]?.objectValue?["text"]?.stringValue
             ?? row["outputPreview"]?.objectValue?["text"]?.stringValue
+            ?? row["progress"]?.objectValue?["previewLine"]?.stringValue
+            ?? row["progress"]?.objectValue?["message"]?.stringValue
             ?? row["progress"]?.objectValue?["text"]?.stringValue
         // G-020：workflow 启动类工具调用（CreateWorkflow/AmendWorkflow/StartSavedWorkflow）
         // 宽容取关联 runId（行 result/回执内 runId 键）；G-015：行元数据 entityId 作重试游标
@@ -1508,14 +1554,20 @@ extension RemoteConversationStore {
                 ?? row["runId"]?.stringValue
                 ?? row["output"]?.objectValue?["runId"]?.stringValue)
             : nil
+        let outputDisplay = row["output"]?.objectValue?["display"]?.objectValue
+        let rowDisplay = row["display"]?.objectValue
         let toolCall = ToolCall(
             id: row["toolCallId"]?.stringValue ?? "tool-\(rowId)",
             kind: Self.mapToolKind(row["toolName"]?.stringValue),
             target: row["inputText"]?.stringValue ?? row["toolName"]?.stringValue ?? "",
             status: Self.mapToolStatus(status),
             duration: nil,
-            addedLines: row["display"]?.objectValue?["addedLines"]?.intValue,
-            removedLines: row["display"]?.objectValue?["removedLines"]?.intValue,
+            addedLines: outputDisplay?["additions"]?.intValue
+                ?? rowDisplay?["additions"]?.intValue
+                ?? rowDisplay?["addedLines"]?.intValue,
+            removedLines: outputDisplay?["deletions"]?.intValue
+                ?? rowDisplay?["deletions"]?.intValue
+                ?? rowDisplay?["removedLines"]?.intValue,
             output: outputText,
             diff: nil,
             entityId: includeRetryCursor ? row["entityId"]?.stringValue : nil,

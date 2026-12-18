@@ -469,7 +469,7 @@ fun SessionsScreen(
             ListViewMode.GROUPED -> {
                 val tg = taskGroups
                 if (tg != null) {
-                    taskGroupSections(rows, tg.groups, tg.members, ungroupedTitle)
+                    taskGroupSections(rows, tg.groups, tg.members, ungroupedTitle, order = tg.order)
                 } else {
                     emptyList()
                 }
@@ -477,8 +477,11 @@ fun SessionsScreen(
         }
     }
 
-    // 项目视图两级看板（web project-sidebar Projects/Tasks 同构）：置顶 → 项目节点（可折叠）→ 任务
-    val board = remember(rows) { projectBoard(rows) }
+    // 项目视图两级看板（F5：应用 20 条置顶上限 + 显示更多/收起）：置顶 → 项目节点（可折叠）→ 任务
+    val pinnedTotalCount = remember(rows) { rows.count { it.isPinned } }
+    val board = remember(rows, showAllPinned) {
+        projectBoard(rows, pinnedLimit = if (showAllPinned) null else PINNED_PAGE_SIZE)
+    }
     val projectsTitle = stringResource(R.string.sessions_section_projects)
     // 折叠态（键 = 归属目录全路径）：跨返回恢复
     var collapsedProjects by remember(surface.epoch) {
@@ -1130,11 +1133,13 @@ fun SessionsScreen(
                                     )
                                 }
                                 sections.forEach { section ->
-                                    val groupEntry = taskGroups?.groups
-                                        ?.firstOrNull { it.title == section.title }
+                                    // F5：按 groupId 精确反查组元数据（杜绝重名分组错改他人）
+                                    val groupEntry = section.groupId?.let { gid ->
+                                        taskGroups?.groups?.firstOrNull { it.id == gid }
+                                    }
                                     val entryId = groupEntry?.id
                                     val groupCollapsed = entryId != null && entryId in collapsedTaskGroups
-                                    item(key = "header-${section.title}-${section.rows.firstOrNull()?.id ?: ""}") {
+                                    item(key = "header-${section.groupId ?: "ungrouped"}") {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
@@ -1287,6 +1292,19 @@ fun SessionsScreen(
                                         }
                                     }
                                     if (!groupCollapsed) {
+                                        if (section.rows.isEmpty()) {
+                                            item(key = "empty-group-${section.groupId ?: section.title}") {
+                                                Text(
+                                                    text = "暂无会话",
+                                                    fontSize = 12.sp,
+                                                    color = BiuZText3,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = BiuZSpacing.sm,
+                                                        vertical = BiuZSpacing.xs,
+                                                    ),
+                                                )
+                                            }
+                                        }
                                     items(section.rows, key = { it.id }) { conversation ->
                                         SessionRow(
                                             conversation = conversation,
@@ -1350,6 +1368,22 @@ fun SessionsScreen(
                                 items(board.pinned, key = { it.id }) { conversation ->
                                     renderConversationRow(conversation, false)
                                 }
+                                // F5：置顶溢出「显示更多/收起」紧跟置顶区下方，总置顶 > 20 即保留收起入口
+                                if (pinnedTotalCount > PINNED_PAGE_SIZE) {
+                                    item(key = "pinned-more-projects") {
+                                        Text(
+                                            text = if (showAllPinned) "收起置顶"
+                                            else "显示更多置顶（${(pinnedTotalCount - board.pinned.size).coerceAtLeast(0)}）",
+                                            fontSize = 13.sp,
+                                            color = BiuZText3,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { showAllPinned = !showAllPinned }
+                                                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
+                                                .testTag("04-act-pinned-more"),
+                                        )
+                                    }
+                                }
                             }
                             if (board.projects.isNotEmpty()) {
                                 board.projects.forEachIndexed { index, group ->
@@ -1402,21 +1436,24 @@ fun SessionsScreen(
                                 items(section.rows, key = { it.id }) { conversation ->
                                     renderConversationRow(conversation, false)
                                 }
-                            }
-                            // G34 置顶溢出「显示更多/收起」（web taskList.showMore/showLess 同语义）
-                            if (pinnedOverflowCount(rows) > 0 && viewMode != ListViewMode.PROJECTS) {
-                                item(key = "pinned-more") {
-                                    Text(
-                                        text = if (showAllPinned) "收起置顶"
-                                        else "显示更多置顶（${pinnedOverflowCount(rows)}）",
-                                        fontSize = 13.sp,
-                                        color = BiuZText3,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { showAllPinned = !showAllPinned }
-                                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
-                                            .testTag("04-act-pinned-more"),
-                                    )
+                                // F5：置顶「显示更多/收起」紧跟「已置顶」分区末尾（不再沉到整个列表最底端）
+                                if (section.title == pinnedTitle &&
+                                    viewMode == ListViewMode.TIMELINE &&
+                                    pinnedTotalCount > PINNED_PAGE_SIZE
+                                ) {
+                                    item(key = "pinned-more") {
+                                        Text(
+                                            text = if (showAllPinned) "收起置顶"
+                                            else "显示更多置顶（${(pinnedTotalCount - section.rows.size).coerceAtLeast(0)}）",
+                                            fontSize = 13.sp,
+                                            color = BiuZText3,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { showAllPinned = !showAllPinned }
+                                                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
+                                                .testTag("04-act-pinned-more"),
+                                        )
+                                    }
                                 }
                             }
                             if (listConnected) {
@@ -2593,9 +2630,14 @@ private fun NewConversationSheet(
                 onBack = { mentionOpen = false },
                 onPick = { node ->
                     mentionOpen = false
-                    val token = "@\"${node.path}\" "
+                    val token = ChatViewModel.buildFileMentionMarkdown(
+                        path = node.path,
+                        label = node.name,
+                        isDirectory = node.isDirectory,
+                        workspaceRoot = session.storeSurface.value.workspace?.path,
+                    )
                     if (!title.contains(token)) {
-                        title = if (title.isEmpty() || title.endsWith(" ")) "$title$token" else "$title $token"
+                        title = ChatViewModel.appendMentionToken(title, token)
                     }
                 },
                 onPickPlugin = { plugin ->
@@ -2702,12 +2744,16 @@ private fun SessionRow(
                 val badgeKind = conversation.pendingInteractionKind
                 if (badgeKind == "permission" || badgeKind == "userInput") {
                     if (conversation.pendingApprovalCount > 0) {
+                        val snoozable = badgeKind == "userInput" &&
+                            onSnoozeCountdown != null &&
+                            conversation.pendingInteractionSnoozedAt == null
                         PendingInteractionBadge(
                             kind = badgeKind,
                             deadlineMs = conversation.pendingInteractionDeadline,
                             visibleAtMs = conversation.pendingInteractionVisibleAt,
-                            canSnooze = onSnoozeCountdown != null && conversation.pendingInteractionSnoozedAt == null,
-                            onSnooze = onSnoozeCountdown,
+                            // F5：仅 userInput 提问倒计时支持 snooze，permission 不可暂停
+                            canSnooze = snoozable,
+                            onSnooze = if (snoozable) onSnoozeCountdown else null,
                         )
                         Spacer(Modifier.size(BiuZSpacing.xs))
                     }

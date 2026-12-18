@@ -353,10 +353,10 @@ actor RemoteFileStore: @preconcurrency FileStore {
     /// base64 编码）或 bytes 数组；失败返回 nil（UI 降级为说明文案，不虚构预览）。
     func binaryPreview(of path: String, maxBytes: Int = 2_000_000) async -> Data? {
         guard let connection else { return nil }
+        // 【实证·上游仓 file.ts:43】readBinaryPreview(params: { path, maxBytes? })
         var builder = JSONObjectBuilder()
         builder.set("path", path)
-        builder.set("offset", 0)
-        builder.set("length", maxBytes)
+        builder.set("maxBytes", maxBytes)
         do {
             let result = try await connection.call(
                 "file", "readBinaryPreview", .json(.object(builder.fields)))
@@ -592,9 +592,17 @@ actor RemoteFileStore: @preconcurrency FileStore {
                     }
                     let added = itemDict["additions"]?.intValue ?? lines.filter { $0.kind == .add }.count
                     let removed = itemDict["deletions"]?.intValue ?? lines.filter { $0.kind == .del }.count
-                    // 显示口径对齐 git.getChanges 路径（repoRelativePath/短名）：
-                    // 完整路径作 id 会让文件卡 identifier 带绝对路径，与其余分段不一致
-                    let displayPath = (path as NSString).lastPathComponent
+                    // F4：保留相对路径作唯一 id 与展示路径（避免同名文件冲突导致列表键碰撞）
+                    let wsPrefix = workspace.path.hasSuffix("/") ? workspace.path : workspace.path + "/"
+                    let normalizedPath: String
+                    if path.hasPrefix(wsPrefix) {
+                        normalizedPath = String(path.dropFirst(wsPrefix.count))
+                    } else if path.hasPrefix("./") {
+                        normalizedPath = String(path.dropFirst(2))
+                    } else {
+                        normalizedPath = path
+                    }
+                    let displayPath = normalizedPath.isEmpty ? (path as NSString).lastPathComponent : normalizedPath
                     files.append(DiffFile(
                         id: displayPath,
                         path: displayPath,
@@ -606,19 +614,21 @@ actor RemoteFileStore: @preconcurrency FileStore {
                         isRejected: localRejections.contains(path),
                         stagePath: path))
                 }
-                lastGoodChanges["session"] = files
-                changesFailure["session"] = nil
+                let cacheKey = "session:\(sessionId)"
+                lastGoodChanges[cacheKey] = files
+                changesFailure[cacheKey] = nil
                 return files
             } catch {
+                let cacheKey = "session:\(sessionId)"
                 guard attempt == 0 else {
-                    changesFailure["session"] = Self.readFailureText(
+                    changesFailure[cacheKey] = Self.readFailureText(
                         command: "conversationFileChangesV4", error: error)
-                    return lastGoodChanges["session"] ?? []
+                    return lastGoodChanges[cacheKey] ?? []
                 }
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
             }
         }
-        return lastGoodChanges["session"] ?? []
+        return lastGoodChanges["session:\(sessionId)"] ?? []
     }
 
     /// git.getDiff：web 恒带 sourceId（bundle 取证 `getDiff({workspacePath, path, sourceId})`，
@@ -668,7 +678,10 @@ actor RemoteFileStore: @preconcurrency FileStore {
         var newNumber = 0
         var id = 0
         for raw in patch.components(separatedBy: "\n") {
-            if raw.hasPrefix("@@") {
+            if raw.hasPrefix("+++") || raw.hasPrefix("---") || raw.hasPrefix("diff ") || raw.hasPrefix("index ") {
+                // F2：必须在 +/- 之前过滤 diff 文件头，否则 +++/--- 被误判成 1 行新增与 1 行删除
+                continue
+            } else if raw.hasPrefix("@@") {
                 // @@ -a,b +c,d @@
                 let numbers = raw.split(separator: " ").compactMap { part -> Int? in
                     if part.hasPrefix("-") { return Int(part.dropFirst().split(separator: ",").first ?? "") }
@@ -687,8 +700,6 @@ actor RemoteFileStore: @preconcurrency FileStore {
                 lines.append(DiffLine(id: "dl-\(id)", kind: .del, oldNumber: oldNumber, newNumber: nil, text: String(raw.dropFirst())))
                 oldNumber += 1
                 id += 1
-            } else if raw.hasPrefix("+++") || raw.hasPrefix("---") || raw.hasPrefix("diff ") || raw.hasPrefix("index ") {
-                continue
             } else {
                 lines.append(DiffLine(id: "dl-\(id)", kind: .ctx, oldNumber: oldNumber, newNumber: newNumber, text: raw))
                 oldNumber += 1

@@ -178,4 +178,139 @@ final class StaleSnapshotGuardTests: XCTestCase {
         XCTAssertEqual(plainDecline["action"]?.stringValue, "decline")
         XCTAssertNil(plainDecline["content"])
     }
+
+    // MARK: - Batch 2B（M6/M8/M9）回归门
+
+    @MainActor
+    func testBatch2B_RowUpsertedIgnoresUnloadedRowsAndAdoptCachesClearsRevisions() async {
+        let conn = ZCodeServerConnection()
+        let ws = ServerWorkspaceInfo(path: "/ws", label: "ws")
+        let oldStore = RemoteConversationStore(connection: conn, workspace: ws)
+        let snapshot = V4TopicFrame(
+            topic: "conversation/s1", subscriptionId: "sub-1", fromSeq: 0, toSeq: 1,
+            snapshot: .object([
+                "logEpoch": .string("ep-1"),
+                "revision": .int(5),
+                "rows": .object([
+                    "window": .array([
+                        .object(["rowId": .int(10), "kind": .string("assistantText"), "text": .string("hello")]),
+                    ]),
+                    "firstRowId": .int(1),
+                    "totalCount": .int(10),
+                ]),
+            ]),
+            deltas: []
+        )
+        await oldStore.handleConversationFrame("s1", frame: snapshot)
+
+        // M8：窗口外 rowId=2 的 row.upserted 必须 no-op
+        let upsertOutside = V4TopicFrame(
+            topic: "conversation/s1", subscriptionId: "sub-1", fromSeq: 1, toSeq: 2,
+            snapshot: nil,
+            deltas: [
+                .object([
+                    "op": .string("row.upserted"),
+                    "row": .object(["rowId": .int(2), "kind": .string("assistantText"), "text": .string("ghost")]),
+                ]),
+            ]
+        )
+        await oldStore.handleConversationFrame("s1", frame: upsertOutside)
+        let rowsAfterOutside = await oldStore.rows["s1"] ?? [:]
+        XCTAssertNil(rowsAfterOutside[2], "row.upserted 对未加载窗口外 rowId 必须 no-op")
+        XCTAssertEqual(rowsAfterOutside.count, 1)
+
+        // M6：adoptCaches 不迁 revision，且将采纳行表记入 fullResyncSnapshotsPending
+        let exported = await oldStore.exportCaches()
+        let newStore = RemoteConversationStore(connection: conn, workspace: ws)
+        await newStore.adoptCaches(exported)
+        let migratedRev = await newStore.conversationStateRevisions["s1"]
+        let pendingFull = await newStore.fullResyncSnapshotsPending.contains("s1")
+        XCTAssertNil(migratedRev, "重连 adoptCaches 不得迁移无水位对应的 conversationStateRevisions")
+        XCTAssertTrue(pendingFull, "重连采纳旧行缓存后首帧必须整表替换")
+    }
+
+    @MainActor
+    func testBatch2B_ProjectionsHookReviewPermissionImagesAndWorkflowDelta() async {
+        // M9：workspaceHookReview 读 displayName / displayCommand
+        let hookItems = RemoteConversationStore.parseHookReviewItems(
+            payload: [
+                "items": .array([
+                    .object([
+                        "reviewItemId": .string("hk-1"),
+                        "displayName": .string("PreCommit Lint"),
+                        "displayCommand": .string("npm run lint"),
+                        "trustState": .string("pending"),
+                    ]),
+                ]),
+            ],
+            dict: [:]
+        )
+        XCTAssertEqual(hookItems.count, 1)
+        XCTAssertEqual(hookItems[0].title, "PreCommit Lint")
+        XCTAssertEqual(hookItems[0].detail, "npm run lint")
+
+        // M9：permission 解析 summary / detail / option.kind
+        let perm = RemoteConversationStore.parseInteraction(.object([
+            "interactionId": .string("int-1"),
+            "kind": .string("permission"),
+            "payload": .object([
+                "toolName": .string("Bash"),
+                "summary": .string("运行构建命令"),
+                "detail": .object(["command": .string("swift test"), "file_path": .string("/ws/a.swift")]),
+                "options": .array([
+                    .object(["optionId": .string("allow"), "label": .string("允许"), "kind": .string("allowOnce")]),
+                ]),
+            ]),
+        ]))
+        XCTAssertEqual(perm?.impact, "运行构建命令")
+        XCTAssertEqual(perm?.command, "swift test")
+        XCTAssertEqual(perm?.path, "/ws/a.swift")
+        XCTAssertEqual(perm?.options.first?.kind, "allowOnce")
+
+        // M9：node_repl_images base64 与 output.display.additions/deletions
+        let toolRow: [String: JSONValue] = [
+            "rowId": .int(3),
+            "kind": .string("toolCall"),
+            "toolName": .string("Edit"),
+            "status": .string("success"),
+            "output": .object([
+                "text": .string("ok"),
+                "display": .object([
+                    "kind": .string("file_diff"),
+                    "additions": .int(7),
+                    "deletions": .int(2),
+                    "images": .array([
+                        .object(["mimeType": .string("image/png"), "base64": .string("iVBORw0KGgo=")]),
+                    ]),
+                ]),
+            ]),
+        ]
+        let msg = RemoteConversationStore.toolCallRowMessage(toolRow, rowId: 3, id: "row-3", includeRetryCursor: false)
+        XCTAssertEqual(msg.toolCall?.addedLines, 7)
+        XCTAssertEqual(msg.toolCall?.removedLines, 2)
+        XCTAssertEqual(msg.toolCall?.images.count, 1)
+        XCTAssertEqual(msg.toolCall?.images.first?.base64, "iVBORw0KGgo=")
+
+        // M9：workflowRun.updated 残缺未知 run 不得新建幽灵条目；parseWorkflowRun 优先 phaseNames
+        let conn = ZCodeServerConnection()
+        let store = RemoteConversationStore(connection: conn, workspace: ServerWorkspaceInfo(path: "/ws", label: "ws"))
+        await store.applyWorkflowRunUpdated("s1", [
+            "runId": .string("ghost-1"),
+            "revision": .int(4),
+            "run": .object(["status": .string("running")]), // 缺 runId/usage/lastEventSequence
+        ])
+        let tableAfterGhost = await store.workflowRunTables["s1"]
+        XCTAssertNil(tableAfterGhost, "未知 run 残缺 header 必须按 no-op 忽略")
+
+        let parsedRun = RemoteConversationStore.parseWorkflowRun(.object([
+            "runId": .string("run-1"),
+            "status": .string("running"),
+            "phaseNames": .array([.string("Plan"), .string("Build"), .string("Verify")]),
+            "phases": .array([.object(["name": .string("Plan"), "rounds": .int(1)])]),
+            "currentPhase": .string("Plan"),
+            "nodes": .array([]),
+        ]))
+        XCTAssertEqual(parsedRun?.nodes.map(\.label), ["Plan", "Build", "Verify"])
+        XCTAssertEqual(parsedRun?.phaseCount, 3)
+    }
 }

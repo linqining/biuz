@@ -1758,33 +1758,57 @@ extension ZCodeServerConnection {
     }
 }
 
-/// P-013 按分组视图纯函数（web TaskGroupedView 同口径）：taskId ↔ sessions 行 id
-/// 对位；组间 groups[] 声明序；组内 updatedAt 降序；不在任何组的会话归尾区。
+/// P-013 / F5 按分组视图纯函数（web TaskGroupedView 同口径）：
+/// - 按 `order` 中 `type == "group"` 顺序排列（未在 order 中的组按声明序追加）；
+/// - 保留空分组（新建空分组立即可见，不消失）；
+/// - 返回携带 `groupId`，调用方按 `groupId` 精确匹配组元数据（避免重名分组错改他人）；
+/// - 组内按 updatedAt 降序；不在任何组的会话归尾区。
 func taskGroupSections(
     conversations: [(id: String, title: String, updatedAt: Double)],
     groups: [RelayTaskGroup],
     members: [RelayTaskGroupMember],
-    fallbackTitle: String
-) -> [(title: String, items: [(id: String, title: String, updatedAt: Double)])] {
+    fallbackTitle: String,
+    order: [RelayTaskOrderEntry] = []
+) -> [(groupId: String?, title: String, items: [(id: String, title: String, updatedAt: Double)])] {
     let byId = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-    var out: [(title: String, items: [(id: String, title: String, updatedAt: Double)])] = []
+    let orderRank: [String: Int] = {
+        var rank: [String: Int] = [:]
+        var idx = 0
+        for entry in order where entry.type == "group" {
+            if rank[entry.key] == nil {
+                rank[entry.key] = idx
+                idx += 1
+            }
+        }
+        return rank
+    }()
+    let orderedGroups = groups.enumerated().sorted { lhs, rhs in
+        let lRank = orderRank[lhs.element.id]
+        let rRank = orderRank[rhs.element.id]
+        switch (lRank, rRank) {
+        case let (a?, b?): return a < b
+        case (_?, nil): return true
+        case (nil, _?): return false
+        case (nil, nil): return lhs.offset < rhs.offset
+        }
+    }.map(\.element)
+
+    var out: [(groupId: String?, title: String, items: [(id: String, title: String, updatedAt: Double)])] = []
     var assigned = Set<String>()
-    for group in groups {
+    for group in orderedGroups {
         let groupTasks = members.filter { $0.groupId == group.id }
         let items = groupTasks.compactMap { m -> (id: String, title: String, updatedAt: Double)? in
             guard let conv = byId[m.taskId] else { return nil }
             return (id: conv.id, title: conv.title, updatedAt: conv.updatedAt)
         }.sorted { $0.updatedAt > $1.updatedAt }
         assigned.formUnion(groupTasks.map(\.taskId))
-        if !items.isEmpty {
-            out.append((title: group.title, items: items))
-        }
+        out.append((groupId: group.id, title: group.title, items: items))
     }
     let ungrouped = conversations
         .filter { !assigned.contains($0.id) }
         .sorted { $0.updatedAt > $1.updatedAt }
     if !ungrouped.isEmpty {
-        out.append((title: fallbackTitle, items: ungrouped))
+        out.append((groupId: nil, title: fallbackTitle, items: ungrouped))
     }
     return out
 }

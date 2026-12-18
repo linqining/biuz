@@ -471,13 +471,21 @@ struct SettingsView: View {
                                 settings.update { $0.showThinkingProcess = newValue }
                             }),
                           identifier: "12-row-thinking")
-                // G7（2026-11-25）：消息流内待办卡开关（web messageStreamShowTodos
-                // default(false) 同值同义；本机偏好——桌面侧同名设置走「桌面设置」页同步）
+                // G7 / U4：消息流内待办卡开关（web messageStreamShowTodos 默认关；
+                // 连接态同步写入桌面 setting.update 消除本地/桌面脑裂）
                 toggleRow(icon: "list.checklist", title: "消息流显示待办卡", subtitle: "开启后 TodoWrite 工具卡在会话流内展开",
                           isOn: Binding(
                             get: { settings.value.showTodosInStream },
                             set: { newValue in
                                 settings.update { $0.showTodosInStream = newValue }
+                                if case .connected = session.mode {
+                                    let connection = session.connection
+                                    Task {
+                                        _ = try? await connection.call(
+                                            "setting", "update",
+                                            .json(.object(["messageStreamShowTodos": .bool(newValue)])))
+                                    }
+                                }
                             }),
                           identifier: "12-row-stream-todos")
             }
@@ -1186,6 +1194,8 @@ struct AppearanceSettingsView: View {
                 Text("默认使用浅色主题；选择「跟随系统」后随系统深浅变化即时换肤，选择固定档则始终保持该主题。")
                     .font(T.font(12))
                     .foregroundColor(T.text3)
+                // F9：界面字号（12–20 px，默认 14 px；写入 UiFontSize.px 实时刷新全端）
+                UiFontSizeSettingsSection()
                 // G42 残面：代码预览设置（web codePreviewSettings 三键——字号/行号/换行；
                 // 本地偏好同词面，主题双键 TinySyntax 无 shiki 面不投影）
                 CodePreviewSettingsSection()
@@ -1195,6 +1205,43 @@ struct AppearanceSettingsView: View {
         .background(T.bg)
         .navigationTitle("外观")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// F9：界面字号设置卡（对齐 Android AppearanceScreen 与上游 uiFontSize.ts 12–20px 默认 14px）
+private struct UiFontSizeSettingsSection: View {
+    private let choices: [Int] = [12, 13, 14, 16, 18, 20]
+    @State private var selectedPx: Int = Int(UiFontSize.px.rounded())
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: T.sp2) {
+            HStack {
+                Text(String(localized: "界面字号"))
+                    .font(T.font(13, .semibold))
+                    .foregroundColor(T.text2)
+                Spacer()
+                Text("\(selectedPx) px")
+                    .font(T.mono(12))
+                    .foregroundColor(T.text3)
+            }
+            HStack(spacing: T.sp1) {
+                ForEach(choices, id: \.self) { px in
+                    Button {
+                        selectedPx = px
+                        UiFontSize.px = CGFloat(px)
+                    } label: {
+                        Text("\(px)")
+                            .font(T.mono(12, selectedPx == px ? .semibold : .regular))
+                            .foregroundColor(selectedPx == px ? T.onAccent : T.text2)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(selectedPx == px ? T.accent : T.bgInput)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("12-ui-font-size-\(px)")
+                }
+            }
+        }
     }
 }
 

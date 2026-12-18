@@ -200,6 +200,7 @@ actor ChannelClient: RPCChannelTransport {
         failPending(closedError)
         failInitializeWaiters(closedError)
         eventHandlers.removeAll()
+        eventErrorHandlers.removeAll()
         onClosed?(nil)
     }
 
@@ -210,6 +211,7 @@ actor ChannelClient: RPCChannelTransport {
         failPending(rpcError)
         failInitializeWaiters(rpcError)
         eventHandlers.removeAll()
+        eventErrorHandlers.removeAll()
         onClosed?(error)
     }
 

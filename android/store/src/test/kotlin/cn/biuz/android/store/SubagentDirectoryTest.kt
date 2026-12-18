@@ -67,16 +67,13 @@ class SubagentDirectoryTest {
         assertEquals("failed", page.items[1].status)
         assertEquals("cursor-2", page.nextCursor, "nextCursor 缺席 = 已到末页")
 
-        // 参数形状：**严格只有三键**——`zcodeSessionSubagentsParamsSchema` 是 `.strict()`，
-        // 带 workspacePath/workspaceIdentity 会被整条拒收（A4 纪律；本轮真机实证
-        // `Method not found: session/subagents` 是另一回事，见下）
+        // 参数形状（【实证·上游仓 zcodeAgent.ts:299-304 + zcodeAgentService.ts:5011-5021】）：
+        // zcode-agent.listSessionSubagents 继承 ZCodeAgentSessionTarget，必须携带 workspacePath/workspaceIdentity? + sessionId。
         val args = f.transport.subagentDirectoryArgs.single()
         assertEquals("sess-1", args["sessionId"]?.stringValue)
-        assertEquals(
-            setOf("sessionId", "endedLimit"),
-            args.keys,
-            "strict 参数层禁多余键（不得带会话域 workspace 信封）",
-        )
+        assertEquals("/conn/ws", args["workspacePath"]?.stringValue)
+        assertEquals("conn-ident", args["workspaceIdentity"]?.stringValue)
+        assertEquals(20L, args["endedLimit"]?.longValue())
     }
 
     @Test

@@ -411,10 +411,12 @@ internal fun RemoteConversationStore.parseHookReviewItemsImpl(
         if (id.isNullOrEmpty()) return@mapNotNull null
         WorkspaceHookReviewItem(
             id = id,
-            title = obj["title"]?.stringValue
+            title = obj["displayName"]?.stringValue
+                ?: obj["title"]?.stringValue
                 ?: obj["name"]?.stringValue
                 ?: obj["hookName"]?.stringValue,
-            detail = obj["summary"]?.stringValue
+            detail = obj["displayCommand"]?.stringValue
+                ?: obj["summary"]?.stringValue
                 ?: obj["description"]?.stringValue
                 ?: obj["command"]?.stringValue,
             trustState = obj["trustState"]?.stringValue,
@@ -593,8 +595,11 @@ internal suspend fun RemoteConversationStore.settingCallCandidates(command: Stri
     var lastError: Exception? = null
     for (channel in SETTING_CHANNEL_CANDIDATES) {
         try {
-            return transport.call(channel, command, RPCValue.json(JSONValue.Obj(fields))).jsonValue
-                ?: continue
+            val reply = transport.call(channel, command, RPCValue.json(JSONValue.Obj(fields)))
+            // 【实证·上游仓 setting.ts:14-22】setting.update 返回 Promise<void>（线缆为 RPCValue.Undefined），
+            // 不可因 jsonValue == null 误判失败并跌落不存在的 "settingService" 频道。
+            return reply.jsonValue
+                ?: if (command == "update") JSONValue.Obj(emptyMap()) else continue
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -622,27 +627,70 @@ internal suspend fun RemoteConversationStore.autoArchiveSettingsImpl(): AutoArch
     )
 }
 
-/** G43：批量删除已归档任务（web archivedTaskDeletion.ts:58-100 同构——同一 workspace
- * 一次 RPC；归档行 directory 分块，identity 查 allWorkspaces；一项失败不回滚其它） */
+/** G43 / F5：批量删除已归档任务（web archivedTaskDeletion.ts:58-100 同构——按各任务归属工作区
+ * 分块下发 zcode-task.deleteArchivedTasks，identity 查 allWorkspaces；一块失败不回滚其它）。 */
 internal suspend fun RemoteConversationStore.deleteArchivedTasksImpl(taskIds: List<String>): ArchivedTaskDeletionResult? {
-    // Android 归档清单页单 workspace 语境（listArchivedTasks 拉取同源 workspace）：
-    // 统一按连接 workspace 归块（web archivedTaskDeletion 按 workspace 分组的移动端简化）
-    val fields = LinkedHashMap<String, JSONValue>()
-    fields["workspacePath"] = JSONValue.Str(workspace.path)
-    workspace.workspaceIdentity?.let { fields["workspaceIdentity"] = JSONValue.Str(it) }
-    fields["taskIds"] = JSONValue.Arr(taskIds.map { JSONValue.Str(it) })
-    val json: JSONValue = try {
-        transport.call("zcode-task", "deleteArchivedTasks", RPCValue.json(JSONValue.Obj(fields))).jsonValue
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
+    if (taskIds.isEmpty()) {
+        return ArchivedTaskDeletionResult(emptyList(), emptyList(), emptyList())
+    }
+    val summaries = sessionsIndex?.sessionSummaries().orEmpty()
+    val groups = LinkedHashMap<String, Pair<String?, MutableList<String>>>()
+    for (taskId in taskIds) {
+        val ownPath = summaries[taskId]?.workspacePath?.takeIf { it.isNotEmpty() } ?: workspace.path
+        val identity = if (ownPath == workspace.path) {
+            workspace.workspaceIdentity
+        } else {
+            allWorkspaces.firstOrNull { it.path == ownPath }?.workspaceIdentity
+        }
+        groups.getOrPut(ownPath) { identity to mutableListOf() }.second.add(taskId)
+    }
+    val deletedAll = mutableListOf<String>()
+    val skippedAll = mutableListOf<String>()
+    val failedAll = mutableListOf<String>()
+    var anySuccessCall = false
+    for ((path, pair) in groups) {
+        val (identity, ids) = pair
+        val fields = LinkedHashMap<String, JSONValue>()
+        fields["workspacePath"] = JSONValue.Str(path)
+        if (!identity.isNullOrEmpty()) fields["workspaceIdentity"] = JSONValue.Str(identity)
+        fields["taskIds"] = JSONValue.Arr(ids.map { JSONValue.Str(it) })
+        val json: JSONValue? = try {
+            transport.call("zcode-task", "deleteArchivedTasks", RPCValue.json(JSONValue.Obj(fields))).jsonValue
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            lastTaskWriteFailure = (e as? RPCError)?.message ?: e.message ?: ""
+            null
+        }
+        val d = json?.objectValue
+        if (d == null) {
+            failedAll.addAll(ids)
+            continue
+        }
+        anySuccessCall = true
+        val ok = d["deletedTaskIds"]?.arrayValue.orEmpty().mapNotNull { it.stringValue }.toSet()
+        val skip = d["skippedTaskIds"]?.arrayValue.orEmpty().mapNotNull { it.stringValue }.toSet()
+        for (id in ids) {
+            when {
+                id in ok -> deletedAll.add(id)
+                id in skip -> skippedAll.add(id)
+                else -> failedAll.add(id)
+            }
+        }
+    }
+    if (!anySuccessCall && deletedAll.isEmpty() && skippedAll.isEmpty()) {
         return null
-    } ?: return null
-    val d = json.objectValue ?: return null
+    }
+    if (deletedAll.isNotEmpty()) {
+        sessionsIndex?.let { index ->
+            index.archivedTaskIds = index.archivedTaskIds - deletedAll.toSet()
+            index.pinnedTaskIds = index.pinnedTaskIds - deletedAll.toSet()
+        }
+    }
     return ArchivedTaskDeletionResult(
-        deletedTaskIds = d["deletedTaskIds"]?.arrayValue.orEmpty().mapNotNull { it.stringValue },
-        skippedTaskIds = d["skippedTaskIds"]?.arrayValue.orEmpty().mapNotNull { it.stringValue },
-        failedTaskIds = d["failedTaskIds"]?.arrayValue.orEmpty().mapNotNull { it.stringValue },
+        deletedTaskIds = deletedAll,
+        skippedTaskIds = skippedAll,
+        failedTaskIds = failedAll,
     )
 }
 
@@ -1370,6 +1418,8 @@ internal suspend fun RemoteConversationStore.refreshTaskMembershipImpl() {
     val scopes = RemoteConversationStore.membershipScopes(allWorkspaces, bootstrapWorkspaces, workspace)
     val pinned = HashSet<String>()
     val archived = HashSet<String>()
+    var pinnedSucceeded = 0
+    var archivedSucceeded = 0
     coroutineScope {
         val deferred = scopes.map { scope ->
             async {
@@ -1393,20 +1443,28 @@ internal suspend fun RemoteConversationStore.refreshTaskMembershipImpl() {
                         it.objectValue?.get("taskId")?.stringValue
                             ?: it.objectValue?.get("sessionId")?.stringValue
                     }
-                    scope.third to ids
+                    Triple(scope.third, true, ids)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    scope.third to emptyList<String>() // 单区失败跳过（web 同构）
+                    Triple(scope.third, false, emptyList<String>()) // 单区失败跳过（web 同构）
                 }
             }
         }
-        for ((isPinned, ids) in deferred.awaitAll()) {
-            if (isPinned) pinned.addAll(ids) else archived.addAll(ids)
+        for ((isPinned, ok, ids) in deferred.awaitAll()) {
+            if (!ok) continue
+            if (isPinned) {
+                pinnedSucceeded += 1
+                pinned.addAll(ids)
+            } else {
+                archivedSucceeded += 1
+                archived.addAll(ids)
+            }
         }
     }
-    index.pinnedTaskIds = pinned
-    index.archivedTaskIds = archived
+    // M10：仅当至少有一次对应 RPC 成功时才覆写，全区瞬断保留上次成功集合不清空
+    if (pinnedSucceeded > 0) index.pinnedTaskIds = pinned
+    if (archivedSucceeded > 0) index.archivedTaskIds = archived
 }
 
 /**

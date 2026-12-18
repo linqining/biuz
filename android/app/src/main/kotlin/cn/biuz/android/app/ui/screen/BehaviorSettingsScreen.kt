@@ -56,6 +56,7 @@ fun BehaviorSettingsScreen(
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val mode by session.mode.collectAsStateWithLifecycle()
+    val appSettings = cn.biuz.android.app.ui.LocalAppSettings.current
     val store = surface.conversation
     val scope = rememberCoroutineScope()
     val connected = mode is AppSession.Mode.Connected
@@ -74,6 +75,7 @@ fun BehaviorSettingsScreen(
         askAutoResolution = settings["askUserQuestionAutoResolutionEnabled"]?.boolValue ?: true
         modelIoRetention = settings["modelIoFullRetentionEnabled"]?.boolValue ?: false
         showTodos = settings["messageStreamShowTodos"]?.boolValue ?: false
+        appSettings.setShowTodosInStream(showTodos)
         showReasoning = settings["messageStreamShowReasoning"]?.boolValue ?: true
     }
 
@@ -229,6 +231,7 @@ fun BehaviorSettingsScreen(
                             onToggle = { newValue ->
                                 write("messageStreamShowTodos", JSONValue.Bool(newValue)) {
                                     showTodos = newValue
+                                    appSettings.setShowTodosInStream(newValue)
                                 }
                             },
                             testTagId = "12-behavior-todos",

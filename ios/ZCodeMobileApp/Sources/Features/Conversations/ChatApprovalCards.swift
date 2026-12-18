@@ -28,14 +28,39 @@ struct PermissionOptionMatrix: Equatable {
         var rAlways = RemoteInteractionOption?.none
         var custom: [RemoteInteractionOption] = []
         for option in options {
-            switch Self.family(of: option.id) {
-            case .allowOnce where once == nil: once = option
-            case .allowAlways where always == nil: always = option
-            case .rejectOnce where rOnce == nil: rOnce = option
-            case .rejectAlways where rAlways == nil: rAlways = option
-            case .allowOnce, .allowAlways, .rejectOnce, .rejectAlways: break // 重复项忽略
-            case .custom: custom.append(option)
+            switch Self.family(of: option) {
+            case .allowOnce:
+                if once == nil {
+                    once = option
+                } else if once?.id != option.id {
+                    // U6：同族异 id（如 allowSession 与 allowOnce/allowAlways 并存）不静默吞弃，转入 customOptions 直选
+                    custom.append(option)
+                }
+            case .allowAlways:
+                if always == nil {
+                    always = option
+                } else if always?.id != option.id {
+                    custom.append(option)
+                }
+            case .rejectOnce:
+                if rOnce == nil {
+                    rOnce = option
+                } else if rOnce?.id != option.id {
+                    custom.append(option)
+                }
+            case .rejectAlways:
+                if rAlways == nil {
+                    rAlways = option
+                } else if rAlways?.id != option.id {
+                    custom.append(option)
+                }
+            case .custom:
+                custom.append(option)
             }
+        }
+        // CLI 下发单个 "deny" 时，始终允许档的拒绝方向同样映射到 "deny"（与 Android P2 对齐）
+        if rAlways == nil, let rOnce, rOnce.kind == "deny" || rOnce.id.lowercased() == "deny" {
+            rAlways = rOnce
         }
         allowOnce = once
         allowAlways = always
@@ -44,12 +69,24 @@ struct PermissionOptionMatrix: Equatable {
         customOptions = custom
     }
 
-    /// web dQ 同款归一（子串判定，兼容 always allow 等变体写法）
+    /// 优先按上游规范 `option.kind` 归桶，缺省回退 `family(of: id)`；
+    /// 识别 `allowSession` 为 `.allowAlways` 候选（与 `allowAlways` 共存时后者进 `customOptions` 保留不丢失）。
+    static func family(of option: RemoteInteractionOption) -> PermissionFamily {
+        switch option.kind {
+        case "allowOnce": return .allowOnce
+        case "allowAlways": return .allowAlways
+        case "deny": return .rejectOnce
+        case "custom": return .custom
+        default: return family(of: option.id)
+        }
+    }
+
+    /// web dQ 同款归一（子串判定，兼容 always allow / allowSession 等变体写法）
     static func family(of id: String) -> PermissionFamily {
         let normalized = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let isAllow = normalized.contains("allow") || normalized.contains("approve")
         let isReject = normalized.contains("reject") || normalized.contains("deny")
-        let isAlways = normalized.contains("always")
+        let isAlways = normalized.contains("always") || normalized.contains("session")
         if isAllow && isAlways { return .allowAlways }
         if isAllow { return .allowOnce }
         if isReject && isAlways { return .rejectAlways }
@@ -156,11 +193,22 @@ struct ApprovalInteractionCard: View {
     // G21（2026-11-25）：拒绝反馈原文（freeText=true 才显示输入行；仅拒绝时携带）
     @State private var feedbackText = ""
 
-    /// G21：反馈行在场判定（web PermissionDialog.tsx:631 hasFeedbackInput 同构——
-    /// request.freeText === true 且存在拒绝方向选项；工作流 refine 选项桌面专属不在此）
+    /// G21 / U6：反馈行在场判定（web PermissionDialog.tsx:631 hasFeedbackInput 同构——
+    /// request.freeText === true 或存在工作流 refine 选项时展示）
     private var showsFeedbackInput: Bool {
-        interaction.permissionFreeText && matrix.canDecide(approved: false, always: scope == .always)
-            || interaction.permissionFreeText && (!interaction.options.isEmpty)
+        let hasRefine = matrix.customOptions.contains { $0.id.lowercased() == "refine" }
+        return hasRefine
+            || (interaction.permissionFreeText && (matrix.canDecide(approved: false, always: scope == .always) || !interaction.options.isEmpty))
+    }
+
+    /// 判定自定义选项是否属于批准语义（refine / deny / reject 不盖批准朱印）
+    private static func isApprovalOption(_ option: RemoteInteractionOption) -> Bool {
+        if option.kind == "deny" { return false }
+        let normalized = option.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "refine" || normalized.contains("reject") || normalized.contains("deny") || normalized == "cancel" {
+            return false
+        }
+        return true
     }
 
     var body: some View {
@@ -206,10 +254,30 @@ struct ApprovalInteractionCard: View {
             if matrix.isAllCustom, !matrix.customOptions.isEmpty {
                 // options 全为非四族 id → chips 即选项，
                 // 单选即决（自带方向语义，点选即发原生 optionId），批准/拒绝两钮整组隐藏
+                if showsFeedbackInput {
+                    TextField(
+                        String(localized: "告诉模型接下来应该怎么做..."),
+                        text: $feedbackText,
+                        axis: .vertical)
+                        .font(T.font(13))
+                        .lineLimit(1...3)
+                        .padding(T.sp2)
+                        .background(T.bgInput)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                        .accessibilityIdentifier("05-approval-feedback")
+                }
                 FlowChips(items: matrix.customOptions.map(\.label), identifierPrefix: "05-choice") { label in
                     if let option = matrix.customOptions.first(where: { $0.label == label }) {
-                        // 原生 optionId 单选即决：提交型决议落朱印「照办」（motion-spec 口径）
-                        decideWith(optionId: option.id, approved: true)
+                        let isRefine = option.id.lowercased() == "refine"
+                        let trimmed = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if isRefine, trimmed.isEmpty {
+                            decisionError = String(localized: "请先输入调整意见再提交")
+                            return
+                        }
+                        decideWith(
+                            optionId: option.id,
+                            approved: Self.isApprovalOption(option),
+                            feedback: trimmed.isEmpty ? nil : trimmed)
                     }
                 }
             } else {
@@ -319,11 +387,19 @@ struct ApprovalInteractionCard: View {
         .accessibilityIdentifier(item.identifier)
     }
 
-    /// 服务端自定义选项 chip（单选即决：点选即发该原生 optionId）
+    /// 服务端自定义选项 chip（单选即决：点选即发该原生 optionId；refine 必填反馈且不盖批准印）
     private func directChip(_ option: RemoteInteractionOption) -> some View {
-        Button {
-            // 服务端自定义直选 chip：同「单选即决」口径，落朱印「照办」
-            decideWith(optionId: option.id, approved: true)
+        let isRefine = option.id.lowercased() == "refine"
+        let trimmedFeedback = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Button {
+            if isRefine, trimmedFeedback.isEmpty {
+                decisionError = String(localized: "请先输入调整意见再提交")
+                return
+            }
+            decideWith(
+                optionId: option.id,
+                approved: Self.isApprovalOption(option),
+                feedback: isRefine ? trimmedFeedback : nil)
         } label: {
             Text(option.label)
                 .font(T.font(12, .medium))
@@ -333,7 +409,7 @@ struct ApprovalInteractionCard: View {
                 .background(T.bgInput)
                 .clipShape(Capsule())
         }
-        .disabled(deciding || snoozing)
+        .disabled(deciding || snoozing || (isRefine && trimmedFeedback.isEmpty))
         .accessibilityIdentifier("05-choice-custom-\(option.id)")
     }
 
@@ -1008,7 +1084,23 @@ struct UserInputInteractionCard: View {
                         .accessibilityIdentifier("05-userinput-previous")
                     }
                     Spacer()
-                    Button(String(localized: "跳过")) { skip() }
+                    Button(String(localized: "取消")) { skip() }
+                        .font(T.font(13, .medium))
+                        .foregroundColor(T.text3)
+                        .frame(minHeight: 44)
+                        .disabled(submitting)
+                        .accessibilityIdentifier("05-userinput-cancel")
+                    Button(String(localized: "跳过此题")) {
+                        snoozeAutoResolutionOnInteract()
+                        let qid = questions[index].id
+                        selections.removeValue(forKey: qid)
+                        texts.removeValue(forKey: qid)
+                        if index < questions.count - 1 {
+                            questionIndex = index + 1
+                        } else {
+                            submitQuestions()
+                        }
+                    }
                         .font(T.font(13, .medium))
                         .foregroundColor(T.text3)
                         .frame(minHeight: 44)
@@ -1230,10 +1322,15 @@ struct UserInputInteractionCard: View {
     }
 
     private func binding(for questionID: String) -> Binding<String> {
-        Binding(
+        let isMulti = interaction.questions.first(where: { $0.id == questionID })?.multiSelect ?? false
+        return Binding(
             get: { texts[questionID] ?? "" },
             set: {
                 if !$0.isEmpty { snoozeAutoResolutionOnInteract() }
+                if !isMulti, !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    // U6：单选题输入自定义文本时清空已选预设项
+                    selections[questionID] = []
+                }
                 texts[questionID] = $0
             })
     }
@@ -1245,6 +1342,10 @@ struct UserInputInteractionCard: View {
             if current.contains(value) { current.remove(value) } else { current.insert(value) }
         } else {
             current = current.contains(value) ? [] : [value]
+            if !current.isEmpty {
+                // U6：单选题选择预设项时清空自定义文本
+                texts[question.id] = ""
+            }
         }
         selections[question.id] = current
     }
@@ -1270,9 +1371,15 @@ struct UserInputInteractionCard: View {
         var answers: [String: JSONValue] = [:]
         var content: [String: JSONValue] = [:]
         for (index, question) in interaction.questions.enumerated() {
-            var values = Array(selections[question.id] ?? []).sorted()
             let text = (texts[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { values.append(text) }
+            var values: [String]
+            if !question.multiSelect, !text.isEmpty {
+                // U6：单选题自定义文本优先（与选项互斥），避免 values[0] 丢弃用户输入
+                values = [text]
+            } else {
+                values = Array(selections[question.id] ?? []).sorted()
+                if !text.isEmpty { values.append(text) }
+            }
             guard !values.isEmpty else { continue }
             answers[question.question] = .string(values.joined(separator: ", "))
             content["answer_\(index)"] = question.multiSelect

@@ -815,9 +815,9 @@ struct WorkflowPanelContent: View {
             }
             phaseChain
             saveRow
-            // 已结束的 run 不渲染控制条：amendWorkflowRunSettings / 并发调整对死 run 桌面
-            // 必拒（假可供性），「暂停目标」在「目标」面板有同功能入口（与 Android 同步）
-            if run.isLive {
+            // U5：已结束但 resumable 的 run 仍需呈现「恢复运行」按钮；
+            // controlBar 内部对仅活态有效的暂停目标 / 子代理模型 / 并发控件单独门控。
+            if run.isLive || run.resumable {
                 controlBar
             }
         }
@@ -1265,59 +1265,61 @@ struct WorkflowPanelContent: View {
 
     private var controlBar: some View {
         HStack(spacing: T.sp2) {
-            // 目标暂停/继续（桌面顶栏 onPauseGoal/onResumeGoal 同语义；无 goal 不渲染）
-            if hasGoal {
-                controlButton(
-                    icon: goalPaused ? "play.fill" : "pause.fill",
-                    text: goalPaused ? String(localized: "继续目标") : String(localized: "暂停目标")) {
-                        await onPauseGoal()
-                    }
-                    .accessibilityIdentifier("05-wf-act-pause")
-            }
+            if run.isLive {
+                // 目标暂停/继续（桌面顶栏 onPauseGoal/onResumeGoal 同语义；无 goal 不渲染）
+                if hasGoal {
+                    controlButton(
+                        icon: goalPaused ? "play.fill" : "pause.fill",
+                        text: goalPaused ? String(localized: "继续目标") : String(localized: "暂停目标")) {
+                            await onPauseGoal()
+                        }
+                        .accessibilityIdentifier("05-wf-act-pause")
+                }
 
-            // 子代理模型（amendWorkflowRunSettings.subagentModel；nil = 跟随主模型；
-            // 按套餐分组展示——个人套餐/体验套餐，数据缺席退化为平铺列表）
-            Menu {
-                MenuPicker(label: String(localized: "跟随主模型"), model: nil, current: run.subagentModel, onPick: pickModel)
-                if groupedModels.isEmpty {
-                    ForEach(availableModels, id: \.self) { model in
-                        MenuPicker(label: model, model: model, current: run.subagentModel, onPick: pickModel)
-                    }
-                } else {
-                    ForEach(groupedModels) { group in
-                        Section(group.plan) {
-                            ForEach(group.models, id: \.self) { model in
-                                MenuPicker(label: model, model: model, current: run.subagentModel, onPick: pickModel)
+                // 子代理模型（amendWorkflowRunSettings.subagentModel；nil = 跟随主模型；
+                // 按套餐分组展示——个人套餐/体验套餐，数据缺席退化为平铺列表）
+                Menu {
+                    MenuPicker(label: String(localized: "跟随主模型"), model: nil, current: run.subagentModel, onPick: pickModel)
+                    if groupedModels.isEmpty {
+                        ForEach(availableModels, id: \.self) { model in
+                            MenuPicker(label: model, model: model, current: run.subagentModel, onPick: pickModel)
+                        }
+                    } else {
+                        ForEach(groupedModels) { group in
+                            Section(group.plan) {
+                                ForEach(group.models, id: \.self) { model in
+                                    MenuPicker(label: model, model: model, current: run.subagentModel, onPick: pickModel)
+                                }
                             }
                         }
                     }
+                } label: {
+                    controlLabel(
+                        icon: "cpu",
+                        text: run.subagentModel.map { Self.shortModelName($0) }
+                            ?? String(localized: "跟随主模型"))
                 }
-            } label: {
-                controlLabel(
-                    icon: "cpu",
-                    text: run.subagentModel.map { Self.shortModelName($0) }
-                        ?? String(localized: "跟随主模型"))
-            }
-            .accessibilityIdentifier("05-wf-act-model")
+                .accessibilityIdentifier("05-wf-act-model")
 
-            // 并发 agent 数（amendWorkflowRunSettings.maxConcurrency）。上游语义：
-            // run.concurrency.limit = 本 run 自己的界；nil = 跟随默认 D（不是「无上限」）。
-            Menu {
-                ForEach(concurrencyChoices, id: \.self) { limit in
+                // 并发 agent 数（amendWorkflowRunSettings.maxConcurrency）。上游语义：
+                // run.concurrency.limit = 本 run 自己的界；nil = 跟随默认 D（不是「无上限」）。
+                Menu {
+                    ForEach(concurrencyChoices, id: \.self) { limit in
+                        MenuConcurrencyPicker(
+                            label: "\(limit)", limit: limit,
+                            current: run.concurrencyLimit, onPick: pickConcurrency)
+                    }
                     MenuConcurrencyPicker(
-                        label: "\(limit)", limit: limit,
+                        label: String(localized: "跟随默认"), limit: nil,
                         current: run.concurrencyLimit, onPick: pickConcurrency)
+                } label: {
+                    controlLabel(
+                        icon: "square.stack.3d.up",
+                        text: run.concurrencyLimit.map { String(localized: "并发 \($0)") }
+                            ?? String(localized: "并发默认"))
                 }
-                MenuConcurrencyPicker(
-                    label: String(localized: "跟随默认"), limit: nil,
-                    current: run.concurrencyLimit, onPick: pickConcurrency)
-            } label: {
-                controlLabel(
-                    icon: "square.stack.3d.up",
-                    text: run.concurrencyLimit.map { String(localized: "并发 \($0)") }
-                        ?? String(localized: "并发默认"))
+                .accessibilityIdentifier("05-wf-act-concurrency")
             }
-            .accessibilityIdentifier("05-wf-act-concurrency")
 
             Spacer(minLength: 0)
 
@@ -1833,7 +1835,6 @@ struct BackgroundBashOutputSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var info: BackgroundBashOutputInfo?
     @State private var errorText: String?
-    @State private var pollTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -1845,7 +1846,13 @@ struct BackgroundBashOutputSheet: View {
                                 .font(T.mono(10, .semibold))
                                 .foregroundColor(status == "running" ? T.blue : T.text3)
                         }
-                        if let output = info.output, !output.isEmpty {
+                        if info.kind != "output" {
+                            Text(info.kind == "unsupported"
+                                ? String(localized: "当前桌面端不支持后台输出查看")
+                                : String(localized: "（当前任务输出不可用）"))
+                                .font(T.font(12))
+                                .foregroundColor(T.text3)
+                        } else if let output = info.output, !output.isEmpty {
                             Text(output)
                                 .font(T.mono(11))
                                 .foregroundColor(T.text)
@@ -1890,25 +1897,28 @@ struct BackgroundBashOutputSheet: View {
                 }
             }
         }
-        .task { await poll() }
-        .onDisappear { pollTask?.cancel() }
+        // U9：直接在结构化 .task 内轮询并使用可取消 Task.sleep，页面消失即刻中止轮询
+        .task(id: workId) { await poll() }
         .accessibilityIdentifier("05-bash-output-sheet")
     }
 
     private func poll() async {
-        pollTask?.cancel()
-        pollTask = Task {
-            while !Task.isCancelled {
-                if let fetched = await fetch(workId) {
-                    info = fetched
-                    errorText = nil
-                    // 非 output / 非 running：终态或不可用，停止轮询
-                    if fetched.kind != "output" || fetched.status != "running" { return }
-                } else {
-                    errorText = String(localized: "输出读取失败（连接中断或桌面端不支持）")
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+        while !Task.isCancelled {
+            if let fetched = await fetch(workId) {
+                guard !Task.isCancelled else { return }
+                info = fetched
+                errorText = nil
+                // 非 output / 非 running：终态或不可用，停止轮询
+                if fetched.kind != "output" || fetched.status != "running" { return }
+            } else {
+                guard !Task.isCancelled else { return }
+                errorText = String(localized: "输出读取失败（连接中断或桌面端不支持）")
+                return
+            }
+            do {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            } catch {
+                return
             }
         }
     }

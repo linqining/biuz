@@ -79,6 +79,10 @@
     <string name="chat_tool_verb_edit">编辑</string>
     <string name="chat_tool_verb_ask">提问</string>
     <string name="chat_tool_verb_browser">浏览</string>
+    <string name="chat_tool_verb_todo">待办</string>
+    <string name="chat_tool_verb_mcp">MCP</string>
+    <string name="chat_tool_verb_webfetch">抓取</string>
+    <string name="chat_tool_verb_search">搜索</string>
     <!-- 工具卡动作词/块标题（web ToolCallBlocks 时态口径，2026-11-23） -->
     <string name="chat_tool_pending">待处理</string>
     <string name="chat_tool_failed">失败</string>
@@ -850,7 +854,7 @@
     <string name="desktop_key_httpProxyCaCertPath">自定义代理证书</string>
     <string name="desktop_key_embeddedBrowserAllowInsecureCertificates">忽略证书校验</string>
     <string name="desktop_key_embeddedBrowserViewportPreference">浏览器视口偏好</string>
-    <string name="desktop_key_computerUseComposerEntryHidden">输入框显示电脑操作按钮</string>
+    <string name="desktop_key_computerUseComposerEntryHidden">隐藏输入框电脑操作按钮</string>
     <string name="desktop_key_taskAutoArchiveEnabled">自动归档旧任务</string>
     <string name="desktop_key_taskAutoArchiveOlderThanDays">归档保留时长（天）</string>
     <string name="desktop_key_closeToTrayOnWindows">关闭时隐藏到托盘</string>

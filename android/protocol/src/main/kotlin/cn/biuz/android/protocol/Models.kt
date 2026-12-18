@@ -15,7 +15,7 @@ package cn.biuz.android.protocol
 enum class MessageRole { user, agent }
 enum class MessageStatus { done, streaming }
 enum class ToolCallStatus { running, done, failed }
-enum class ToolKind { bash, edit, read, ask, browser }
+enum class ToolKind { bash, edit, read, ask, browser, todo, mcp, webfetch, search }
 
 /** 工具调用卡（会话流内嵌）（Models.swift:9-23） */
 data class ToolCall(

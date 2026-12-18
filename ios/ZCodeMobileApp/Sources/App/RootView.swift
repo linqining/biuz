@@ -82,9 +82,8 @@ struct RootView: View {
         .onChange(of: session.mode) { _, newMode in
             if case .connected = newMode { allowOfflineBrowsing = false }
         }
-        .task { await observeConversationBadges() }
         // mock→remote 换源后重绑观察器（store 换实例时角标重算——Empty↔remote 换源
-        // 同口径；用户实测教训：不重绑则角标停留在旧 store 残留）
+        // 同口径；单任务绑定，避免原 .task + .task(id:) 双并发观察）
         .task(id: ObjectIdentifier(conversationStore)) { await observeConversationBadges() }
     }
 

@@ -528,25 +528,13 @@ class RemoteTaskStore(
     // MARK: 桌面分组视图结构（P2-6：listGroupedTaskViewStructure，任务看板对齐桌面分组）
 
     /**
-     * 桌面分组结构只读拉取。B-2 修正（web 实证 bundle，2026-10-06）：入参恒为
-     * `{workspaceScopes:[{workspacePath, workspaceIdentity?}]}`（web 调用点
-     * `listGroupedTaskViewStructure({workspaceScopes:i})`，条目含 workspaceIdentity）
-     * ——原「先 workspaceScopes 后扁平 {workspacePath} 双形态探针」系零取证时期的
-     * 猜测序，扁平形态不在 web 调用面，撤除。失败/解析不出 → null（消费侧回退本地
-     * 状态分组并轻提示）。
+     * 桌面分组结构只读拉取（对齐上游 task-groups/contract.ts:38 + iOS RemoteTaskStore.swift:416）：
+     * 走真实频道 `task-groups.read()` 无参调用（旧 `zcode-task.listGroupedTaskViewStructure`
+     * 在上游已删除）。失败/解析不出 → null。
      */
     suspend fun groupedTaskViewStructure(): DesktopTaskGrouping? {
-        val arg = RPCValue.json(
-            JSONValue.Obj(
-                mapOf(
-                    "workspaceScopes" to JSONValue.Arr(
-                        listOf(JSONValue.Obj(taskWorkspaceScopeJson(workspace))),
-                    ),
-                ),
-            ),
-        )
         return try {
-            val result = transport.call("zcode-task", "listGroupedTaskViewStructure", arg)
+            val result = transport.call("task-groups", "read", RPCValue.Undefined)
             parseGroupedTaskView(result.jsonValue)
         } catch (e: CancellationException) {
             throw e
@@ -584,29 +572,36 @@ class RemoteTaskStore(
          * groups 数组是合法态，返回空 groups 的 grouping）。
          */
         fun parseGroupedTaskView(value: JSONValue?): DesktopTaskGrouping? {
-            val dict = value?.objectValue ?: return null
+            val top = value?.objectValue ?: return null
+            val dict = if (top.containsKey("groups")) top else (top["result"]?.objectValue ?: top)
             val rawGroups = dict["groups"]?.arrayValue ?: return null
-            // 顶层 members 按 groupId 归组（保持 members 数组序 = web 组内任务序）
-            val membersByGroup = LinkedHashMap<String, MutableList<DesktopTaskGrouping.TaskRef>>()
+            // 顶层 members 按 groupId 归组：同时支持上游 task-groups.read 规范键 `workspaceKey`+`sortOrder`
+            // 与历史 `workspacePath`/`workspaceIdentity` 形态。
+            val membersByGroup = LinkedHashMap<String, MutableList<Pair<Int, DesktopTaskGrouping.TaskRef>>>()
             for (member in dict["members"]?.arrayValue ?: emptyList()) {
                 val entry = member.objectValue ?: continue
                 val groupId = entry["groupId"]?.stringValue ?: continue
                 val taskId = entry["taskId"]?.stringValue ?: continue
-                val workspacePath = entry["workspacePath"]?.stringValue ?: continue
+                val workspacePath = entry["workspacePath"]?.stringValue
+                    ?: entry["workspaceKey"]?.stringValue
+                    ?: continue
+                val sortOrder = entry["sortOrder"].longValue()?.toInt() ?: Int.MAX_VALUE
                 membersByGroup.getOrPut(groupId) { ArrayList() }.add(
-                    DesktopTaskGrouping.TaskRef(
+                    sortOrder to DesktopTaskGrouping.TaskRef(
                         workspacePath = workspacePath,
                         workspaceIdentity = entry["workspaceIdentity"]?.stringValue,
                         taskId = taskId,
                     ),
                 )
             }
-            // 组排序：topLevelOrders 组条目 sortOrder 升序；无排序条目的组按回执序殿后
+            // 组排序：优先读上游 task-groups.read 的 `order`（{type:"group", key, sortOrder}），
+            // 兼容历史 `topLevelOrders`（{type:"group", groupId, sortOrder}）。
             val groupOrder = HashMap<String, Int>()
-            for (order in dict["topLevelOrders"]?.arrayValue ?: emptyList()) {
+            val orderArray = dict["order"]?.arrayValue ?: dict["topLevelOrders"]?.arrayValue ?: emptyList()
+            for (order in orderArray) {
                 val entry = order.objectValue ?: continue
                 if (entry["type"]?.stringValue != "group") continue
-                val groupId = entry["groupId"]?.stringValue ?: continue
+                val groupId = entry["key"]?.stringValue ?: entry["groupId"]?.stringValue ?: continue
                 groupOrder[groupId] = entry["sortOrder"].longValue()?.toInt() ?: 0
             }
             data class Entry(val group: DesktopTaskGrouping.Group, val sort: Int, val fallback: Int)
@@ -623,9 +618,10 @@ class RemoteTaskStore(
                 groups = entries
                     .sortedWith(compareBy({ it.sort }, { it.fallback }))
                     .map { entry ->
-                        // 成员归组：顶层 members 按自带 groupId 领取（组对象内无成员键——B-2）
                         val group = entry.group
-                        val refs = membersByGroup[group.id] ?: emptyList()
+                        val refs = (membersByGroup[group.id] ?: emptyList())
+                            .sortedBy { it.first }
+                            .map { it.second }
                         group.copy(taskRefs = refs, taskIds = refs.map { it.taskId })
                     },
             )

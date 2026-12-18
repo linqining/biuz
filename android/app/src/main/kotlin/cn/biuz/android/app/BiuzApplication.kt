@@ -30,6 +30,8 @@ class BiuzApplication : Application() {
         cn.biuz.android.app.ui.chat.ModelRecentsStore.init(this)
         // G42 界面字号缩放（web uiFontSize.ts 同词面；BiuZFont getter 读乘数）
         cn.biuz.android.app.ui.theme.UiFontScale.init(this)
+        // F9 代码预览偏好全局容器（默认 12px，与外观/预览/Diff/Markdown 代码块同源）
+        cn.biuz.android.app.ui.theme.CodePreviewScale.init(this)
         // G18 prompt 历史（iOS cyclePromptHistory 同构——全局发送史 cap 50）
         cn.biuz.android.app.ui.chat.PromptHistoryStore.init(this)
     }

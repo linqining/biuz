@@ -452,6 +452,8 @@ class ZCodeServerConnection(
     /** workspace-config 订阅面（connection 持有：subscribe/unsubscribe/resync 均为 promise 面） */
     private var workspaceConfigTopicPath: String? = null
     private var workspaceConfigSubscriptionId: String? = null
+    private var workspaceConfigWorkspacePath: String? = null
+    private var workspaceConfigWorkspaceIdentity: String? = null
 
     /** Store 注册 workspace-config handler 前到达的帧（快照/增量整体替换语义，重放安全） */
     private val workspaceConfigReplay = ArrayList<V4TopicFrame>()
@@ -1014,7 +1016,11 @@ class ZCodeServerConnection(
         // Store——重放面在 setFrameHandler 按 topic 精确匹配双保险）
         synchronized(routingLock) { workspaceConfigReplay.clear() }
         try {
-            relay.switchBridgeWorkspace(workspaceKey = key, workspacePath = target.path)
+            relay.switchBridgeWorkspace(
+                workspaceKey = key,
+                workspacePath = target.path,
+                workspaceIdentity = target.workspaceIdentity,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -1026,7 +1032,7 @@ class ZCodeServerConnection(
             log(ConnectLogLine.Kind.error, "工作区桥切换失败 · $detail")
             return WorkspaceSwitchResult.Failure(ConnectError.Transport(detail))
         }
-        resubscribeWorkspaceConfig(path = target.path)
+        resubscribeWorkspaceConfig(target)
         updateWorkspace(target)
         // C-11 场景③（切换工作区）：显式上报无任务的视图状态并清空本地 activeTaskId
         // （web 任务首页切换路径 `switchWorkspace` 后 `updateMobileViewState(key)` 同款
@@ -1107,21 +1113,30 @@ class ZCodeServerConnection(
         }
     }
 
-    /** 工作区切换后的 workspace-config 重订（新 topic；iOS :779-808 直译）。 */
-    private suspend fun resubscribeWorkspaceConfig(path: String) {
+    /** 工作区切换后的 workspace-config 重订（新 topic；携带完整 workspacePath/workspaceIdentity 并解析 ack.subscriptionId）。 */
+    private suspend fun resubscribeWorkspaceConfig(target: ServerWorkspaceInfo) {
         val previousTopic: String?
         val previousSubscriptionId: String?
+        val previousPath: String?
+        val previousIdentity: String?
         synchronized(routingLock) {
             previousTopic = workspaceConfigTopicPath
             previousSubscriptionId = workspaceConfigSubscriptionId
+            previousPath = workspaceConfigWorkspacePath
+            previousIdentity = workspaceConfigWorkspaceIdentity
             workspaceConfigTopicPath = null
             workspaceConfigSubscriptionId = null
+            workspaceConfigWorkspacePath = null
+            workspaceConfigWorkspaceIdentity = null
         }
         val current = client ?: return
         if (previousTopic != null && previousSubscriptionId != null) {
             val unsubscribe = JSONObjectBuilder()
             unsubscribe.set("topic", previousTopic)
-            unsubscribe.set("workspacePath", workspacePathFromConfigTopic(previousTopic!!))
+            unsubscribe.set("workspacePath", previousPath ?: workspacePathFromConfigTopic(previousTopic))
+            if (!previousIdentity.isNullOrEmpty()) {
+                unsubscribe.set("workspaceIdentity", previousIdentity)
+            }
             unsubscribe.set("subscriptionId", previousSubscriptionId)
             runCatching {
                 current.call(
@@ -1130,10 +1145,14 @@ class ZCodeServerConnection(
                 )
             }
         }
-        val configTopic = "workspace-config/$path"
+        val configKey = workspaceStreamKey(target.path, target.workspaceIdentity)
+        val configTopic = "workspace-config/$configKey"
         val builder = JSONObjectBuilder()
         builder.set("topic", configTopic)
-        builder.set("workspacePath", path)
+        builder.set("workspacePath", target.path)
+        if (!target.workspaceIdentity.isNullOrEmpty()) {
+            builder.set("workspaceIdentity", target.workspaceIdentity)
+        }
         builder.set("runtimePolicy", "existing-only")
         val value = runCatching {
             current.call(
@@ -1141,10 +1160,12 @@ class ZCodeServerConnection(
                 RPCValue.json(JSONValue.Obj(builder.fields)), timeout = 5.seconds,
             )
         }.getOrNull()
-        val subscriptionId = value?.jsonValue?.get("subscriptionId")?.stringValue
+        val subscriptionId = extractSubscriptionId(value?.jsonValue)
         synchronized(routingLock) {
             workspaceConfigSubscriptionId = subscriptionId
             workspaceConfigTopicPath = configTopic
+            workspaceConfigWorkspacePath = target.path
+            workspaceConfigWorkspaceIdentity = target.workspaceIdentity
         }
         log(
             ConnectLogLine.Kind.ok,
@@ -1239,6 +1260,8 @@ class ZCodeServerConnection(
         val foreignSubscriptions: List<EventSubscription>
         var configTopic: String? = null
         var configSubscriptionId: String? = null
+        var configWsPath: String? = null
+        var configWsIdentity: String? = null
         synchronized(routingLock) {
             frameAssemblers.clear()
             frameHandlers.clear()
@@ -1253,19 +1276,27 @@ class ZCodeServerConnection(
             foreignSessionsIndexStreams.clear()
             configTopic = workspaceConfigTopicPath
             configSubscriptionId = workspaceConfigSubscriptionId
+            val savedWsPath = workspaceConfigWorkspacePath
+            val savedWsIdentity = workspaceConfigWorkspaceIdentity
             workspaceConfigTopicPath = null
             workspaceConfigSubscriptionId = null
+            workspaceConfigWorkspacePath = null
+            workspaceConfigWorkspaceIdentity = null
+            configWsPath = savedWsPath
+            configWsIdentity = savedWsIdentity
         }
         subscriptions.forEach { it.cancel() }
         foreignSubscriptions.forEach { it.cancel() }
-        subscriptions.forEach { it.cancel() }
         val currentClient = client
         scope.launch {
             // 退订 workspace-config（promise 面）需在连接仍存活时发出，随后再断开传输
             if (currentClient != null && configTopic != null) {
                 val builder = JSONObjectBuilder()
                 builder.set("topic", configTopic)
-                builder.set("workspacePath", workspacePathFromConfigTopic(configTopic!!))
+                builder.set("workspacePath", configWsPath ?: workspacePathFromConfigTopic(configTopic!!))
+                if (!configWsIdentity.isNullOrEmpty()) {
+                    builder.set("workspaceIdentity", configWsIdentity)
+                }
                 if (configSubscriptionId != null) {
                     builder.set("subscriptionId", configSubscriptionId)
                 }
@@ -1414,6 +1445,7 @@ class ZCodeServerConnection(
     private suspend fun subscribeFrameStreams(client: RPCChannelTransport): EventSubscription {
         val wsPath = workspace?.path ?: ""
         val identity = workspace?.workspaceIdentity
+        val primaryStreamKey = workspaceStreamKey(wsPath, identity)
         // dynamic 事件带参数：{workspacePath, workspaceIdentity?}（zcodeAgent.ts
         // WorkspaceTarget）。emitter 按 resolveWorkspaceKey = identity || path 键控
         // （zcodeAgentService.ts:1568-1596）——identity 型工作区必须携 identity，
@@ -1432,11 +1464,11 @@ class ZCodeServerConnection(
             onError = { error ->
                 scope.launch {
                     log(ConnectLogLine.Kind.error, "conversation 帧流 EventError · ${error.message}")
-                    synchronized(routingLock) { conversationFrameStreams.remove(wsPath) }
+                    synchronized(routingLock) { conversationFrameStreams.remove(primaryStreamKey) }
                 }
             },
         )
-        synchronized(routingLock) { conversationFrameStreams[wsPath] = conversationSub }
+        synchronized(routingLock) { conversationFrameStreams[primaryStreamKey] = conversationSub }
         val sessionsSub = client.listen(
             "zcode-agent", "onDynamicSessionsIndexFrame", arg,
             handler = { payload ->
@@ -1469,9 +1501,13 @@ class ZCodeServerConnection(
         // 被动观察者禁止为订阅拉起 Agent（zcodeAgent.ts:527-529 注释口径）。
         // 服务端为 additive 演进面，旧版本不支持时订阅静默失败（chips 回退演示值）。
         // topic 键 = identity || path（同 sessions-index 口径，§11.2）
-        val configKey = if (!identity.isNullOrEmpty()) identity else wsPath
+        val configKey = workspaceStreamKey(wsPath, identity)
         val configTopic = "workspace-config/$configKey"
-        synchronized(routingLock) { workspaceConfigTopicPath = configTopic }
+        synchronized(routingLock) {
+            workspaceConfigTopicPath = configTopic
+            workspaceConfigWorkspacePath = wsPath
+            workspaceConfigWorkspaceIdentity = identity
+        }
         val builder = JSONObjectBuilder()
         builder.set("topic", configTopic)
         builder.set("workspacePath", wsPath)
@@ -1485,7 +1521,7 @@ class ZCodeServerConnection(
                 RPCValue.json(JSONValue.Obj(builder.fields)), timeout = 5.seconds,
             )
         }.getOrNull()
-        val subscriptionId = value?.jsonValue?.get("subscriptionId")?.stringValue
+        val subscriptionId = extractSubscriptionId(value?.jsonValue)
         synchronized(routingLock) { workspaceConfigSubscriptionId = subscriptionId }
         log(
             ConnectLogLine.Kind.ok,
@@ -1505,13 +1541,25 @@ class ZCodeServerConnection(
         }
     }
 
-    /** assembler dropped → resyncWorkspaceConfigV4（subscriptionId + base；无水位传 null 全量） */
+    /** assembler dropped → resyncWorkspaceConfigV4（subscriptionId + base + workspace 信封） */
     private suspend fun resyncWorkspaceConfig() {
-        val subscriptionId = synchronized(routingLock) { workspaceConfigSubscriptionId }
+        val (subscriptionId, wsPath, wsIdentity) = synchronized(routingLock) {
+            Triple(
+                workspaceConfigSubscriptionId,
+                workspaceConfigWorkspacePath ?: workspace?.path ?: "",
+                workspaceConfigWorkspaceIdentity ?: workspace?.workspaceIdentity,
+            )
+        }
         if (subscriptionId == null || client == null || !isActive) return
         val builder = JSONObjectBuilder()
         builder.set("subscriptionId", subscriptionId)
         builder.set("base", JSONValue.Null)
+        if (wsPath.isNotEmpty()) {
+            builder.set("workspacePath", wsPath)
+        }
+        if (!wsIdentity.isNullOrEmpty()) {
+            builder.set("workspaceIdentity", wsIdentity)
+        }
         runCatching {
             client?.call(
                 "zcode-agent", "resyncWorkspaceConfigV4",
@@ -1686,6 +1734,15 @@ class ZCodeServerConnection(
     companion object {
         /** iOS Bundle.main 缺省兜底值（ZCodeServerConnection.swift:284）。 */
         const val DEFAULT_APP_VERSION = "1.0.0"
+
+        /** 订阅回执 subscriptionId 提取（兼容嵌套 `{ack:{subscriptionId}}` 与扁平 `{subscriptionId}`）。 */
+        fun extractSubscriptionId(json: JSONValue?): String? =
+            json?.get("ack")?.objectValue?.get("subscriptionId")?.stringValue
+                ?: json?.get("subscriptionId")?.stringValue
+
+        /** 工作区帧流/topic 唯一键（上游 resolveWorkspaceKey = identity || path）。 */
+        fun workspaceStreamKey(path: String, identity: String?): String =
+            if (!identity.isNullOrEmpty()) identity else path
 
         /** OkHttp WebSocket 工厂（iOS URLSession.webSocketTask(with:) 对应物；测试可注入）。 */
         private val DEFAULT_TRANSPORT_FACTORY = WebSocketTransportFactory { url, timeoutMs, maximumMessageSize ->

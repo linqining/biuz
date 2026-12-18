@@ -106,13 +106,9 @@ internal suspend fun RemoteConversationStore.conversationsImpl(): List<Conversat
     maybeRefreshMembership()
     // 项目归属元数据 120s 节流后台刷新（列表按项目分组的数据源；iOS mergeGlobalTaskIndex 同挂点）
     maybeRefreshProjectMetadata()
-    // workspace 事件订阅（桌面置顶/归档/增删任务 → workspace_task_list_changed 推送
-    // → 立即刷新 membership+行集；幂等，已订面零 RPC）
-    ensureWorkspaceEventSubscriptions()
-    // 跨工作区 sessions-index 逐区订阅（幂等，已订面零 RPC）：跨项目运行中会话的
-    // 实时 phase 到达路径——task-index 回填行 status 无 running 词表（上游只写终态），
-    // 第二个转圈只有这条链能点亮（web useWorkspaceSessionsIndexItems 同款逐区订阅）
-    ensureForeignSessionsIndexSubscriptions()
+    // workspace 事件订阅与跨工作区 sessions-index 逐区订阅后台异步建立（M10：防首屏串行阻塞多区 RPC）
+    scope.launch { ensureWorkspaceEventSubscriptions() }
+    scope.launch { ensureForeignSessionsIndexSubscriptions() }
     return sessionsIndex?.conversations() ?: emptyList()
 }
 
@@ -208,9 +204,9 @@ internal suspend fun RemoteConversationStore.ensureForeignSessionsIndexSubscript
             if (topicKey == currentKey) continue
             if (foreignSessionsIndexTopics.containsKey(topicKey)) continue
             val topic = "sessions-index/$topicKey"
-            // §5-3：帧 handler 先于订阅注册
+            // §5-3：帧 handler 先于订阅注册（M7：经 FIFO 队列保序进入）
             frameSurface.setFrameHandler(topic) { frame ->
-                scope.launch { handleForeignSessionsIndexFrame(topicKey, frame) }
+                foreignFrameRoutes.trySend(topicKey to frame)
             }
             frameSurface.setFrameDropHandler(key = "sessions/$topicKey") {
                 scope.launch { resyncForeignSessionsIndex(topicKey) }
@@ -272,13 +268,34 @@ internal suspend fun RemoteConversationStore.ensureForeignSessionsIndexSubscript
  */
 internal suspend fun RemoteConversationStore.handleForeignSessionsIndexFrame(topicKey: String, frame: V4TopicFrame) {
     val index = sessionsIndex ?: return
-    mutex.withLock {
-        foreignSessionsWatermarks[topicKey] = Watermark(
-            frame.snapshot?.objectValue?.get("logEpoch")?.stringValue
-                ?: foreignSessionsWatermarks[topicKey]?.logEpoch,
-            frame.toSeq,
-        )
+    var needResync = false
+    val accepted = mutex.withLock {
+        val knownSubId = foreignSessionsSubscriptionIds[topicKey]
+        if (knownSubId != null && frame.subscriptionId.isNotEmpty() && frame.subscriptionId != knownSubId) {
+            return@withLock false
+        }
+        val prev = foreignSessionsWatermarks[topicKey]
+        if (frame.snapshot == null && prev?.logEpoch != null) {
+            if (frame.toSeq <= prev.seq) return@withLock false
+            if (frame.fromSeq != prev.seq && frame.fromSeq != 0) {
+                needResync = true
+                return@withLock false
+            }
+        }
+        val nextEpoch = frame.snapshot?.objectValue?.get("logEpoch")?.stringValue ?: prev?.logEpoch
+        val nextSeq = if (nextEpoch != null && prev?.logEpoch != null && nextEpoch == prev.logEpoch) {
+            maxOf(frame.toSeq, prev.seq)
+        } else {
+            frame.toSeq
+        }
+        foreignSessionsWatermarks[topicKey] = Watermark(nextEpoch, nextSeq)
+        true
     }
+    if (needResync) {
+        scope.launch { resyncForeignSessionsIndex(topicKey) }
+        return
+    }
+    if (!accepted) return
     frame.snapshot?.let { index.applyForeignSnapshot(it) }
     for (delta in frame.deltas) {
         index.applyForeignDelta(delta)
@@ -490,7 +507,7 @@ internal suspend fun RemoteConversationStore.performSend(
     conversationId: String,
 ): Boolean {
     val trimmed = text.trim()
-    if (trimmed.isEmpty()) return false
+    if (trimmed.isEmpty() && attachments.isEmpty()) return false
     val echoId = "local-send-${java.util.UUID.randomUUID()}"
     // 信封 commandId 前置生成并登记到回显条目（A12 幂等：重发不变）
     val commandId = java.util.UUID.randomUUID().toString()
@@ -1026,6 +1043,7 @@ internal suspend fun RemoteConversationStore.markReadImpl(conversationId: String
     val fields = LinkedHashMap<String, JSONValue>()
     fields["taskId"] = JSONValue.Str(conversationId)
     fields["workspacePath"] = JSONValue.Str(target.first)
+    target.second?.takeIf { it.isNotEmpty() }?.let { fields["workspaceIdentity"] = JSONValue.Str(it) }
     fields["unread"] = JSONValue.Bool(false)
     try {
         transport.call("zcode-task", "setTaskUnread", RPCValue.json(JSONValue.Obj(fields)))
@@ -1995,7 +2013,7 @@ internal suspend fun RemoteConversationStore.resolveInteractionImpl(
  */
 internal suspend fun RemoteConversationStore.setPinnedImpl(pinned: Boolean, conversationId: String) {
     val index = sessionsIndex
-    val previous = index?.pinnedOverrides?.get(conversationId) ?: false
+    val previous = index?.pinnedOverrides?.get(conversationId)
     if (index != null) {
         index.pinnedOverrides = index.pinnedOverrides + (conversationId to pinned)
         yieldConversationsReplaced()
@@ -2023,7 +2041,11 @@ internal suspend fun RemoteConversationStore.setPinnedImpl(pinned: Boolean, conv
         throw e
     } catch (e: Exception) {
         if (index != null) {
-            index.pinnedOverrides = index.pinnedOverrides + (conversationId to previous)
+            index.pinnedOverrides = if (previous != null) {
+                index.pinnedOverrides + (conversationId to previous)
+            } else {
+                index.pinnedOverrides - conversationId
+            }
             yieldConversationsReplaced()
         }
         lastTaskWriteFailure = loadFailureText("置顶", e)
@@ -2049,7 +2071,7 @@ internal suspend fun RemoteConversationStore.setArchivedImpl(archived: Boolean, 
     } else {
         allWorkspaces.firstOrNull { it.path == resolvedPath }?.workspaceIdentity
     }
-    val previous = index?.archivedOverrides?.get(conversationId) ?: false
+    val previous = index?.archivedOverrides?.get(conversationId)
     if (index != null) {
         index.archivedOverrides = index.archivedOverrides + (conversationId to archived)
         yieldConversationsReplaced()
@@ -2078,9 +2100,13 @@ internal suspend fun RemoteConversationStore.setArchivedImpl(archived: Boolean, 
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        // 写失败完整回滚（override + membership）+ 失败原因透出（写面禁止静默 §5-12）
+        // 写失败按原值精确回滚（原本无键时移除键而非写 false 永久遮蔽权威态）+ 原文上屏 §5-12
         if (index != null) {
-            index.archivedOverrides = index.archivedOverrides + (conversationId to previous)
+            index.archivedOverrides = if (previous != null) {
+                index.archivedOverrides + (conversationId to previous)
+            } else {
+                index.archivedOverrides - conversationId
+            }
         }
         lastArchiveFailure = if (e is RPCError) {
             "${e.name}: ${e.message}"

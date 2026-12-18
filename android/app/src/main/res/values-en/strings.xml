@@ -87,6 +87,10 @@
     <string name="chat_tool_verb_edit">Edit</string>
     <string name="chat_tool_verb_ask">Ask</string>
     <string name="chat_tool_verb_browser">Browse</string>
+    <string name="chat_tool_verb_todo">Todo</string>
+    <string name="chat_tool_verb_mcp">MCP</string>
+    <string name="chat_tool_verb_webfetch">Fetch</string>
+    <string name="chat_tool_verb_search">Search</string>
     <!-- tool card action words / block titles (web ToolCallBlocks tense wording, 2026-11-23) -->
     <string name="chat_tool_pending">Pending</string>
     <string name="chat_tool_failed">Failed</string>
@@ -764,7 +768,7 @@
     <string name="desktop_key_httpProxyCaCertPath">Custom proxy certificate</string>
     <string name="desktop_key_embeddedBrowserAllowInsecureCertificates">Skip certificate validation</string>
     <string name="desktop_key_embeddedBrowserViewportPreference">Browser viewport preference</string>
-    <string name="desktop_key_computerUseComposerEntryHidden">Show computer-use button in composer</string>
+    <string name="desktop_key_computerUseComposerEntryHidden">Hide computer-use button in composer</string>
     <string name="desktop_key_taskAutoArchiveEnabled">Auto-archive old tasks</string>
     <string name="desktop_key_taskAutoArchiveOlderThanDays">Auto-archive after (days)</string>
     <string name="desktop_key_closeToTrayOnWindows">Close to tray</string>

@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +81,7 @@ import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.connection.CodingPlanUsageInfo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -150,6 +152,7 @@ fun SettingsScreen(
     val language by settings.language.collectAsStateWithLifecycle()
     val appearance by settings.appearance.collectAsStateWithLifecycle()
     val effectiveDeveloperMode = developerMode || settings.developerModeStartupArgument
+    val scope = rememberCoroutineScope()
 
     // 品牌行连点闸门（7 次翻转；无超时窗——iOS handleBrandTap 同契约）
     val brandTapGate = remember { BrandTapGate() }
@@ -328,7 +331,19 @@ fun SettingsScreen(
                     title = stringResource(R.string.settings_row_stream_todos),
                     subtitle = stringResource(R.string.settings_row_stream_todos_sub),
                     isOn = showTodosInStream,
-                    onToggle = { enabled -> settings.setShowTodosInStream(enabled) },
+                    onToggle = { enabled ->
+                        settings.setShowTodosInStream(enabled)
+                        if (session.mode.value is AppSession.Mode.Connected) {
+                            scope.launch {
+                                runCatching {
+                                    session.storeSurface.value.conversation.setBehaviorSetting(
+                                        "messageStreamShowTodos",
+                                        cn.biuz.android.protocol.JSONValue.Bool(enabled),
+                                    )
+                                }
+                            }
+                        }
+                    },
                     testTagId = "12-row-stream-todos",
                 )
             }

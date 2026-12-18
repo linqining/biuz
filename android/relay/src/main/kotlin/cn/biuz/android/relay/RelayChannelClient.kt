@@ -291,6 +291,7 @@ class RelayChannelClient(
         val key = mutex.withLock { activeWorkspaceKey }
         val taskId = mutex.withLock { activeTaskId }
         openBridge(workspaceKey = key, taskId = taskId)
+        mutex.withLock { hasCompletedInitialConnect = true }
         return summary ?: ConnectSummary(
             desktopAppVersion = versionSnapshot,
             bridgeKind = null,
@@ -346,6 +347,8 @@ class RelayChannelClient(
         mutex.withLock {
             lastRecoveryId = recoveryId
             bridgeIdentity = identity
+            // P11：重开桥/切换桥前将状态复位为 Uninitialized，确保 waitForInitialize 真正等待新桥 [200]
+            state = State.Uninitialized
         }
         transport.bindFrameChannel(identity)
         // 视图状态采用 ready 回包值（web P() 同构：s=bridge.workspaceKey、c=bridge.initialTaskId）（:252-254）
@@ -445,8 +448,12 @@ class RelayChannelClient(
 
     // MARK: 断线重连编排（transport paired 恢复后重建桥）
 
+    /** 首连 openBridge 完成后置 true（防与首连竞争，且允许重开桥短暂 Uninitialized 期间断连后再恢复）。 */
+    private var hasCompletedInitialConnect: Boolean = false
+
     private suspend fun handleTerminalFailure(reason: RelayCloseReason) {
         var closedCallback: ((Throwable?) -> Unit)? = null
+        var closedError: RPCError? = null
         mutex.withLock {
             if (state == State.Closed) return
             state = State.Closed
@@ -456,8 +463,10 @@ class RelayChannelClient(
             eventHandlers.clear()
             eventErrorHandlers.clear()
             closedCallback = onClosed
+            closedError = error
         }
-        closedCallback?.invoke(null)
+        // P12：向连接层传递真实终态错误原因（原传 null 丢失错误原因）
+        closedCallback?.invoke(closedError)
     }
 
     /**
@@ -467,7 +476,7 @@ class RelayChannelClient(
     suspend fun rebuildBridgeAfterReconnect() {
         val workspaceKey: String
         mutex.withLock {
-            if (state != State.Idle || bridgeRebuildInFlight) return
+            if (!hasCompletedInitialConnect || state == State.Closed || bridgeRebuildInFlight) return
             workspaceKey = activeWorkspaceKey ?: return
             bridgeRebuildInFlight = true
         }
@@ -489,8 +498,9 @@ class RelayChannelClient(
 
     /** transport 每次 paired（含首次）时回调；首次由 connectRelay 编排，其后走重建（:358-362）。 */
     suspend fun transportDidPair() {
-        // connectRelay 编排期间（state==uninitialized）不处理，避免与首连竞争
-        if (mutex.withLock { state } != State.Idle) return
+        // connectRelay 首连编排完成前不处理，避免与首连竞争
+        val readyForRebuild = mutex.withLock { hasCompletedInitialConnect && state != State.Closed }
+        if (!readyForRebuild) return
         rebuildBridgeAfterReconnect()
     }
 
@@ -503,7 +513,7 @@ class RelayChannelClient(
     private suspend fun handleBridgeDegraded(reason: String) {
         val workspaceKey: String
         mutex.withLock {
-            if (state != State.Idle || bridgeRebuildInFlight) return
+            if (!hasCompletedInitialConnect || state == State.Closed || bridgeRebuildInFlight) return
             workspaceKey = activeWorkspaceKey ?: return
         }
         if (!transport.isPaired()) {
@@ -610,7 +620,11 @@ class RelayChannelClient(
      * 新工作区 → openBridge 重开桥（generation 递增、新身份绑定、Initialize 等待、
      * 活跃 eventListen 重发）。失败回滚原工作区桥（尽力）后原样上抛（:463-522）。
      */
-    suspend fun switchBridgeWorkspace(workspaceKey: String, workspacePath: String) {
+    suspend fun switchBridgeWorkspace(
+        workspaceKey: String,
+        workspacePath: String,
+        workspaceIdentity: String? = null,
+    ) {
         if (mutex.withLock { state } != State.Idle) {
             throw RPCError(message = "通道未就绪（state=${mutex.withLock { state }}）", name = "NotInitialized")
         }
@@ -627,21 +641,28 @@ class RelayChannelClient(
         val previousKey: String?
         val previousTaskId: String?
         val previousPath: String?
+        val previousIdentity: String?
         mutex.withLock {
             bridgeRebuildInFlight = true
             switchInFlight = true
             previousKey = activeWorkspaceKey
             previousTaskId = activeTaskId
-            previousPath = activeEventListeners.values
-                .mapNotNull { (it.arg.jsonValue as? JSONValue.Obj)?.fields?.get("workspacePath")?.stringValue }
-                .firstOrNull()
+            val primary = activeEventListeners.values.firstOrNull { isPrimaryWorkspaceStream(it) }
+            val primaryFields = (primary?.arg?.jsonValue as? JSONValue.Obj)?.fields
+            previousPath = primaryFields?.get("workspacePath")?.stringValue
+            previousIdentity = primaryFields?.get("workspaceIdentity")?.stringValue
         }
         try {
             // 未确认 RPC 不跨桥重放（rebuildBridgeAfterReconnect 同口径）（:490-495）
             failPendingNow(
                 RPCError(message = "工作区切换，请求已中断", name = "Reconnecting"),
             )
-            redirectListenerWorkspacePath(to = workspacePath)
+            redirectPrimaryWorkspaceListeners(
+                fromPath = previousPath,
+                fromIdentity = previousIdentity,
+                toPath = workspacePath,
+                toIdentity = workspaceIdentity,
+            )
             mutex.withLock {
                 activeWorkspaceKey = workspaceKey
                 activeTaskId = null
@@ -653,7 +674,12 @@ class RelayChannelClient(
                 // 回滚（尽力）：恢复原工作区桥与事件参数，保持当前工作区可用态；回滚失败
                 // 将其错误并进上抛信息（不静默吞——切换失败与回滚失败都要回到 UI）（:501-520）
                 log(RelayLogKind.error, "工作区桥切换失败，回滚原工作区：${switchError.message ?: switchError.toString()}")
-                redirectListenerWorkspacePath(to = previousPath)
+                redirectPrimaryWorkspaceListeners(
+                    fromPath = workspacePath,
+                    fromIdentity = workspaceIdentity,
+                    toPath = previousPath,
+                    toIdentity = previousIdentity,
+                )
                 mutex.withLock {
                     activeWorkspaceKey = previousKey
                     activeTaskId = previousTaskId
@@ -681,15 +707,32 @@ class RelayChannelClient(
         }
     }
 
-    /** dynamic eventListen 参数重定向（conversation / sessions-index / workspace-config 三路按 workspacePath 定向；无该键的监听不动）（:526-536）。 */
-    private suspend fun redirectListenerWorkspacePath(to: String?) {
-        if (to == null) return
+    private fun isPrimaryWorkspaceStream(listener: ActiveListener): Boolean =
+        listener.channel == "zcode-agent" && listener.event in PRIMARY_DYNAMIC_STREAM_EVENTS
+
+    /** 仅重定向属于旧主工作区的三路 dynamic eventListen，同步更新/清理 workspaceIdentity，不污染跨区监听。 */
+    private suspend fun redirectPrimaryWorkspaceListeners(
+        fromPath: String?,
+        fromIdentity: String?,
+        toPath: String?,
+        toIdentity: String?,
+    ) {
+        if (toPath == null) return
         mutex.withLock {
-            for ((id, listener) in activeEventListeners) {
+            for ((_, listener) in activeEventListeners) {
+                if (!isPrimaryWorkspaceStream(listener)) continue
                 val fields = (listener.arg.jsonValue as? JSONValue.Obj)?.fields ?: continue
-                if (!fields.containsKey("workspacePath")) continue
+                val currentPath = fields["workspacePath"]?.stringValue ?: continue
+                if (fromPath != null && currentPath != fromPath) continue
+                val currentIdentity = fields["workspaceIdentity"]?.stringValue
+                if (fromPath != null && (currentIdentity ?: "") != (fromIdentity ?: "")) continue
                 val updated = LinkedHashMap(fields)
-                updated["workspacePath"] = JSONValue.Str(to)
+                updated["workspacePath"] = JSONValue.Str(toPath)
+                if (!toIdentity.isNullOrEmpty()) {
+                    updated["workspaceIdentity"] = JSONValue.Str(toIdentity)
+                } else {
+                    updated.remove("workspaceIdentity")
+                }
                 listener.arg = RPCValue.json(JSONValue.Obj(updated))
             }
         }
@@ -973,6 +1016,12 @@ class RelayChannelClient(
     private fun uuidHexString(): String = UUID.randomUUID().toString().replace("-", "").lowercase()
 
     companion object {
+        private val PRIMARY_DYNAMIC_STREAM_EVENTS = setOf(
+            "onDynamicConversationFrame",
+            "onDynamicSessionsIndexFrame",
+            "onDynamicWorkspaceConfigFrame",
+        )
+
         /**
          * workspace-list-response 条目宽容解析（web 同源：条目优先带 workspaceKey 原始键；
          * 缺席时按 web tc(path,identity) 公开式补算 = identity 优先、path 兜底——identity

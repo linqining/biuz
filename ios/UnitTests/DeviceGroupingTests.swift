@@ -109,17 +109,29 @@ final class DeviceGroupingTests: XCTestCase {
         XCTAssertEqual(sections[1].items.map(\.id), ["t-orphan", "t2"], "t2 也未分配应归尾区")
     }
 
-    func testTaskGroupSectionsEmptyGroupsProduceNoSection() {
+    func testTaskGroupSectionsIncludesEmptyGroupsAndRespectsOrder() {
         let conversations: [(id: String, title: String, updatedAt: Double)] = [
             (id: "t1", title: "A", updatedAt: 100),
+            (id: "t2", title: "B", updatedAt: 200),
         ]
-        let groups = [RelayTaskGroup(id: "g1", title: "空组", color: nil)]
+        let groups = [
+            RelayTaskGroup(id: "g1", title: "空组", color: nil),
+            RelayTaskGroup(id: "g2", title: "常用", color: "blue"),
+        ]
+        let order = [
+            RelayTaskOrderEntry(type: "group", key: "g2"),
+            RelayTaskOrderEntry(type: "group", key: "g1"),
+        ]
         let sections = taskGroupSections(
-            conversations: conversations, groups: groups, members: [],
-            fallbackTitle: "未分组")
-        // 空组不产 section，t1 归尾区
-        XCTAssertEqual(sections.count, 1)
-        XCTAssertEqual(sections[0].title, "未分组")
-        XCTAssertEqual(sections[0].items.count, 1)
+            conversations: conversations, groups: groups,
+            members: [RelayTaskGroupMember(groupId: "g2", taskId: "t2")],
+            fallbackTitle: "未分组",
+            order: order)
+        // F5：按 structure.order 排序（g2 在 g1 前），空组保留不被吞弃，t1 归尾区
+        XCTAssertEqual(sections.map(\.groupId), ["g2", "g1", nil])
+        XCTAssertEqual(sections.map(\.title), ["常用", "空组", "未分组"])
+        XCTAssertEqual(sections[0].items.map(\.id), ["t2"])
+        XCTAssertTrue(sections[1].items.isEmpty)
+        XCTAssertEqual(sections[2].items.map(\.id), ["t1"])
     }
 }

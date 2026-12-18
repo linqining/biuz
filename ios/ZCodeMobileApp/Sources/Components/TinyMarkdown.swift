@@ -267,13 +267,17 @@ extension TinyMarkdown {
 struct CodeBlockView: View {
     let language: String?
     let code: String
-    var fontSize: CGFloat = 12
+    /// 默认 nil：跟随全局 CodePreviewSettings（F9，不双重缩放）；显式传值时覆写
+    var fontSize: CGFloat? = nil
     var showHeader: Bool = true
 
     @State private var copied = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        let preview = CodePreviewSettingsState.shared.values
+        let effectivePx = fontSize ?? preview.fontSizePx
+        let wrap = preview.wrapLongLines
+        return VStack(spacing: 0) {
             if showHeader {
                 HStack {
                     Text(language?.uppercased() ?? "CODE")
@@ -295,25 +299,36 @@ struct CodeBlockView: View {
                 .padding(.horizontal, T.sp3)
                 .frame(height: 44)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                // P-005 轻量语法高亮（关键词/字符串/注释/数字四类；未知语言原样）
-                Text(TinySyntax.highlight(code, language: language, color: { kind in
-                    switch kind {
-                    case .keyword: return T.codeKw
-                    case .string: return T.green
-                    case .comment: return T.text3
-                    case .number: return T.orange
-                    }
-                }))
-                    .font(T.mono(fontSize))
-                    .foregroundColor(T.text2)
-                    .lineSpacing(4)
+            if wrap {
+                codeText(effectivePx: effectivePx, wrap: true)
                     .padding(T.sp3)
-                    .frame(minWidth: UIScreen.main.bounds.width - 80, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    codeText(effectivePx: effectivePx, wrap: false)
+                        .padding(T.sp3)
+                        .frame(minWidth: UIScreen.main.bounds.width - 80, alignment: .leading)
+                }
             }
         }
         .background(T.bgCode)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
+    }
+
+    private func codeText(effectivePx: CGFloat, wrap: Bool) -> some View {
+        // P-005 轻量语法高亮（关键词/字符串/注释/数字四类；未知语言原样）
+        Text(TinySyntax.highlight(code, language: language, color: { kind in
+            switch kind {
+            case .keyword: return T.codeKw
+            case .string: return T.green
+            case .comment: return T.text3
+            case .number: return T.orange
+            }
+        }))
+        .font(T.fixedMono(effectivePx))
+        .foregroundColor(T.text2)
+        .lineSpacing(4)
+        .fixedSize(horizontal: !wrap, vertical: true)
     }
 }

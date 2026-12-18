@@ -266,17 +266,41 @@ extension RemoteConversationStore {
         }
     }
 
-    /// workflowRun.updated（delta.ts:122）：header 键整键替换（run patch + cleared 清除）+
-    /// actors/nodes 条目按 (siteId, ordinal) 整条 upsert/移除。runId 不在表中且带 run 键 → 新建条目。
+    /// 校验 workflowRun.updated 未知 run 诞生所需的完整必填 header 键
+    /// （【实证·上游仓 workflow-runs-delta.ts:132-136 + workflow-runs.ts:419-582】：
+    /// runId / status / usage / lastEventSequence 齐备才允许诞生，残缺增量必须 no-op）。
+    nonisolated static func isCompleteWorkflowRunHeader(_ header: [String: JSONValue]) -> Bool {
+        guard let runId = header["runId"]?.stringValue, !runId.isEmpty,
+              let status = header["status"]?.stringValue, !status.isEmpty,
+              header["usage"]?.objectValue != nil,
+              header["lastEventSequence"]?.intValue != nil else {
+            return false
+        }
+        return true
+    }
+
+    /// workflowRun.updated（delta.ts:122；workflow-runs-delta.ts:309-348）：
+    /// - revision 取 max（合并后的增量序不保证最后一条 revision 最高）；
+    /// - 未知 run 仅当 header 必填键齐全时诞生，残缺 patch 按 no-op 处理（只跟进 revision）；
+    /// - header 键整键替换（run patch + cleared 清除）+ actors/nodes 按 (siteId, ordinal) 整条 upsert/移除。
     func applyWorkflowRunUpdated(_ conversationID: String, _ dict: [String: JSONValue]) {
         guard let runId = dict["runId"]?.stringValue else { return }
         var table = workflowRunTables[conversationID] ?? (revision: 0, runs: [])
-        if let revision = dict["revision"]?.intValue { table.revision = revision }
+        if let revision = dict["revision"]?.intValue {
+            table.revision = max(table.revision, revision)
+        }
         var index = table.runs.firstIndex {
             $0.objectValue?["runId"]?.stringValue == runId
         }
-        // ① 新建条目（run 完整对象在场且表中无此 run）
-        if index == nil, let fullRun = dict["run"]?.objectValue {
+        // ① 新建条目（run 完整 header 齐备且表中无此 run；残缺 patch 只更新 revision 不造幽灵行）
+        if index == nil {
+            guard let fullRun = dict["run"]?.objectValue,
+                  Self.isCompleteWorkflowRunHeader(fullRun) else {
+                if workflowRunTables[conversationID] != nil {
+                    workflowRunTables[conversationID] = table
+                }
+                return
+            }
             table.runs.append(.object(fullRun))
             index = table.runs.count - 1
         }
@@ -418,13 +442,18 @@ extension RemoteConversationStore {
         let rawStatus = dict["status"]?.stringValue ?? "pending"
         let currentPhase = dict["currentPhase"]?.stringValue
 
-        // 阶段链（阶段三表取一）：① 声明表 phases[{name,rounds}] → phaseNames[]；
-        // ② 退化 = 已进入站（节点 phaseName 首现序）+ 当前站
-        var stationNames: [String] = (dict["phases"]?.arrayValue ?? []).compactMap {
-            $0.objectValue?["name"]?.stringValue
+        // 阶段链（M9 对齐上游 workflow-runs.ts:518-534）：优先声明全表 phaseNames[]（保留未进入的
+        // 前方站点），再补并已进入表 phases[{name,rounds}] 中额外动态阶段；均缺席时退化为节点首现序 + currentPhase
+        var stationNames: [String] = []
+        for name in dict["phaseNames"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        where !name.isEmpty && !stationNames.contains(name) {
+            stationNames.append(name)
         }
-        if stationNames.isEmpty {
-            stationNames = dict["phaseNames"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        for phase in dict["phases"]?.arrayValue ?? [] {
+            if let name = phase.objectValue?["name"]?.stringValue,
+               !name.isEmpty, !stationNames.contains(name) {
+                stationNames.append(name)
+            }
         }
         let rawNodes = dict["nodes"]?.arrayValue ?? []
         if stationNames.isEmpty {
@@ -555,16 +584,17 @@ extension RemoteConversationStore {
         let phasesArray = dict["phases"]?.arrayValue
         let phaseNamesArray = dict["phaseNames"]?.arrayValue
         let phaseCount: Int? = {
-            if let phasesArray, !phasesArray.isEmpty { return phasesArray.count }
             if let phaseNamesArray, !phaseNamesArray.isEmpty {
-                // 首现序去重（与 nodes 退化同口径；正常发射不重复）
                 var seen: Set<String> = []
-                var count = 0
                 for name in phaseNamesArray {
-                    if let n = name.stringValue, !n.isEmpty, seen.insert(n).inserted { count += 1 }
+                    if let n = name.stringValue, !n.isEmpty { seen.insert(n) }
                 }
-                return count == 0 ? nil : count
+                for phase in phasesArray ?? [] {
+                    if let n = phase.objectValue?["name"]?.stringValue, !n.isEmpty { seen.insert(n) }
+                }
+                return seen.isEmpty ? nil : seen.count
             }
+            if let phasesArray, !phasesArray.isEmpty { return phasesArray.count }
             // 节点即阶段站（label=display 阶段名）——去重计数
             let distinct = Set(finalNodes.map(\.label))
             return distinct.isEmpty ? nil : distinct.count

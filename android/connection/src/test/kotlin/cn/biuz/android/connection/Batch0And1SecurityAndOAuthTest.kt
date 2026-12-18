@@ -35,4 +35,53 @@ class Batch0And1SecurityAndOAuthTest {
             "/remote/v4 缺 state/code 不得误判为回调",
         )
     }
+
+    @Test
+    fun workspaceConfigSubscriptionIdAndStreamKey() {
+        val nested = cn.biuz.android.protocol.JSONValue.Obj(
+            mapOf(
+                "ack" to cn.biuz.android.protocol.JSONValue.Obj(
+                    mapOf("subscriptionId" to cn.biuz.android.protocol.JSONValue.Str("sub-nested")),
+                ),
+            ),
+        )
+        kotlin.test.assertEquals("sub-nested", ZCodeServerConnection.extractSubscriptionId(nested))
+        val flat = cn.biuz.android.protocol.JSONValue.Obj(
+            mapOf("subscriptionId" to cn.biuz.android.protocol.JSONValue.Str("sub-flat")),
+        )
+        kotlin.test.assertEquals("sub-flat", ZCodeServerConnection.extractSubscriptionId(flat))
+        kotlin.test.assertEquals(
+            "remote:ssh:h:22:u:/repo",
+            ZCodeServerConnection.workspaceStreamKey("/repo", "remote:ssh:h:22:u:/repo"),
+        )
+        kotlin.test.assertEquals("/repo", ZCodeServerConnection.workspaceStreamKey("/repo", null))
+    }
+
+    @Test
+    fun discardSharedContextSchemaRequiresStrictContextId() {
+        val schema = cn.biuz.android.protocol.CommandSchemas.payloadSchema("discardSharedContext")!!
+        val valid = cn.biuz.android.protocol.PValidator.validate(
+            cn.biuz.android.protocol.JSONValue.Obj(mapOf("contextId" to cn.biuz.android.protocol.JSONValue.Str("ctx-1"))),
+            schema,
+        )
+        assertTrue(valid.isValid)
+        kotlin.test.assertEquals("ctx-1", valid.value?.get("contextId")?.stringValue)
+
+        val empty = cn.biuz.android.protocol.PValidator.validate(
+            cn.biuz.android.protocol.JSONValue.Obj(emptyMap()),
+            schema,
+        )
+        assertFalse(empty.isValid, "缺失 contextId 必须拦截")
+
+        val extra = cn.biuz.android.protocol.PValidator.validate(
+            cn.biuz.android.protocol.JSONValue.Obj(
+                mapOf(
+                    "contextId" to cn.biuz.android.protocol.JSONValue.Str("ctx-1"),
+                    "extra" to cn.biuz.android.protocol.JSONValue.Bool(true),
+                ),
+            ),
+            schema,
+        )
+        assertFalse(extra.isValid, "strict schema 禁止额外键")
+    }
 }
