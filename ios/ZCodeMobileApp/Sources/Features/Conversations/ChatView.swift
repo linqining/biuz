@@ -36,19 +36,25 @@ struct ChatView: View {
     @State private var whiteboardOpen = false
     /// G6 待办清单展开 sheet（web StatusCapsule id="todo" 可点展开的移动对位）
     @State private var todoSheetOpen = false
-    /// G49 滚动位置记忆：顶层可见消息 id（scrollPosition 双向绑定）+ 待恢复游标
+    /// G49 滚动位置记忆：顶层可见消息 id（scrollPosition 双向绑定）+ U-10 进页 3.5s「回到上次位置 ↑」胶囊
     @State private var scrollPositionId: String?
-    @State private var restorePendingScrollId: String?
-    // G9：行高缓存（messageId 键 LRU 4000，会话切换 clear）+ 活尾跟随判定
-    //（「冻结史/尾轮」分区移动端等效——用户滚离底部（back-to-bottom 在场）时
-    // 新行到达不抢滚底，回底部恢复跟随；web user-scroll-intent 同语义）
+    @State private var initialSavedScrollCandidateId: String?
+    @State private var returnToSavedScrollId: String?
+    @State private var returnToSavedTask: Task<Void, Never>?
+    @State private var didEvaluateInitialSavedScroll = false
+    // G9 + U-10：行高缓存 + 活尾跟随判定（iOS 17 末行哨兵与 iOS 18 onScrollGeometryChange 双保障）
     let rowHeightCache = TimelineRowHeightCache()
     @State private var followingTail = true
     @State private var showBackToBottom = false
-    /// 搜索跳转定位游标（P2-3 上/下一命中导航）
+    @State private var isTailSentinelVisible = true
+    /// U-01：内嵌审批/提问卡输入框焦点追踪（聚焦时自动隐藏底部 ComposerBar 与 QueueBar）
+    @State private var focusedApprovalIds: Set<String> = []
+    private var isApprovalInputFocused: Bool { !focusedApprovalIds.isEmpty }
+    /// 搜索跳转定位游标（U-08 原位高亮与上下跳步导航）
     @State private var searchCursor: Int = 0
     @State private var searchScrollTargetId: String? = nil
     @State private var forkNotice: String?
+    @State private var forkNoticeTitle: String?
     @State private var forkNoticeFailure: String?
     /// 划词「引用到输入框」待追加尾块（追加到 composer draft）
     @State private var composerDraftQuote: String?
@@ -100,31 +106,54 @@ struct ChatView: View {
         // 后面板与 safeAreaInset 层重叠、点按全被上层吞——真机反馈 2026-10-07；
         // 面板展开→收键盘的反向联动已存在，此处补正向）
         .onChange(of: composerFocused) { _, focused in
-            if focused, expandedPanel != nil {
-                withAnimation(.easeInOut(duration: 0.15)) { expandedPanel = nil }
+            if focused {
+                if expandedPanel != nil {
+                    withAnimation(.easeInOut(duration: 0.15)) { expandedPanel = nil }
+                }
+                if !focusedApprovalIds.isEmpty {
+                    focusedApprovalIds.removeAll()
+                }
             }
         }
         .toolbarBackground(T.bg, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        let turningOn = viewModel?.isSearchActive != true
-                        viewModel?.isSearchActive.toggle()
-                        if !turningOn {
-                            viewModel?.searchQuery = ""
-                        } else if viewModel?.canLoadOlder == true {
-                            // 检索前自动向上扩页一次（P2-3：扩大已加载检索范围）
-                            Task { await viewModel?.loadOlder() }
+            // P-07 + U-01：废除 60pt 双顶栏，主行显会话标题、次行显 📁 项目名
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    HStack(spacing: 5) {
+                        if viewModel?.conversation?.isRunning == true {
+                            Circle()
+                                .fill(T.seal)
+                                .frame(width: 6, height: 6)
                         }
+                        Text(viewModel?.conversation?.displayTitle ?? String(localized: "任务会话"))
+                            .font(T.font(14, .semibold))
+                            .foregroundColor(T.text)
+                            .lineLimit(1)
                     }
-                } label: {
-                    Image(systemName: viewModel?.isSearchActive == true ? "xmark.circle" : "magnifyingglass")
-                        .font(.system(size: 15))
-                        .foregroundColor(T.text2)
-                        .frame(width: 44, height: 44)
+                    if let projectName = viewModel?.conversation?.projectName?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                       !projectName.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 9))
+                            Text(projectName)
+                                .font(T.font(11))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(T.text3)
+                    }
                 }
-                .accessibilityIdentifier("05-act-search")
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("05-header")
+            }
+            // P-07：右上角黄金位常驻 [更改] + ⋯
+            ToolbarItem(placement: .topBarTrailing) {
+                HStack(spacing: 2) {
+                    topBarChangesButton
+                    topBarMoreMenu
+                }
+                .accessibilityElement(children: .contain)
             }
         }
         // store 换源重绑（mock→remote 装配完成）：冷启自动重连架构下，连接完成前进
@@ -145,15 +174,17 @@ struct ChatView: View {
             if let remote = store as? RemoteConversationStore {
                 remote.showThinkingProcess = appSettings.value.showThinkingProcess
             }
-            // G49：记忆位预读（首帧装载完成前置位——messages.count onChange 用它改道）
-            if let saved = ChatScrollMemory.shared.load(key: ChatScrollMemory.key(
-                workspace: session.connection.workspace, conversationID: conversationID)) {
-                restorePendingScrollId = saved
-            }
+            // U-10：默认落底部最新消息；若记忆位停在历史位置，首帧加载完成后浮出 3.5s「回到上次位置 ↑」胶囊
+            initialSavedScrollCandidateId = ChatScrollMemory.shared.load(key: ChatScrollMemory.key(
+                workspace: session.connection.workspace, conversationID: conversationID))
+            returnToSavedScrollId = nil
+            didEvaluateInitialSavedScroll = false
             // G9：会话切换清行高缓存（上游 clear() 同口径——turnId/messageId 跨会话
             // 不假设全局唯一）
             rowHeightCache.clear()
             followingTail = true
+            isTailSentinelVisible = true
+            showBackToBottom = false
             await vm.load()
         }
         .onChange(of: appSettings.value.showThinkingProcess) { _, show in
@@ -211,7 +242,7 @@ struct ChatView: View {
                             Task {
                                 let sid = await viewModel?.askInNewSession(message, question: question)
                                 if let sid {
-                                    forkNotice = sid // 复用提示行（child id 从列表打开）
+                                    await presentForkNotice(sessionID: sid)
                                 } else {
                                     forkNoticeFailure = String(localized: "派生会话创建失败（桌面端版本或连接状态）")
                                 }
@@ -245,12 +276,15 @@ struct ChatView: View {
         .sheet(isPresented: $showTaskOutputSheet) {
             TaskOutputSheetHost(conversation: viewModel?.conversation)
         }
-        // ⋯「更改」（原全局文件 tab 的会话化承载；sessionId 显式传入——
-        // 旧「本次会话」分段取最近活跃会话的作用域缺陷就此消除）
+        // ⋯ / 顶栏「更改」（P-08：支持一键提交、提交图谱、以及引用到对话直入草稿）
         .sheet(isPresented: $showChangesSheet) {
             SessionChangesSheet(
                 sessionId: conversationID,
-                sessionTitle: viewModel?.conversation?.title ?? String(localized: "任务会话"))
+                sessionTitle: viewModel?.conversation?.displayTitle ?? String(localized: "任务会话"),
+                onInsertMention: { mention in
+                    showChangesSheet = false
+                    insertMentionIntoComposer(mention)
+                })
         }
         // G15 @ 文件提及面板（ReferenceFilePickerSheet 复用——G-024 组件；点选插 @path）
         .sheet(isPresented: $showMentionPicker) {
@@ -261,37 +295,46 @@ struct ChatView: View {
                     label: node.name,
                     isDirectory: node.isDirectory,
                     workspaceRoot: session.connection.workspace?.path)
-                let current = viewModel?.draft ?? ""
-                viewModel?.draft = ChatViewModel.appendMentionToken(mention, to: current)
-                composerFocused = true
+                insertMentionIntoComposer(mention)
             }
         }
-        // G38 命令中心统一搜索（store.searchSessions listTaskList search + searchFiles）
+        // G38 命令中心统一搜索（保留 sheet 宿主防回归；入口已上浮至会话首页 P-06）
         .sheet(isPresented: $showCommandCenter) {
             CommandCenterSheet(
                 session: session,
                 store: store,
                 fileStore: fileStore,
                 onOpenConversation: { target in
-                    // 命中会话：按当前激活 Tab 栈压入（待批 Tab 压 approvalsPath，其余压 chatPath）
                     router.pushChat(conversationID: target)
+                },
+                onInsertMention: { mention in
+                    showCommandCenter = false
+                    insertMentionIntoComposer(mention)
                 })
         }
-        // ⋯「文件」（工作区文件树 + 预览 + 提交图谱；浏览作用域 = 工作区，
-        // 与 web 抽屉 file-manager 同口径，标题即工作区路径）
+        // ⋯「文件」（P-08：传递 onInsertMention 回调，点「引用到对话 (@)」直入草稿并收起 sheet）
         .sheet(isPresented: $showFilesSheet) {
             NavigationStack {
-                FileTreeView()
-                    .navigationDestination(for: FileRoute.self) { route in
-                        switch route {
-                        case .tree:
-                            FileTreeView()
-                        case .preview(let node):
-                            FilePreviewView(node: node)
-                        case .commitGraph:
-                            CommitGraphPage()
-                        }
+                FileTreeView(onInsertMention: { mention in
+                    showFilesSheet = false
+                    insertMentionIntoComposer(mention)
+                })
+                .navigationDestination(for: FileRoute.self) { route in
+                    switch route {
+                    case .tree:
+                        FileTreeView(onInsertMention: { mention in
+                            showFilesSheet = false
+                            insertMentionIntoComposer(mention)
+                        })
+                    case .preview(let node):
+                        FilePreviewView(node: node, onInsertMention: { mention in
+                            showFilesSheet = false
+                            insertMentionIntoComposer(mention)
+                        })
+                    case .commitGraph:
+                        CommitGraphPage()
                     }
+                }
             }
         }
         // ⋯「重命名」（呈现期捕获：确认闭包捕获快照，不回读 renamePresentation）
@@ -367,24 +410,174 @@ struct ChatView: View {
     }
 
 
+    private func insertMentionIntoComposer(_ mention: String) {
+        let current = viewModel?.draft ?? ""
+        viewModel?.draft = ChatViewModel.appendMentionToken(mention, to: current)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            composerFocused = true
+        }
+    }
+
+    private func presentForkNotice(sessionID: String) async {
+        let resolvedTitle = await viewModel?.resolveForkDisplayTitle(for: sessionID)
+        forkNoticeTitle = resolvedTitle
+        forkNotice = sessionID
+    }
+
+    private var topBarChangesButton: some View {
+        Button {
+            showChangesSheet = true
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 11, weight: .semibold))
+                if let changes = viewModel?.latestFileChanges, changes.files > 0, !changes.reverted {
+                    if changes.additions > 0 || changes.deletions > 0 {
+                        Text("+\(changes.additions)/-\(changes.deletions)")
+                            .font(T.mono(10, .semibold))
+                    } else {
+                        Text("\(changes.files)")
+                            .font(T.mono(10, .semibold))
+                    }
+                } else {
+                    Text(String(localized: "更改"))
+                        .font(T.font(12, .semibold))
+                }
+            }
+            .foregroundColor(T.text2)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 28)
+            .background(T.bgInput)
+            .clipShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "更改"))
+        .accessibilityIdentifier("05-act-changes")
+    }
+
+    private var topBarMoreMenu: some View {
+        Menu {
+            Button {
+                toggleInConversationSearch()
+            } label: {
+                Label(
+                    viewModel?.isSearchActive == true
+                        ? String(localized: "关闭会话内查找")
+                        : String(localized: "会话内查找"),
+                    systemImage: "magnifyingglass")
+            }
+            .accessibilityIdentifier("05-act-search")
+            Button {
+                showChangesSheet = true
+            } label: {
+                Label(String(localized: "更改"), systemImage: "arrow.left.arrow.right")
+            }
+            .accessibilityIdentifier("05-menu-changes")
+            Button {
+                showFilesSheet = true
+            } label: {
+                Label(String(localized: "文件"), systemImage: "folder")
+            }
+            .accessibilityIdentifier("05-menu-files")
+            Button {
+                showTaskOutputSheet = true
+            } label: {
+                Label(String(localized: "执行输出"), systemImage: "doc.text.magnifyingglass")
+            }
+            .accessibilityIdentifier("05-menu-task-output")
+            Button {
+                whiteboardOpen = true
+            } label: {
+                Label(String(localized: "白板"), systemImage: "scribble.variable")
+            }
+            .accessibilityLabel(String(localized: "白板"))
+            .accessibilityIdentifier("05-act-whiteboard")
+            Divider()
+            Button {
+                let initialTitle = viewModel?.conversation?.title ?? ""
+                renameText = initialTitle
+                renamePresentation = RenamePresentation(initial: initialTitle)
+            } label: {
+                Label(String(localized: "重命名"), systemImage: "pencil")
+            }
+            .accessibilityIdentifier("05-menu-rename")
+            Button {
+                menuConfirm = .markUnread
+            } label: {
+                Label(String(localized: "标记未读"), systemImage: "envelope.badge")
+            }
+            .accessibilityIdentifier("05-menu-mark-unread")
+            Button(role: .destructive) {
+                menuConfirm = .archive
+            } label: {
+                Label(String(localized: "归档"), systemImage: "archivebox")
+            }
+            .accessibilityIdentifier("05-menu-archive")
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(T.text2)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("05-act-more")
+    }
+
+    private func toggleInConversationSearch() {
+        guard let vm = viewModel else { return }
+        let turningOn = !vm.isSearchActive
+        if !turningOn {
+            // U-08：关闭搜索时保留当前命中视口锚点，绝不跳丢当前位置
+            let matched = vm.matchedMessageIDs
+            if !matched.isEmpty {
+                let clamped = min(searchCursor, matched.count - 1)
+                scrollPositionId = matched[clamped]
+            }
+            withAnimation(.easeOut(duration: 0.15)) {
+                vm.isSearchActive = false
+                vm.searchQuery = ""
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.15)) {
+                vm.isSearchActive = true
+            }
+            if vm.canLoadOlder {
+                Task { await vm.loadOlder() }
+            }
+        }
+    }
+
+    private func updateApprovalInputFocus(id: String, focused: Bool) {
+        if focused {
+            composerFocused = false
+            focusedApprovalIds.insert(id)
+        } else {
+            focusedApprovalIds.remove(id)
+        }
+    }
+
     private func content(_ viewModel: ChatViewModel) -> some View {
         VStack(spacing: 0) {
-            header(viewModel)
-            // 会话面板区（goal/plan/工作流/btw/子代理 chips + 单开面板；默认收起为一行
-            // chips 不占消息流空间；面板体内部滚动、有界高度，数据缺席不渲染）
-            if viewModel.hasAnyPanel {
+            if let progress = viewModel.conversation?.taskProgress {
+                ThinProgressBar(progress: progress, height: 2)
+            }
+            // U-01：单行紧凑胶囊面板条；当主输入框聚焦打字时自动收起，立省顶部空间
+            if (viewModel.hasAnyPanel || viewModel.conversation?.todoSummary != nil),
+               !composerFocused {
                 SessionPanelsView(
                     viewModel: viewModel,
                     onExpansionChange: { expanded in
                         if expanded { composerFocused = false }
                     },
                     expanded: $expandedPanel,
-                    onOpenChanges: { showChangesSheet = true })
-                // 面板体空白区点按即收键盘（用户报障 2026-10-07：workflow 打开时键盘
-                // 收不起——面板体自带 ScrollView，滚动收起对它无效，补点按通道）
+                    onOpenChanges: { showChangesSheet = true },
+                    onOpenTodos: { todoSheetOpen = true })
                 .onTapGesture { composerFocused = false }
                 .padding(.horizontal, T.sp4)
-                .padding(.bottom, T.sp2)
+                .padding(.vertical, 2)
             }
             if viewModel.isSearchActive {
                 messageSearchBar(viewModel)
@@ -395,29 +588,22 @@ struct ChatView: View {
         // 改用 safeAreaInset 承接底部 composer/横幅栈，避让 Home 指示条与安全区
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                // 详情态连接横幅（push 态 RootView 底部 overlay 恰好压在 composer
-                // 输入框上——UI/UX 验收 P1 2026-10-07「断线横幅遮挡输入框」；此处
-                // 插入式预留空间，横幅在场时输入框整体上移永不被盖。模型单源
-                // ConnectionBanner.model(for:)，列表/tab 态仍由 RootView 底部承载）
                 if let banner = ConnectionBanner.model(for: session) {
                     ConnectionBanner(model: banner)
                 }
-                // 3.16.2 运行时初始化态（failed/initializing 时 composer 禁发，原因上屏）
                 if let runtime = viewModel.runtimeInitialization, runtime.isBlocking {
                     RuntimeInitializationBanner(runtime: runtime)
                         .padding(.horizontal, T.sp4)
                         .padding(.top, T.sp2)
                 }
-                // G24 工作区 MCP 待审核指示条（web WorkspaceMcpPendingIndicator 同位——
-                // state.workspaceMcpAdmission 非 null 且 pendingCount>0 即显示；
-                // 「忽略」纯本地 renderer 内存态，不改桌面）
                 if let admission = viewModel.workspaceMcpAdmission,
                    admission.pendingCount > 0,
-                   !viewModel.mcpAdmissionDismissedIds.contains(viewModel.conversationID) {
+                   !viewModel.mcpAdmissionDismissedIds.contains(viewModel.conversationID),
+                   !composerFocused,
+                   !isApprovalInputFocused {
                     WorkspaceMcpPendingBanner(
                         count: admission.pendingCount,
                         onReview: {
-                            // 直达设置 Tab 下的 MCP 清单页（不再停在设置首页）
                             router.pushSettings(.mcp)
                         },
                         onDismiss: {
@@ -426,50 +612,101 @@ struct ChatView: View {
                         .padding(.horizontal, T.sp4)
                         .padding(.top, T.sp2)
                 }
-                // 待审批交互卡（常驻 composer 上方，总区限高 ~35% 屏高并支持内部滚动——
-                // 多卡叠加与软键盘同在场时保证不挤垮输入区与消息流）
+                // U-01 焦点互斥折叠：
+                // - 主输入框打字聚焦时：待批卡自动收为单行 36pt「有待批事项 · 点击展开批阅」提醒条；
+                // - 审批/提问卡内输入框聚焦时：隐藏下方 QueueBar 与 ComposerBar，保住决议卡与动作钮完整可见。
                 if !viewModel.pendingInteractions.isEmpty {
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: T.sp2) {
-                            ForEach(viewModel.pendingInteractions) { interaction in
-                                Group {
-                                    if interaction.isPlanApproval {
-                                        PlanApprovalCard(viewModel: viewModel, interaction: interaction)
-                                    } else if interaction.isWorkspaceHookReview {
-                                        WorkspaceHookReviewCard(
-                                            interaction: interaction,
-                                            onTrust: { ids in
-                                                await viewModel.trustWorkspaceHooks(interaction, reviewItemIds: ids)
-                                            },
-                                            onRequest: {
-                                                await viewModel.requestWorkspaceHookReview()
-                                            },
-                                            onRevoke: { ids in
-                                                await viewModel.revokeWorkspaceHookTrust(reviewItemIds: ids)
-                                            })
-                                    } else if interaction.isUserInput {
-                                        UserInputInteractionCard(viewModel: viewModel, interaction: interaction)
-                                    } else if interaction.isPluginInstall {
-                                        PluginInstallInteractionCard(
-                                            viewModel: viewModel, interaction: interaction)
-                                    } else if interaction.isPermission
-                                                || interaction.kind.lowercased().contains("escalation") {
-                                        ApprovalInteractionCard(viewModel: viewModel, interaction: interaction)
-                                    } else {
-                                        EmptyView()
-                                    }
-                                }
-                                .modifier(ApprovalStampOverlay(viewModel: viewModel, interactionId: interaction.id))
+                    if composerFocused {
+                        Button {
+                            composerFocused = false
+                        } label: {
+                            HStack(spacing: T.sp2) {
+                                Circle()
+                                    .fill(T.seal)
+                                    .frame(width: 7, height: 7)
+                                Text(String(localized: "有待批事项 · 点击展开批阅"))
+                                    .font(T.font(12, .semibold))
+                                    .foregroundColor(T.seal)
+                                Spacer(minLength: 0)
+                                Text("\(viewModel.pendingInteractions.count)")
+                                    .font(T.mono(11, .semibold))
+                                    .foregroundColor(T.onSeal)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 1)
+                                    .background(T.seal)
+                                    .clipShape(Capsule())
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(T.seal)
                             }
+                            .padding(.horizontal, T.sp3)
+                            .frame(minHeight: 36)
+                            .background(T.sealDim)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.seal.opacity(0.35), lineWidth: 1))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .padding(.horizontal, T.sp4)
-                        .padding(.top, T.sp2)
+                        .padding(.top, T.sp1)
+                        .accessibilityIdentifier("05-approval-collapsed-bar")
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: T.sp2) {
+                                ForEach(viewModel.pendingInteractions) { interaction in
+                                    Group {
+                                        if interaction.isPlanApproval {
+                                            PlanApprovalCard(
+                                                viewModel: viewModel,
+                                                interaction: interaction,
+                                                onInputFocusChange: { focused in
+                                                    updateApprovalInputFocus(id: interaction.id, focused: focused)
+                                                })
+                                        } else if interaction.isWorkspaceHookReview {
+                                            WorkspaceHookReviewCard(
+                                                interaction: interaction,
+                                                onTrust: { ids in
+                                                    await viewModel.trustWorkspaceHooks(interaction, reviewItemIds: ids)
+                                                },
+                                                onRequest: {
+                                                    await viewModel.requestWorkspaceHookReview()
+                                                },
+                                                onRevoke: { ids in
+                                                    await viewModel.revokeWorkspaceHookTrust(reviewItemIds: ids)
+                                                })
+                                        } else if interaction.isUserInput {
+                                            UserInputInteractionCard(
+                                                viewModel: viewModel,
+                                                interaction: interaction,
+                                                onInputFocusChange: { focused in
+                                                    updateApprovalInputFocus(id: interaction.id, focused: focused)
+                                                })
+                                        } else if interaction.isPluginInstall {
+                                            PluginInstallInteractionCard(
+                                                viewModel: viewModel, interaction: interaction)
+                                        } else if interaction.isPermission
+                                                    || interaction.kind.lowercased().contains("escalation") {
+                                            ApprovalInteractionCard(
+                                                viewModel: viewModel,
+                                                interaction: interaction,
+                                                onInputFocusChange: { focused in
+                                                    updateApprovalInputFocus(id: interaction.id, focused: focused)
+                                                })
+                                        } else {
+                                            EmptyView()
+                                        }
+                                    }
+                                    .modifier(ApprovalStampOverlay(viewModel: viewModel, interactionId: interaction.id))
+                                }
+                            }
+                            .padding(.horizontal, T.sp4)
+                            .padding(.top, T.sp2)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxHeight: max(220, UIScreen.main.bounds.height * (isApprovalInputFocused ? 0.46 : 0.35)))
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxHeight: max(220, UIScreen.main.bounds.height * 0.35))
                 }
-                // P2-7B「稍后处理」反馈行（3s 自动清除）：卡片可能随即被回流撤下，
-                // 提示需在卡片之外存活（switchHint 同款一行橙字口径）
                 if let snoozeFeedback = viewModel.snoozeFeedback {
                     Text(snoozeFeedback)
                         .font(T.font(11))
@@ -478,58 +715,69 @@ struct ChatView: View {
                         .padding(.horizontal, T.sp4)
                         .accessibilityIdentifier("05-approval-snooze-hint")
                 }
-                // 桌面同构：排队消息紧贴 composer 上方（pending 队列；无排队不渲染）
-                if viewModel.isReadOnly, let queue = viewModel.queueInfo {
-                    QueueBarView(
-                        queue: queue,
-                        onSendNow: { queueItemId in await viewModel.sendQueuedNow(queueItemId) },
-                        onDelete: { queueItemId in await viewModel.deleteQueueItem(queueItemId) },
-                        onEdit: { queueItemId, newText in
-                            await viewModel.finishQueueItemEdit(queueItemId, newText: newText)
-                        },
-                        onMoveUp: { queueItemId in await viewModel.moveQueueItemUp(queueItemId) },
-                        onReorder: { queueItemId, beforeId in
-                            await viewModel.reorderQueueItem(queueItemId, beforeQueueItemId: beforeId)
-                        },
-                        onToggleAutoDrain: { enabled in await viewModel.setAutoDrain(enabled) },
-                        onBeginEdit: { queueItemId in await viewModel.beginQueueItemEdit(queueItemId) },
-                        onCancelEdit: { queueItemId in await viewModel.cancelQueueItemEdit(queueItemId) },
-                        onReleaseLock: { queueItemId in await viewModel.releaseExternalEditLock(queueItemId) },
-                        lockOwner: { item in viewModel.editLockOwner(for: item) })
-                }
-                // 会话投影错误横幅（`control.lastError`）。
-                //
-                // **位置对齐 web**：`ConversationComposer.tsx:2938-2950` 把它放在
-                // `chat-composer-region` 内、**输入框上方**（独立于输入 surface，
-                // 先于 contextHeader）——不在消息流顶部（那样会被
-                // `defaultScrollAnchor(.bottom)` 滚出视野，用户看不到）。
-                // 注释原文：「仅展示附件错误会漏掉会话级 lastError，任务失败后也应
-                // 在输入框上方显示原因。」
-                if let sessionError = viewModel.visibleSessionError {
-                    ChatErrorBannerView(error: sessionError) {
-                        viewModel.dismissSessionError()
+                // U-01：当焦点在审批/提问卡输入框时，自动隐藏 QueueBar 与 ComposerBar
+                if !isApprovalInputFocused {
+                    if viewModel.isReadOnly, let queue = viewModel.queueInfo {
+                        QueueBarView(
+                            queue: queue,
+                            forceCollapsed: composerFocused,
+                            onExpandFromForceCollapse: { composerFocused = false },
+                            onSendNow: { queueItemId in await viewModel.sendQueuedNow(queueItemId) },
+                            onDelete: { queueItemId in await viewModel.deleteQueueItem(queueItemId) },
+                            onEdit: { queueItemId, newText in
+                                await viewModel.finishQueueItemEdit(queueItemId, newText: newText)
+                            },
+                            onMoveUp: { queueItemId in await viewModel.moveQueueItemUp(queueItemId) },
+                            onReorder: { queueItemId, beforeId in
+                                await viewModel.reorderQueueItem(queueItemId, beforeQueueItemId: beforeId)
+                            },
+                            onToggleAutoDrain: { enabled in await viewModel.setAutoDrain(enabled) },
+                            onBeginEdit: { queueItemId in await viewModel.beginQueueItemEdit(queueItemId) },
+                            onCancelEdit: { queueItemId in await viewModel.cancelQueueItemEdit(queueItemId) },
+                            onReleaseLock: { queueItemId in await viewModel.releaseExternalEditLock(queueItemId) },
+                            lockOwner: { item in viewModel.editLockOwner(for: item) })
                     }
-                    .padding(.horizontal, T.sp4)
-                    .padding(.bottom, T.sp2)
+                    if let sessionError = viewModel.visibleSessionError, !composerFocused {
+                        ChatErrorBannerView(
+                            error: sessionError,
+                            onRecover: { kind in
+                                if kind == .reconnect {
+                                    Task { await session.reconnect() }
+                                } else {
+                                    Task { await viewModel.recoverFromError(kind: kind) }
+                                }
+                            },
+                            onDismiss: {
+                                viewModel.dismissSessionError()
+                            })
+                        .padding(.horizontal, T.sp4)
+                        .padding(.bottom, T.sp2)
+                    }
+                    if let retry = viewModel.apiRetry {
+                        ApiRetryBannerView(
+                            retry: retry,
+                            showDevDetail: appSettings.effectiveDeveloperMode)
+                        .padding(.horizontal, T.sp4)
+                        .padding(.bottom, T.sp2)
+                    }
+                    ComposerBar(
+                        viewModel: viewModel,
+                        inputFocused: $composerFocused,
+                        onMention: { showMentionPicker = true },
+                        onOpenWhiteboard: { whiteboardOpen = true })
                 }
-                if let retry = viewModel.apiRetry {
-                    ApiRetryBannerView(
-                        retry: retry,
-                        showDevDetail: appSettings.effectiveDeveloperMode)
-                    .padding(.horizontal, T.sp4)
-                    .padding(.bottom, T.sp2)
-                }
-                ComposerBar(
-                    viewModel: viewModel,
-                    inputFocused: $composerFocused,
-                    onMention: { showMentionPicker = true })
             }
-            // 审核卡/队列条/composer 空白区点按即收键盘（用户报障 2026-10-07：审核
-            // 弹窗在场时键盘收不起——卡片区不在消息 ScrollView 内，需独立点按通道；
-            // 卡内 Button/胶囊子控件占优先级，仅空白命中）
-            .onTapGesture { composerFocused = false }
-            // 036 白板浮层（零 RPC 纯客户端；导出 PNG 直插 composer 附件——
-            // web add-to-chat 同效；workspace 键同 web buildWhiteboardWorkspaceKey 口径）
+            .onTapGesture {
+                composerFocused = false
+                if !focusedApprovalIds.isEmpty {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    focusedApprovalIds.removeAll()
+                }
+            }
+            .onChange(of: viewModel.pendingInteractions.map(\.id)) { _, currentIDs in
+                let valid = Set(currentIDs)
+                focusedApprovalIds = focusedApprovalIds.intersection(valid)
+            }
             .sheet(isPresented: $whiteboardOpen) {
                 let workspace = session.connection.workspace
                 let whiteboardKey: String = {
@@ -548,8 +796,6 @@ struct ChatView: View {
                     },
                     onClose: { whiteboardOpen = false })
             }
-            // G6 待办清单展开（web PlanStatusSection 同构：全量条目 + 完成删除线；
-            // 上游 focusCurrent 自动定位首个 inProgress——sheet 短清单直接全显，不仿滚动定位）
             .sheet(isPresented: $todoSheetOpen) {
                 if let plan = viewModel.planPanel {
                     TodoListSheet(plan: plan)
@@ -558,187 +804,15 @@ struct ChatView: View {
         }
     }
 
-    /// 头部（标题 + 运行中胶囊 + todo 摘要 + 3px 进度条）
-    private func header(_ viewModel: ChatViewModel) -> some View {
-        VStack(spacing: T.sp2) {
-            // web 第二行：📁 项目名 + ⋯（会话标题在 web 只出现在侧栏，聊天页不重复大标题）
-            HStack(spacing: T.sp2) {
-                Image(systemName: "folder")
-                    .font(.system(size: 13))
-                    .foregroundColor(T.text3)
-                Text(viewModel.conversation?.projectName
-                    ?? viewModel.conversation?.displayTitle
-                    ?? String(localized: "任务会话"))
-                    .font(T.font(14, .medium))
-                    .foregroundColor(T.text)
-                    .lineLimit(1)
-                if viewModel.conversation?.isRunning == true {
-                    StatusPill(text: String(localized: "运行中"), kind: .run, compact: true)
-                }
-                // G28 头像叠组（web activityAvatars 叠图同构，Android SessionPanels
-                // 同款）：最多 3 枚 agent 面孔、后一枚压前一枚、各带结果徽标点
-                if !viewModel.avatarSubagents.isEmpty {
-                    HStack(spacing: 0) {
-                        ForEach(Array(viewModel.avatarSubagents.prefix(3).enumerated()),
-                                id: \.element.childSessionId) { index, avatar in
-                            SubagentAvatarFace(avatar: avatar)
-                                .offset(x: -4 * CGFloat(index))
-                                .zIndex(Double(index))
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("05-subagent-avatars")
-                }
-                Spacer(minLength: 0)
-                if let summary = viewModel.conversation?.todoSummary {
-                    // G6：待办摘要可点（有结构化条目时才升为按钮——纯文本摘要无展开面）
-                    if let plan = viewModel.planPanel, !plan.items.isEmpty {
-                        Button {
-                            todoSheetOpen = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(summary)
-                                    .font(T.mono(11))
-                                    .foregroundColor(T.text3)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundColor(T.text3)
-                            }
-                        }
-                        .accessibilityIdentifier("05-todo-capsule")
-                    } else {
-                        Text(summary)
-                            .font(T.mono(11))
-                            .foregroundColor(T.text3)
-                    }
-                }
-                // 036 白板入口（web 侧栏面板 tab 的移动对位；零 RPC 纯客户端）
-                Button {
-                    whiteboardOpen = true
-                } label: {
-                    Image(systemName: "scribble.variable")
-                        .font(.system(size: 14))
-                        .foregroundColor(T.text3)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                // 头部容器 05-header 的 identifier 在 iOS 26 会级联覆盖直接子元素
-                // 的 identifier（树探针实证：本按钮原 identifier 被覆写为 05-header）——
-                // 显式 a11y label 不受级联影响，E2E 按 label 查（test31）
-                .accessibilityLabel(String(localized: "白板"))
-                .accessibilityIdentifier("05-act-whiteboard")
-                // ⋯ 菜单（2026-11-25 三 tab 重构：原静态 Image 是死控件——真身挂这里。
-                // 「更改/文件」原全局文件 tab 的会话化入口；「执行输出」原任务 tab 详情页）
-                Menu {
-                    Button {
-                        showChangesSheet = true
-                    } label: {
-                        Label(String(localized: "更改"), systemImage: "arrow.left.arrow.right")
-                    }
-                    .accessibilityIdentifier("05-menu-changes")
-                    Button {
-                        showFilesSheet = true
-                    } label: {
-                        Label(String(localized: "文件"), systemImage: "folder")
-                    }
-                    .accessibilityIdentifier("05-menu-files")
-                    // G38 统一搜索（会话+文件跨区检索；web ⌘K CommandCenter 移动对位）
-                    Button {
-                        showCommandCenter = true
-                    } label: {
-                        Label(String(localized: "统一搜索"), systemImage: "magnifyingglass")
-                    }
-                    .accessibilityIdentifier("05-menu-command-center")
-                    Button {
-                        showTaskOutputSheet = true
-                    } label: {
-                        Label(String(localized: "执行输出"), systemImage: "doc.text.magnifyingglass")
-                    }
-                    .accessibilityIdentifier("05-menu-task-output")
-                    Divider()
-                    Button {
-                        let initialTitle = viewModel.conversation?.title ?? ""
-                        renameText = initialTitle
-                        renamePresentation = RenamePresentation(initial: initialTitle)
-                    } label: {
-                        Label(String(localized: "重命名"), systemImage: "pencil")
-                    }
-                    .accessibilityIdentifier("05-menu-rename")
-                    Button {
-                        menuConfirm = .markUnread
-                    } label: {
-                        Label(String(localized: "标记未读"), systemImage: "envelope.badge")
-                    }
-                    .accessibilityIdentifier("05-menu-mark-unread")
-                    Button(role: .destructive) {
-                        menuConfirm = .archive
-                    } label: {
-                        Label(String(localized: "归档"), systemImage: "archivebox")
-                    }
-                    .accessibilityIdentifier("05-menu-archive")
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14))
-                        .foregroundColor(T.text3)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("05-act-more")
-            }
-            // P-022 工作流运行摘要行（web「工作流运行中 工作流脚本 / N 个阶段 · M 个子代理工作中…」）
-            // 明细仍在 SessionPanelsView 的 Workflow 面板；此行点按即展开
-            if let run = viewModel.workflowRuns.first(where: { $0.rawStatus == "running" }) {
-                let agents = run.actors.filter { $0.rawStatus == "running" || $0.rawStatus == "active" }.count
-                let meta = [
-                    (run.phaseCount ?? 0) > 0 ? "\(run.phaseCount ?? 0) 个阶段" : nil,
-                    agents > 0 ? "\(agents) 个子代理工作中…" : nil,
-                ].compactMap { $0 }.joined(separator: " · ")
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) { expandedPanel = .workflow }
-                } label: {
-                    HStack(spacing: T.sp2) {
-                        Text("⑂").font(.system(size: 13)).foregroundColor(T.seal)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("工作流运行中 · \(run.name)")
-                                .font(T.font(13, .medium))
-                                .foregroundColor(T.text)
-                                .lineLimit(1)
-                            if !meta.isEmpty {
-                                Text(meta).font(.system(size: 11)).foregroundColor(T.text3)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 12))
-                            .foregroundColor(T.text3)
-                    }
-                    .padding(.horizontal, T.sp3)
-                    .padding(.vertical, T.sp2)
-                    .background(T.bgCard)
-                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
-                    .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("05-workflow-running")
-            }
-            if let progress = viewModel.conversation?.taskProgress {
-                ThinProgressBar(progress: progress)
-            }
-        }
-        .padding(.horizontal, T.sp4)
-        .padding(.vertical, T.sp2)
-        .background(T.bg)
-        .accessibilityIdentifier("05-header")
-    }
-
-    /// 会话内消息搜索（P2-3）：已加载范围本地检索 + 命中计数
+    /// U-08：会话内消息搜索（保留完整时间线上下文不过滤，提供原位高亮与 44×44pt 上下跳步定位）
     private func messageSearchBar(_ viewModel: ChatViewModel) -> some View {
         @Bindable var bindableViewModel = viewModel
-        let hits = viewModel.filteredMessages
-        let clampedIdx = hits.isEmpty ? 0 : min(searchCursor, hits.count - 1)
-        return HStack(spacing: T.sp2) {
+        let matchedIDs = viewModel.matchedMessageIDs
+        let hasQuery = !viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let clampedIdx = matchedIDs.isEmpty ? 0 : min(searchCursor, matchedIDs.count - 1)
+        return HStack(spacing: T.sp1) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
+                .font(.system(size: 13))
                 .foregroundColor(T.text3)
             TextField("搜索已加载消息…", text: $bindableViewModel.searchQuery)
                 .font(T.font(14))
@@ -746,49 +820,69 @@ struct ChatView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .accessibilityIdentifier("05-search-messages")
-            Text(hits.isEmpty
-                ? String(localized: "0 处命中")
-                : "\(clampedIdx + 1)/\(hits.count)")
-                .font(T.font(11))
-                .foregroundColor(hits.isEmpty ? T.text3 : T.accentText)
-            if !hits.isEmpty {
+            if hasQuery {
+                Text(matchedIDs.isEmpty
+                    ? String(localized: "0 处命中")
+                    : "\(clampedIdx + 1)/\(matchedIDs.count)")
+                    .font(T.mono(11, .semibold))
+                    .monospacedDigit()
+                    .foregroundColor(matchedIDs.isEmpty ? T.text3 : T.seal)
+            }
+            if !matchedIDs.isEmpty {
                 Button {
-                    let prev = (clampedIdx - 1 + hits.count) % hits.count
+                    let prev = (clampedIdx - 1 + matchedIDs.count) % matchedIDs.count
                     searchCursor = prev
-                    searchScrollTargetId = hits[prev].id
+                    followingTail = false
+                    searchScrollTargetId = matchedIDs[prev]
                 } label: {
                     Image(systemName: "chevron.up")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(T.text2)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-search-prev")
                 Button {
-                    let next = (clampedIdx + 1) % hits.count
+                    let next = (clampedIdx + 1) % matchedIDs.count
                     searchCursor = next
-                    searchScrollTargetId = hits[next].id
+                    followingTail = false
+                    searchScrollTargetId = matchedIDs[next]
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(T.text2)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-search-next")
             }
+            Button {
+                toggleInConversationSearch()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 14))
+                    .foregroundColor(T.text3)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("05-search-close")
         }
-        .padding(.horizontal, T.sp3)
-        .frame(minHeight: 40)
+        .padding(.leading, T.sp3)
+        .padding(.trailing, 2)
+        .frame(minHeight: 44)
         .background(T.bgInput)
         .clipShape(Capsule())
         .padding(.horizontal, T.sp4)
-        .padding(.bottom, T.sp2)
+        .padding(.vertical, 4)
         .onChange(of: viewModel.searchQuery) { _, _ in
             searchCursor = 0
-            searchScrollTargetId = viewModel.filteredMessages.first?.id
+            if let firstHit = viewModel.matchedMessageIDs.first {
+                followingTail = false
+                searchScrollTargetId = firstHit
+            }
         }
     }
 
@@ -823,20 +917,20 @@ struct ChatView: View {
                 } else {
                     // 待审批交互卡已移出滚动列表（用户报障：新消息把卡片顶出屏幕，
                     // 需上滚找批准按钮）——改固定在 composer 上方常驻，见 approvalBar(_:)
-                    // 内联失败横幅（读面三态补全：last-good 与失败共存；控制面拒因
-                    /// 如 retryTurn——也走此通道，重进/重试成功后自动清除）
+                    // U-11：内联失败横幅（人话报错 + 详情折叠 + 一键自愈 CTA）
                     if let inlineFailure = viewModel.inlineFailureText {
-                        Label {
-                            Text(inlineFailure)
-                                .font(T.font(11, .regular))
-                                .multilineTextAlignment(.leading)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10))
-                        }
-                        .foregroundColor(T.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("05-inline-failure-banner")
+                        HumanErrorBanner(
+                            rawError: inlineFailure,
+                            identifier: "05-inline-failure-banner",
+                            isRecovering: viewModel.isRecoveringInlineFailure,
+                            onRecover: { kind in
+                                if kind == .reconnect {
+                                    Task { await session.reconnect() }
+                                } else {
+                                    Task { await viewModel.recoverFromError(kind: kind) }
+                                }
+                            },
+                            onDismiss: { viewModel.inlineFailureText = nil })
                     }
                     // 向上分页入口：点击加载 + 滚顶自动加载（下拉到顶即拉更早历史）
                     if viewModel.canLoadOlder {
@@ -854,66 +948,92 @@ struct ChatView: View {
                                     .font(T.font(12, .medium))
                             }
                             .foregroundColor(T.accentText)
-                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("05-act-load-older")
-                        // 滚顶自动加载：按钮进入可见区（用户翻到顶）即拉下一页——
-                        // 「下拉/点击」双触发；无更多数据时按钮隐藏不形成循环
                         .onAppear {
                             guard viewModel.canLoadOlder, !viewModel.isLoadingOlder else { return }
                             loadOlderAnchored(viewModel, proxy: proxy)
                         }
                     }
-                    // 分页失败文案（失败 ≠ 没有更早：入口保留供再试，文案透出拒因）
+                    // 分页失败文案（U-11 人话报错 + 重试）
                     if let olderFailure = viewModel.olderLoadFailureText {
-                        Text(olderFailure)
-                            .font(T.font(11, .regular))
-                            .foregroundColor(T.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("05-older-failure-text")
+                        HumanErrorBanner(
+                            rawError: olderFailure,
+                            identifier: "05-older-failure-text",
+                            isRecovering: viewModel.isLoadingOlder,
+                            onRecover: { _ in
+                                loadOlderAnchored(viewModel, proxy: proxy)
+                            })
                     }
-                    // fork 结果提示（成功=新会话 id 从列表打开；失败=拒因原文；4s 自动清。
-                    // 具名解绑：简写影子 if let forkNotice + .task 内同名属性赋值触发
-                    // Swift 前端断言崩溃——§5-17④ 同型，2026-11-23 编译实证）
+                    // U-11：Fork 成功横幅（隐藏裸 UUID，显示人类友好标题 + 44pt「立即打开 →」CTA）
                     if let notice = forkNotice {
                         HStack(spacing: T.sp2) {
-                            Text(String(localized: "已创建派生会话 · \(notice)"))
-                                .font(T.font(11, .regular))
-                                .foregroundColor(T.text2)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 0)
-                            Button(String(localized: "打开")) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(T.seal)
+                            VStack(alignment: .leading, spacing: 1) {
+                                let titleText = (forkNoticeTitle?.isEmpty == false)
+                                    ? String(localized: "已创建派生会话「\(forkNoticeTitle ?? "")」")
+                                    : String(localized: "已创建新的派生会话")
+                                Text(titleText)
+                                    .font(T.font(12, .semibold))
+                                    .foregroundColor(T.text)
+                                    .lineLimit(1)
+                                if appSettings.effectiveDeveloperMode {
+                                    Text(notice)
+                                        .font(T.mono(10))
+                                        .foregroundColor(T.text3)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Button {
                                 let targetId = notice
                                 forkNotice = nil
+                                forkNoticeTitle = nil
                                 router.pushChat(conversationID: targetId)
+                            } label: {
+                                Text(String(localized: "立即打开 →"))
+                                    .font(T.font(12, .semibold))
+                                    .foregroundColor(T.onSeal)
+                                    .padding(.horizontal, T.sp3)
+                                    .frame(minHeight: 34)
+                                    .background(T.seal)
+                                    .clipShape(Capsule())
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .font(T.font(11, .semibold))
-                            .foregroundColor(T.accentText)
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier("05-fork-open")
                         }
+                        .padding(.horizontal, T.sp3)
+                        .padding(.vertical, 4)
+                        .background(T.bgElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("05-fork-notice")
                         .task {
                             try? await Task.sleep(nanoseconds: 6_000_000_000)
                             forkNotice = nil
+                            forkNoticeTitle = nil
                         }
                     }
                     if let failureNotice = forkNoticeFailure {
-                        Text(String(localized: "fork 失败 · \(failureNotice)"))
-                            .font(T.font(11, .regular))
-                            .foregroundColor(T.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("05-fork-failure")
+                        HumanErrorBanner(
+                            rawError: failureNotice,
+                            identifier: "05-fork-failure",
+                            onDismiss: { forkNoticeFailure = nil })
                             .task {
-                                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                                try? await Task.sleep(nanoseconds: 5_000_000_000)
                                 forkNoticeFailure = nil
                             }
                     }
-                    let visible = viewModel.searchQuery.isEmpty
-                        ? viewModel.messages : viewModel.filteredMessages
+                    // U-08：会话内搜索保留完整时间线上下文（绝不过滤隐藏非命中消息）
+                    let visible = viewModel.messages
                     let turns = TurnGrouping.group(visible)
                     ForEach(Array(turns.enumerated()), id: \.element.key) { turnIndex, turn in
                         turnSection(
@@ -923,9 +1043,29 @@ struct ChatView: View {
                             viewModel: viewModel)
                     }
                 }
-                // 底部锚点恒在列尾（任何状态都在——scrollToBottom 目标不缺位；
-                // loading/空/错误态下无消费方，无害）
-                Color.clear.frame(height: T.sp2).id("bottom-anchor")
+                // U-10：列表尾部 1pt 哨兵（iOS 17 与 iOS 18+ 共用的精确在底判定——
+                // 用户上翻读历史哨兵离屏即停流式强拽并亮出回到底部钮）
+                Color.clear
+                    .frame(height: 1)
+                    .id("bottom-anchor")
+                    .onAppear {
+                        isTailSentinelVisible = true
+                        if !viewModel.isLoading {
+                            followingTail = true
+                            if #unavailable(iOS 18.0) {
+                                withAnimation(.easeOut(duration: 0.15)) { showBackToBottom = false }
+                            }
+                        }
+                    }
+                    .onDisappear {
+                        isTailSentinelVisible = false
+                        if !viewModel.isLoading, !viewModel.messages.isEmpty {
+                            followingTail = false
+                            if #unavailable(iOS 18.0) {
+                                withAnimation(.easeOut(duration: 0.15)) { showBackToBottom = true }
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, T.sp4)
                 .padding(.top, T.sp2)
@@ -936,27 +1076,56 @@ struct ChatView: View {
             .scrollPosition(id: $scrollPositionId)
             // 滚动消息即收键盘（系统标准行为；面板展开失焦走 FocusState 通道）
             .scrollDismissesKeyboard(.immediately)
-            // E2E 定位用：滚动测试对消息区元素本身 swipe（其 frame 被 safeAreaInset
-            // 缩短到常驻审批卡上方的带内，元素中心起滑不会被卡吞手势）
             .accessibilityIdentifier("05-message-scroll")
-            // 点按消息区空白即收键盘（用户报障 2026-10-07「有审核卡/workflow 面板时
-            // 键盘收不起来」：滚动收起之外补点按通道——子控件 Button/TextField 占
-            // 手势优先级，仅空白区命中本手势，审核卡/面板/chips 区由 safeAreaInset
-            // 容器上的同款手势覆盖，见 content）
             .onTapGesture { composerFocused = false }
             .modifier(ChatScrollToTopLoadModifier {
-                // 滚动到顶（内容顶距视口 ≤ 24pt）：「下拉到顶自动加载更早」触发区
                 guard viewModel.canLoadOlder, !viewModel.isLoadingOlder else { return }
                 loadOlderAnchored(viewModel, proxy: proxy)
             })
-            // back-to-bottom（web ConversationTimeline back-to-bottom 同构）：距底
-            // > 400pt 时显示悬浮回底钮（长会话向上翻阅后一键回底；iOS18 API 低版本降级）
-            .modifier(BackToBottomVisibilityModifier(isVisible: $showBackToBottom))
+            .modifier(BackToBottomVisibilityModifier(
+                isVisible: $showBackToBottom,
+                followingTail: $followingTail))
+            .overlay(alignment: .top) {
+                // U-10：进会话默认落底；若上次阅读停在历史位置，浮出 3.5s「回到上次位置 ↑」轻量胶囊（≥44pt 热区）
+                if let savedTarget = returnToSavedScrollId {
+                    Button {
+                        returnToSavedTask?.cancel()
+                        returnToSavedScrollId = nil
+                        followingTail = false
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            proxy.scrollTo(savedTarget, anchor: .top)
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(String(localized: "回到上次位置"))
+                                .font(T.font(12, .semibold))
+                        }
+                        .foregroundColor(T.text)
+                        .padding(.horizontal, T.sp3)
+                        .frame(minHeight: 34)
+                        .background(T.bgElevated)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(T.borderStrong, lineWidth: 1))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .padding(.top, T.sp1)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .accessibilityIdentifier("05-act-return-saved-pos")
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if showBackToBottom {
                     Button {
                         followingTail = true
-                        withAnimation(.easeOut(duration: 0.2)) { scrollToBottom(proxy) }
+                        isTailSentinelVisible = true
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            showBackToBottom = false
+                            scrollToBottom(proxy)
+                        }
                     } label: {
                         ZStack {
                             Image(systemName: "arrow.down.circle.fill")
@@ -979,48 +1148,57 @@ struct ChatView: View {
                 }
             }
             .onChange(of: viewModel.messages.count) { _, _ in
-                // 加载态守卫：容器同源化后 onChange 在 loading 态也挂载——首帧
-                // 0→N 变更（isLoading 仍 true、行未渲染）不得消费滚动恢复位/滚底
                 guard !viewModel.isLoading else { return }
-                // loadOlder 顶部插入：保持阅读位置——loadOlderAnchored 已锚定原顶部
-                // 消息并复位，这里不得滚底。旧守卫比较「新首条==旧首条」，插入后首条
-                // 必变，恒不成立 → 翻页必先跳底再锚回（用户 2026-10-06 反馈），改为
-                // 「本变更来自在途 loadOlder」判定
-                if prependGuardFirstID != nil { return }
-                // G9：活尾跟随判定（冻结史/尾轮分区移动端等效）——用户滚离底部
-                // （back-to-bottom 在场 = 在史区阅读）时新行到达不抢滚底；回底部
-                // （followingTail 恢复 true）后恢复跟随。web user-scroll-intent 同语义。
-                if !followingTail || showBackToBottom {
-                    return
-                }
-                // G49：记忆恢复首帧——滚到记忆行而非底部（行已被翻页挤出不恢复，回底部）
-                if let pending = restorePendingScrollId {
-                    restorePendingScrollId = nil
-                    if viewModel.messages.contains(where: { $0.id == pending }) {
-                        scrollPositionId = pending
-                        return
+                // U-10：首帧消息到位后默认落底；若存在非底部历史记忆位置则浮出 3.5s「回到上次位置 ↑」胶囊
+                if !didEvaluateInitialSavedScroll, !viewModel.messages.isEmpty {
+                    didEvaluateInitialSavedScroll = true
+                    let candidate = initialSavedScrollCandidateId
+                    initialSavedScrollCandidateId = nil
+                    let ids = viewModel.messages.map(\.id)
+                    if ChatScrollMemory.shouldOfferReturnToSavedPosition(
+                        savedMessageId: candidate,
+                        messageIDs: ids) {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            returnToSavedScrollId = candidate
+                        }
+                        returnToSavedTask?.cancel()
+                        returnToSavedTask = Task {
+                            try? await Task.sleep(nanoseconds: 3_500_000_000)
+                            guard !Task.isCancelled else { return }
+                            await MainActor.run {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    returnToSavedScrollId = nil
+                                }
+                            }
+                        }
                     }
+                }
+                if prependGuardFirstID != nil { return }
+                if !followingTail || showBackToBottom || !isTailSentinelVisible {
+                    return
                 }
                 scrollToBottom(proxy)
             }
             .onChange(of: scrollPositionId) { _, newValue in
-                // G49：滚动即记忆（进程内 LRU，成本可忽略；离开页面再补一次终值）
-                guard let messageId = newValue else { return }
-                ChatScrollMemory.shared.save(
-                    key: ChatScrollMemory.key(
-                        workspace: session.connection.workspace, conversationID: conversationID),
-                    messageId: messageId)
+                guard !viewModel.isLoading, let messageId = newValue else { return }
+                let key = ChatScrollMemory.key(
+                    workspace: session.connection.workspace, conversationID: conversationID)
+                if showBackToBottom || !isTailSentinelVisible {
+                    ChatScrollMemory.shared.save(key: key, messageId: messageId)
+                }
             }
             .onDisappear {
-                if let messageId = scrollPositionId {
-                    ChatScrollMemory.shared.save(
-                        key: ChatScrollMemory.key(
-                            workspace: session.connection.workspace, conversationID: conversationID),
-                        messageId: messageId)
+                returnToSavedTask?.cancel()
+                let key = ChatScrollMemory.key(
+                    workspace: session.connection.workspace, conversationID: conversationID)
+                if (showBackToBottom || !isTailSentinelVisible), let messageId = scrollPositionId {
+                    ChatScrollMemory.shared.save(key: key, messageId: messageId)
+                } else if isTailSentinelVisible && !showBackToBottom {
+                    ChatScrollMemory.shared.remove(key: key)
                 }
             }
             .onChange(of: viewModel.messages.last?.text) { _, _ in
-                guard !viewModel.isLoading, followingTail, !showBackToBottom else { return }
+                guard !viewModel.isLoading, followingTail, !showBackToBottom, isTailSentinelVisible else { return }
                 scrollToBottom(proxy)
             }
             .onChange(of: searchScrollTargetId) { _, targetId in
@@ -1071,10 +1249,11 @@ struct ChatView: View {
                             showTurnFooter: false)
                     }
                 }
-                let isSearching = !viewModel.searchQuery
-                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                // 搜索命中可能落在已折叠回合的思考/工具行内，搜索激活时强制展开以免跳转落空
-                let collapsed = !isSearching && turn.hasFoldableWork && !expandedTurns.contains(turn.key)
+                let matchedSet = Set(viewModel.matchedMessageIDs)
+                let turnContainsMatch = !matchedSet.isEmpty
+                    && turn.workItems.contains { matchedSet.contains($0.id) }
+                // U-08：仅展开含搜索命中的折叠轮次，既保上下文不被全盘炸开，又防跳转落空
+                let collapsed = !turnContainsMatch && turn.hasFoldableWork && !expandedTurns.contains(turn.key)
                 if turn.hasFoldableWork {
                     TurnWorkSummaryRow(turn: turn, collapsed: collapsed) {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -1123,7 +1302,7 @@ struct ChatView: View {
                         onFork: {
                             let result = await viewModel.forkFromMessage(tail)
                             if let sid = result.sessionId {
-                                forkNotice = sid
+                                await presentForkNotice(sessionID: sid)
                             } else if let failure = result.failure {
                                 forkNoticeFailure = failure
                             }
@@ -1185,6 +1364,15 @@ struct ChatView: View {
             }
         let readOnly = viewModel.isReadOnly
 
+        let matchedIDs = viewModel.matchedMessageIDs
+        let isSearchMatched = !matchedIDs.isEmpty && matchedIDs.contains(message.id)
+        let activeMatchedId: String? = {
+            guard !matchedIDs.isEmpty else { return nil }
+            let idx = min(searchCursor, matchedIDs.count - 1)
+            return matchedIDs[idx]
+        }()
+        let isCurrentSearchMatch = isSearchMatched && activeMatchedId == message.id
+
         // ForEach 闭包必须只返回**单个**视图：此前 messageRow + footer 两兄弟返回
         // TupleView，实测整列表渲染成零高度（截图空白而 diag 探针 messages=8
         // visible=8 证明数据在场）。统一包进单 VStack。
@@ -1213,7 +1401,7 @@ struct ChatView: View {
                 guard let viewModel else { return }
                 let result = await viewModel.forkFromMessage(message)
                 if let sid = result.sessionId {
-                    forkNotice = sid
+                    await presentForkNotice(sessionID: sid)
                 } else if let failure = result.failure {
                     forkNoticeFailure = failure
                 }
@@ -1242,6 +1430,24 @@ struct ChatView: View {
             onOpenParentSession: { parentId in
                 router.openChat(conversationID: parentId)
             })
+        .padding(isSearchMatched ? 6 : 0)
+        .background(
+            Group {
+                if isSearchMatched {
+                    RoundedRectangle(cornerRadius: T.rM)
+                        .fill(T.sealDim)
+                }
+            }
+        )
+        .overlay(
+            Group {
+                if isSearchMatched {
+                    RoundedRectangle(cornerRadius: T.rM)
+                        .stroke(isCurrentSearchMatch ? T.seal : T.seal.opacity(0.35),
+                                lineWidth: isCurrentSearchMatch ? 1.5 : 1)
+                }
+            }
+        )
         .id(message.id)
         // G9：行测高写入（GeometryReader 单行回调，仅写缓存不触发 state——
         // 布局期副作用零重组；上游 set() 同仅记录）

@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -84,6 +85,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -93,6 +95,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
@@ -2300,15 +2303,21 @@ fun InteractionCard(
     interaction: RemotePendingInteraction,
     actions: InteractionActions,
     modifier: Modifier = Modifier,
+    onInputFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
+    DisposableEffect(interaction.id) {
+        onDispose { onInputFocusChanged?.invoke(false) }
+    }
     when {
-        interaction.isPermission -> PermissionInteractionCard(interaction, actions, modifier)
-        interaction.isPlanApproval -> PlanInteractionCard(interaction, actions, modifier)
+        interaction.isPermission ->
+            PermissionInteractionCard(interaction, actions, modifier, onInputFocusChanged)
+        interaction.isPlanApproval ->
+            PlanInteractionCard(interaction, actions, modifier, onInputFocusChanged)
         interaction.isWorkspaceHookReview -> HookReviewInteractionCard(interaction, actions, modifier)
         // G23 插件安装卡（此前未知 kind 落提问卡误渲染——现在独立分派）
         interaction.isPluginInstall -> PluginInstallInteractionCard(interaction, actions, modifier)
         // userInput / elicitation / question → 提问卡（蓝描边）
-        else -> QuestionInteractionCard(interaction, actions, modifier)
+        else -> QuestionInteractionCard(interaction, actions, modifier, onInputFocusChanged)
     }
 }
 
@@ -2497,6 +2506,7 @@ private fun PermissionInteractionCard(
     interaction: RemotePendingInteraction,
     actions: InteractionActions,
     modifier: Modifier = Modifier,
+    onInputFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var deciding by remember(interaction.id) { mutableStateOf(false) }
@@ -2615,6 +2625,7 @@ private fun PermissionInteractionCard(
                         textStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, color = BiuZText),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { onInputFocusChanged?.invoke(it.isFocused) }
                             .background(BiuZBgInput, BiuZRadius.small)
                             .padding(BiuZSpacing.sm)
                             .testTag("05-approval-feedback"),
@@ -2700,6 +2711,7 @@ private fun PermissionInteractionCard(
                         textStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, color = BiuZText),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { onInputFocusChanged?.invoke(it.isFocused) }
                             .background(BiuZBgInput, BiuZRadius.small)
                             .padding(BiuZSpacing.sm)
                             .testTag("05-approval-feedback"),
@@ -2771,6 +2783,7 @@ private fun PlanInteractionCard(
     interaction: RemotePendingInteraction,
     actions: InteractionActions,
     modifier: Modifier = Modifier,
+    onInputFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var deciding by remember(interaction.id) { mutableStateOf(false) }
@@ -2862,6 +2875,7 @@ private fun PlanInteractionCard(
             textStyle = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, color = BiuZText),
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { onInputFocusChanged?.invoke(it.isFocused) }
                 .background(BiuZBgInput, BiuZRadius.small)
                 .padding(BiuZSpacing.sm)
                 .testTag("05-plan-feedback"),
@@ -3020,6 +3034,14 @@ internal fun applyWizardSkip(
     return if (index < totalQuestions - 1) index + 1 else index
 }
 
+/** U-06：提问卡头部精确读秒倒计时格式化（向上取整到秒，输出 `mm:ss`）。 */
+fun formatCountdownMmSs(remainingMs: Long): String {
+    val totalSeconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L).toInt()
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+}
+
 /** 提问族（options 点选即发 {optionId}；输入行 {freeText}；墨线描边 + 蓝色分类圆点）。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -3027,6 +3049,7 @@ private fun QuestionInteractionCard(
     interaction: RemotePendingInteraction,
     actions: InteractionActions,
     modifier: Modifier = Modifier,
+    onInputFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var failure by remember(interaction.id) { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
@@ -3113,6 +3136,19 @@ private fun QuestionInteractionCard(
         )
     }
 
+    val countdownActive = !autoSnoozeSent && !snoozeUnsupported &&
+        interaction.autoResolutionState != "snoozed" &&
+        (interaction.autoResolutionDeadline != null || interaction.autoResolutionState == "visibleCountdown")
+    var nowMs by remember(interaction.id, interaction.autoResolutionDeadline) {
+        mutableStateOf(System.currentTimeMillis())
+    }
+    LaunchedEffect(countdownActive, interaction.autoResolutionDeadline) {
+        while (countdownActive && interaction.autoResolutionDeadline != null) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+
     InteractionCardFrame(
         title = interaction.title ?: stringResource(R.string.chat_card_question_title),
         accent = BiuZBlue,
@@ -3143,6 +3179,62 @@ private fun QuestionInteractionCard(
             }
         } else null,
     ) {
+        // U-06：提问卡头部精确 1s 读秒倒计时条（minHeight = 36dp，暂停钮热区 ≥ 48×36dp）
+        if (countdownActive) {
+            val remainingMs = interaction.autoResolutionDeadline?.let { (it - nowMs).coerceAtLeast(0L) }
+            val countdownLabel = if (remainingMs != null) {
+                stringResource(R.string.question_countdown_auto_submit_fmt, formatCountdownMmSs(remainingMs))
+            } else {
+                stringResource(R.string.question_countdown_auto_submit_fmt, "--:--")
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .sizeIn(minHeight = 36.dp)
+                    .clip(BiuZRadius.small)
+                    .background(BiuZBlueDim.copy(alpha = BiuZBlueDim.alpha * BiuZAlpha.half))
+                    .border(1.dp, BiuZBlue.copy(alpha = BiuZAlpha.subtle), BiuZRadius.small)
+                    .padding(horizontal = BiuZSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = BiuZBlue,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = countdownLabel,
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = BiuZBlue,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 36.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable(enabled = !snoozing && !sending) { pauseCountdown() }
+                        .padding(horizontal = BiuZSpacing.sm)
+                        .testTag("05-userinput-act-later"),
+                ) {
+                    Text(
+                        text = if (snoozing) {
+                            stringResource(R.string.chat_card_later_ing)
+                        } else {
+                            stringResource(R.string.question_countdown_pause)
+                        },
+                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = BiuZBlue,
+                    )
+                }
+            }
+        }
         if (hasQuestions) {
             val index = wizardIndex.coerceIn(0, wizardQuestions.size - 1)
             val current = wizardQuestions[index]
@@ -3264,6 +3356,7 @@ private fun QuestionInteractionCard(
                     textStyle = TextStyle(fontSize = 13.sp, color = BiuZText),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { onInputFocusChanged?.invoke(it.isFocused) }
                         .clip(BiuZRadius.medium)
                         .background(BiuZBgInput)
                         .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
@@ -3442,6 +3535,7 @@ private fun QuestionInteractionCard(
                 textStyle = TextStyle(fontSize = 13.sp, color = BiuZText),
                 modifier = Modifier
                     .weight(1f)
+                    .onFocusChanged { onInputFocusChanged?.invoke(it.isFocused) }
                     .clip(BiuZRadius.medium)
                     .background(BiuZBgInput)
                     .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
@@ -3474,20 +3568,6 @@ private fun QuestionInteractionCard(
             )
         }
         }
-        }
-        if (interaction.autoResolutionState == "visibleCountdown" && !autoSnoozeSent && !snoozeUnsupported) {
-            Text(
-                text = if (snoozing) stringResource(R.string.chat_card_later_ing) else "暂停倒计时",
-                style = TextStyle(fontSize = 12.sp),
-                color = BiuZText3,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(BiuZRadius.small)
-                    .clickable(enabled = !snoozing && !sending) { pauseCountdown() }
-                    .padding(vertical = BiuZSpacing.xs)
-                    .testTag("05-userinput-act-later"),
-                textAlign = TextAlign.Center,
-            )
         }
         failure?.let { DecisionFailureRow(it) }
     }

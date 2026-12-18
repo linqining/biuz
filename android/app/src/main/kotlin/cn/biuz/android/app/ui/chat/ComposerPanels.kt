@@ -29,9 +29,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -41,8 +43,11 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -480,10 +485,18 @@ fun QueueBar(
     activeEditItemId: String? = null,
     /** G13 / U7 长按拖排序：(draggedId, beforeQueueItemId)——null 表示移至队尾 */
     onReorder: (String, String?) -> Unit = { _, _ -> },
+    /** U-01 主输入框软键盘展开时自动折叠为紧凑摘要条 */
+    forceCollapsed: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var editingItemId by remember { mutableStateOf<String?>(null) }
     var editingText by remember { mutableStateOf("") }
+    var manualExpanded by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(forceCollapsed) {
+        if (forceCollapsed) manualExpanded = false
+    }
+    val defaultCollapsed = forceCollapsed || queue.items.size >= 2
+    val isCompactSummary = editingItemId == null && defaultCollapsed && !manualExpanded
     androidx.compose.runtime.LaunchedEffect(activeEditItemId) {
         if (activeEditItemId != null && editingItemId != activeEditItemId) {
             editingItemId = activeEditItemId
@@ -503,13 +516,64 @@ fun QueueBar(
             .background(BiuZTabbarBg),
     ) {
         HorizontalDivider(thickness = 1.dp, color = BiuZBorder)
+        if (isCompactSummary) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .sizeIn(minHeight = 44.dp)
+                    .clickable { manualExpanded = true }
+                    .padding(horizontal = BiuZSpacing.lg)
+                    .testTag("05-queue-summary-strip"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BiuZBgCard)
+                        .border(1.dp, BiuZBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = BiuZSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                        contentDescription = null,
+                        tint = BiuZSeal,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_queue_summary_fmt, queue.items.size),
+                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = BiuZText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!queue.autoDrain) {
+                        Text(
+                            text = stringResource(R.string.queue_autodrain_off),
+                            style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                            color = cn.biuz.android.app.ui.theme.BiuZOrange,
+                        )
+                    }
+                    Text(
+                        text = "▾",
+                        style = TextStyle(fontSize = 12.sp),
+                        color = BiuZText3,
+                    )
+                }
+            }
+            return@Column
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
+                .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
-            // 头行：计数 + 自动排空开关
+            // 头行：计数 + 自动排空开关 + 可选收起钮
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.FormatListBulleted,
@@ -517,55 +581,81 @@ fun QueueBar(
                     tint = BiuZSeal,
                     modifier = Modifier.size(15.dp),
                 )
-            Spacer(Modifier.size(BiuZSpacing.xs))
-            Text(
-                text = stringResource(R.string.queue_title, queue.items.size),
-                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                color = BiuZText,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = if (queue.autoDrain) {
-                    stringResource(R.string.queue_autodrain_on)
-                } else {
-                    stringResource(R.string.queue_autodrain_off)
-                },
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                color = if (queue.autoDrain) BiuZAccent else BiuZText3,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (queue.autoDrain) BiuZAccent.copy(alpha = BiuZAlpha.faint) else BiuZBgInput)
-                    .clickable { onToggleAutoDrain(!queue.autoDrain) }
-                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
-            )
-        }
-        if (!queue.autoDrain) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(BiuZRadius.small)
-                    .background(cn.biuz.android.app.ui.theme.BiuZOrange.copy(alpha = BiuZAlpha.faint))
-                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+                Spacer(Modifier.size(BiuZSpacing.xs))
                 Text(
-                    text = if (queue.pauseReason == "error") "自动发送已暂停（执行异常）" else "自动发送已暂停",
-                    style = TextStyle(fontSize = 11.sp),
-                    color = cn.biuz.android.app.ui.theme.BiuZOrange,
-                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.queue_title, queue.items.size),
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = BiuZText,
                 )
-                Text(
-                    text = "继续发送",
-                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = BiuZAccent,
+                Spacer(Modifier.weight(1f))
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable { onToggleAutoDrain(true) }
-                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
-                        .testTag("05-queue-act-resume"),
-                )
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clickable { onToggleAutoDrain(!queue.autoDrain) },
+                ) {
+                    Text(
+                        text = if (queue.autoDrain) {
+                            stringResource(R.string.queue_autodrain_on)
+                        } else {
+                            stringResource(R.string.queue_autodrain_off)
+                        },
+                        style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (queue.autoDrain) BiuZAccent else BiuZText3,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (queue.autoDrain) BiuZAccent.copy(alpha = BiuZAlpha.faint) else BiuZBgInput)
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+                    )
+                }
+                if (defaultCollapsed) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                            .clickable { manualExpanded = false }
+                            .padding(horizontal = BiuZSpacing.xs),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chat_queue_collapse),
+                            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                            color = BiuZText3,
+                        )
+                    }
+                }
             }
-        }
+            if (!queue.autoDrain) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(BiuZRadius.small)
+                        .background(cn.biuz.android.app.ui.theme.BiuZOrange.copy(alpha = BiuZAlpha.faint))
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (queue.pauseReason == "error") "自动发送已暂停（执行异常）" else "自动发送已暂停",
+                        style = TextStyle(fontSize = 11.sp),
+                        color = cn.biuz.android.app.ui.theme.BiuZOrange,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(BiuZRadius.small)
+                            .clickable { onToggleAutoDrain(true) }
+                            .padding(horizontal = BiuZSpacing.xs)
+                            .testTag("05-queue-act-resume"),
+                    ) {
+                        Text(
+                            text = "继续发送",
+                            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = BiuZAccent,
+                        )
+                    }
+                }
+            }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -814,60 +904,95 @@ private fun QueueRow(
                     )
                 }
             }
-            Spacer(Modifier.width(BiuZSpacing.sm))
+            Spacer(Modifier.width(BiuZSpacing.xs))
             if (lockedByOther) {
-                Text(
-                    text = "其他端编辑中",
-                    style = TextStyle(fontSize = 11.sp),
-                    color = BiuZText3,
-                )
-                QueueActionText(
-                    label = "解除",
-                    color = BiuZText2,
-                    container = BiuZBgInput,
-                    enabled = true,
-                    onClick = onReleaseLock,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "其他端编辑中",
+                        style = TextStyle(fontSize = 11.sp),
+                        color = BiuZText3,
+                    )
+                    QueueActionText(
+                        label = "解除",
+                        color = BiuZText2,
+                        container = BiuZBgInput,
+                        enabled = true,
+                        onClick = onReleaseLock,
+                    )
+                }
             } else {
-                QueueActionText(
-                    label = stringResource(R.string.queue_act_send_now),
-                    color = BiuZAccent,
-                    container = BiuZBgInput,
-                    enabled = true,
-                    onClick = onSendNow,
-                )
-                // U7：对齐 web ConversationQueuePanel——/compact 队列项不可编辑
-                if (!item.isCompact) {
+                // U-07：收敛为「立即」+「⋯」二级菜单，每项触控热区 ≥ 44×44dp
+                var rowMenuOpen by remember(item.id) { mutableStateOf(false) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     QueueActionText(
-                        label = stringResource(R.string.queue_act_edit),
-                        color = BiuZText2,
+                        label = stringResource(R.string.queue_act_send_now),
+                        color = BiuZAccent,
                         container = BiuZBgInput,
                         enabled = true,
-                        onClick = onEditStart,
+                        onClick = onSendNow,
                     )
+                    Box {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                                .clip(BiuZRadius.small)
+                                .clickable { rowMenuOpen = true }
+                                .testTag("05-queue-more-${item.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreHoriz,
+                                contentDescription = stringResource(R.string.chat_queue_more),
+                                tint = BiuZText2,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = rowMenuOpen,
+                            onDismissRequest = { rowMenuOpen = false },
+                        ) {
+                            if (!item.isCompact) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.queue_act_edit)) },
+                                    onClick = {
+                                        rowMenuOpen = false
+                                        onEditStart()
+                                    },
+                                    modifier = Modifier.sizeIn(minHeight = 44.dp),
+                                )
+                            }
+                            if (canMoveUp) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.queue_act_move_up)) },
+                                    onClick = {
+                                        rowMenuOpen = false
+                                        onMoveUp()
+                                    },
+                                    modifier = Modifier.sizeIn(minHeight = 44.dp),
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.queue_act_delete),
+                                        color = BiuZRed,
+                                    )
+                                },
+                                onClick = {
+                                    rowMenuOpen = false
+                                    onDelete()
+                                },
+                                modifier = Modifier.sizeIn(minHeight = 44.dp),
+                            )
+                        }
+                    }
                 }
-                if (canMoveUp) {
-                    QueueActionText(
-                        label = stringResource(R.string.queue_act_move_up),
-                        color = BiuZText2,
-                        container = BiuZBgInput,
-                        enabled = true,
-                        onClick = onMoveUp,
-                    )
-                }
-                QueueActionText(
-                    label = stringResource(R.string.queue_act_delete),
-                    color = BiuZRed,
-                    container = BiuZBgInput,
-                    enabled = true,
-                    onClick = onDelete,
-                )
             }
         }
     }
 }
 
-/** 队列行小动作钮（文字胶囊；44dp 触达以 padding 撑足）。 */
+/** 队列行主动作钮（外层 44×44dp 热区，内层紧凑胶囊）。 */
 @Composable
 private fun QueueActionText(
     label: String,
@@ -877,17 +1002,25 @@ private fun QueueActionText(
     onClick: () -> Unit,
 ) {
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .padding(start = BiuZSpacing.xs)
-            .clip(RoundedCornerShape(999.dp))
-            .background(container)
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.tiny),
+            .padding(horizontal = BiuZSpacing.xxs),
     ) {
-        Text(
-            text = label,
-            style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-            color = if (enabled) color else BiuZText3,
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .height(28.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(container)
+                .padding(horizontal = BiuZSpacing.sm),
+        ) {
+            Text(
+                text = label,
+                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                color = if (enabled) color else BiuZText3,
+            )
+        }
     }
 }

@@ -4,6 +4,7 @@
     "loading-state": "/components/loading-state/index",
     "error-line": "/components/error-line/index",
     "section-header": "/components/section-header/index",
-    "session-row": "/components/session-row/index"
+    "session-row": "/components/session-row/index",
+    "tab-bar": "/components/tab-bar/index"
   }
 }

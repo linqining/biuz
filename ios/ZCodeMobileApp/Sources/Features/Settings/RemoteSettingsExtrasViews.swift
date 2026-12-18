@@ -1358,6 +1358,7 @@ struct ProjectsTreeData: Equatable {
 
 struct ProjectsPage: View {
     @Environment(AppSession.self) private var session
+    @Environment(AppSettingsModel.self) private var settings
     @State private var tree: ProjectsTreeData?
     @State private var phase: Phase = .loading
     @State private var errorText: String?
@@ -1474,7 +1475,7 @@ struct ProjectsPage: View {
             titleVisibility: .visible) {
             switch deleteDialog {
             case .confirmRemove(let target):
-                if let bytes = measuredBytes {
+                if settings.effectiveDeveloperMode, let bytes = measuredBytes {
                     Button(String(format: String(localized: "移除并删除数据（%@）"), formatBytesLocal(bytes)),
                            role: .destructive) {
                         deleteDialog = .confirmPurge(target, bytes)
@@ -1520,6 +1521,7 @@ struct ProjectsPage: View {
         }
         .task(id: deleteDialog?.removeId) {
             measuredBytes = nil
+            guard settings.effectiveDeveloperMode else { return }
             guard case .confirmRemove(let target) = deleteDialog, target.hostId == "local" else { return }
             measuredBytes = await session.connection.measureProjectData(
                 ids: [target.id], hostId: target.hostId)?.bytes

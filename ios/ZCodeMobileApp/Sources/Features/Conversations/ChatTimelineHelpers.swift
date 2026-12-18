@@ -17,26 +17,13 @@ import SwiftUI
 enum ChatErrorFormatter {
     static func displaySummary(_ raw: String, developerMode: Bool) -> String {
         guard !developerMode else { return raw }
-        let lower = raw.lowercased()
-        if lower.contains("epipe") || lower.contains("econn") || lower.contains("socket")
-            || lower.contains("timeout") || lower.contains("timed out") {
-            return String(localized: "与桌面端通信中断，请检查连接后重试")
-        }
-        if lower.contains("rpcerror") || lower.contains("fault.") || lower.contains("proto.") {
-            return String(localized: "桌面端处理异常，请稍后重试")
-        }
-        // 剥离本机绝对路径（/Users/... / /var/...）
-        let stripped = raw.replacingOccurrences(
-            of: #"/(?:Users|var|tmp|private)/[^\s，。,;:]+"#,
-            with: String(localized: "桌面目录"),
-            options: .regularExpression
-        )
-        return stripped
+        return HumanErrorTranslator.translate(raw).summary
     }
 }
 
 struct ChatErrorBannerView: View {
     let error: SessionErrorInfo
+    var onRecover: ((HumanErrorRecoveryKind) -> Void)? = nil
     let onDismiss: () -> Void
 
     @Environment(AppSettingsModel.self) private var settings
@@ -44,8 +31,17 @@ struct ChatErrorBannerView: View {
     @State private var copied = false
 
     var body: some View {
-        let displayMessage = ChatErrorFormatter.displaySummary(
-            error.message, developerMode: settings.effectiveDeveloperMode)
+        let translated = HumanErrorTranslator.translate(error.message, reasonCode: error.code)
+        let devMode = settings.effectiveDeveloperMode
+        let displayMessage = devMode ? error.message : translated.summary
+        let detailText: String? = {
+            var parts: [String] = []
+            if !error.code.isEmpty { parts.append("code: \(error.code)") }
+            if let trace = error.traceId, !trace.isEmpty { parts.append("TraceID: \(trace)") }
+            if translated.hasDistinctDetail { parts.append(translated.technicalDetail) }
+            if let detail = error.detail, !detail.isEmpty { parts.append(detail) }
+            return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+        }()
         VStack(alignment: .leading, spacing: T.sp2) {
             HStack(alignment: .top, spacing: T.sp2) {
                 Image(systemName: "info.circle")
@@ -61,26 +57,41 @@ struct ChatErrorBannerView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(T.text3)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("05-error-banner-dismiss")
             }
             HStack(spacing: T.sp2) {
-                if error.detail != nil && settings.effectiveDeveloperMode {
-                    bannerButton(String(localized: "展开详情"), id: "05-error-banner-details") {
+                if let recovery = translated.recovery,
+                   let ctaTitle = translated.recoveryTitle,
+                   let onRecover {
+                    Button {
+                        onRecover(recovery)
+                    } label: {
+                        Text(ctaTitle)
+                            .font(T.font(12, .semibold))
+                            .foregroundColor(T.onSeal)
+                            .padding(.horizontal, T.sp3)
+                            .frame(minHeight: 36)
+                            .background(T.seal)
+                            .clipShape(Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("05-error-banner-recover")
+                }
+                if detailText != nil {
+                    bannerButton(String(localized: "详情"), id: "05-error-banner-details") {
                         showDetail = true
                     }
                 }
                 bannerButton(
                     copied ? String(localized: "已复制") : String(localized: "复制"),
                     id: "05-error-banner-copy") {
-                    // web `buildErrorCopyText`（ChatErrorBanner.tsx:255-269）：摘要 + TraceID + 详情
                     var parts = [displayMessage]
-                    if settings.effectiveDeveloperMode {
-                        if let trace = error.traceId { parts.append("TraceID: \(trace)") }
-                        if let detail = error.detail { parts.append(detail) }
-                    }
+                    if let detailText { parts.append(detailText) }
                     UIPasteboard.general.string = parts.joined(separator: "\n\n")
                     copied = true
                     Task {
@@ -99,11 +110,11 @@ struct ChatErrorBannerView: View {
                 .stroke(T.border, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-error-banner")
         .sheet(isPresented: $showDetail) {
-            // web 用 Dialog（长错误内嵌会把消息区撑高、滚动跳动——注释 :332-335 同理由）
             ScrollView {
-                Text(error.detail ?? "")
+                Text(detailText ?? error.detail ?? "")
                     .font(T.mono(12))
                     .foregroundColor(T.text2)
                     .textSelection(.enabled)
@@ -123,10 +134,13 @@ struct ChatErrorBannerView: View {
                 .font(T.font(12, .medium))
                 .foregroundColor(T.text2)
                 .padding(.horizontal, T.sp3)
-                .padding(.vertical, T.sp1 + 2)
+                .frame(minHeight: 34)
                 .background(T.bgCode)
                 .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier(id)
     }
 }
@@ -196,10 +210,11 @@ struct TurnWorkFooterView: View {
 /// 「下拉到顶自动加载更早」手势（onScrollGeometryChange 为 iOS 18+ API）：
 /// 低版本系统降级为无自动触发（05-act-load-older 手动入口仍在），不阻断编译。
 
-/// back-to-bottom 显隐（距底 > 400pt；iOS18 onScrollGeometryChange，低版本不显示——
-/// defaultScrollAnchor(.bottom) 已保证进入即底部，低版本手动上翻后滚回即可）
+/// back-to-bottom 显隐（距底 > 400pt：iOS 18+ 走 onScrollGeometryChange 精确测距，
+/// iOS 17 由列表尾部 bottom-anchor 哨兵 onAppear/onDisappear 联动）
 struct BackToBottomVisibilityModifier: ViewModifier {
     @Binding var isVisible: Bool
+    var followingTail: Binding<Bool>? = nil
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -208,6 +223,7 @@ struct BackToBottomVisibilityModifier: ViewModifier {
                     - geo.contentOffset.y - geo.containerSize.height
                 return distanceFromBottom > 400
             } action: { _, isFar in
+                followingTail?.wrappedValue = !isFar
                 guard isFar != isVisible else { return }
                 withAnimation(.easeOut(duration: 0.15)) { isVisible = isFar }
             }
@@ -582,6 +598,26 @@ final class ChatScrollMemory {
         order.append(key)
         return entry.messageId
     }
+
+    func remove(key: String) {
+        entries.removeValue(forKey: key)
+        order.removeAll { $0 == key }
+    }
+
+    /// U-10 纯函数：进会话默认落底部最新消息；仅当记忆位仍在已加载历史中且非底部末两条消息时，
+    /// 才浮出 3.5s「回到上次位置 ↑」胶囊供用户按需跳回。
+    nonisolated static func shouldOfferReturnToSavedPosition(
+        savedMessageId: String?,
+        messageIDs: [String]
+    ) -> Bool {
+        guard let saved = savedMessageId, !saved.isEmpty, messageIDs.count > 2 else {
+            return false
+        }
+        guard let idx = messageIDs.firstIndex(of: saved) else {
+            return false
+        }
+        return idx < messageIDs.count - 2
+    }
 }
 
 // MARK: - G13 队列拖排序 DropDelegate（触屏长按拖对位桌面 hover-drag，2026-11-25）
@@ -687,6 +723,8 @@ struct CommandCenterSheet: View {
     let fileStore: FileStore
     /// 会话命中 → 宿主推入会话（关闭本 sheet 后由宿主导航）
     var onOpenConversation: (String) -> Void
+    /// P-08：可选「引用到对话 (@)」回调（从会话内唤起时直插草稿并自动关闭 sheet）
+    var onInsertMention: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -880,7 +918,12 @@ struct CommandCenterSheet: View {
                         sectionHeader(String(localized: "工作区文件"))
                         ForEach(defaultFiles) { file in
                             NavigationLink {
-                                FilePreviewView(node: file)
+                                FilePreviewView(node: file, onInsertMention: onInsertMention.map { callback in
+                                    { mention in
+                                        callback(mention)
+                                        dismiss()
+                                    }
+                                })
                             } label: {
                                 resultRow(icon: "doc.text", title: file.name, meta: file.path)
                             }
@@ -924,7 +967,12 @@ struct CommandCenterSheet: View {
                         } else {
                             ForEach(files) { file in
                                 NavigationLink {
-                                    FilePreviewView(node: file)
+                                    FilePreviewView(node: file, onInsertMention: onInsertMention.map { callback in
+                                        { mention in
+                                            callback(mention)
+                                            dismiss()
+                                        }
+                                    })
                                 } label: {
                                     resultRow(icon: "doc.text", title: file.name, meta: file.path)
                                 }

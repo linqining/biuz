@@ -166,8 +166,20 @@ final class DiffViewModel {
 
 struct DiffFileCardView: View {
     @Environment(\.fileStore) private var store
+    @Environment(AppSession.self) private var session
     let file: DiffFile
     @Bindable var viewModel: DiffViewModel
+    var onInsertMention: ((String) -> Void)?
+
+    init(
+        file: DiffFile,
+        viewModel: DiffViewModel,
+        onInsertMention: ((String) -> Void)? = nil
+    ) {
+        self.file = file
+        self.viewModel = viewModel
+        self.onInsertMention = onInsertMention
+    }
 
     private var isExpanded: Bool { viewModel.expanded.contains(file.id) }
 
@@ -228,6 +240,21 @@ struct DiffFileCardView: View {
                         }
                     }
                 }
+                if let onInsertMention {
+                    Button {
+                        let rawPath = file.stagePath ?? file.path
+                        let label = (rawPath as NSString).lastPathComponent
+                        let mention = ChatViewModel.buildFileMentionMarkdown(
+                            path: rawPath,
+                            label: label.isEmpty ? rawPath : label,
+                            isDirectory: false,
+                            workspaceRoot: session.connection.workspace?.path)
+                        onInsertMention(mention)
+                    } label: {
+                        Label(String(localized: "引用到对话 (@)"), systemImage: "at")
+                    }
+                    .accessibilityIdentifier("08-filecard-quote-\(file.id)")
+                }
                 Button {
                     UIPasteboard.general.string = file.path
                 } label: {
@@ -257,6 +284,7 @@ struct DiffFileCardView: View {
         .padding(.leading, T.sp3)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
         .onTapGesture {
             withAnimation(.easeOut(duration: 0.2)) { viewModel.toggle(file) }
         }

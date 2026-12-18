@@ -2,12 +2,17 @@
 const layout = require('../../utils/layout.js');
 const settings = require('../../utils/settings-store.js');
 const connection = require('../../utils/connection.js');
+const store = require('../../utils/store.js');
+const sessionModel = require('../../utils/session-model.js');
 
 const DEV_TAP_COUNT = 7;
 
 Page({
   data: {
     statusBarHeight: 20,
+    capsuleRightPad: 96,
+    isTabRoot: false,
+    pendingTotal: 0,
     languageLabel: '',
     appearanceLabel: '',
     themeClass: '',
@@ -21,8 +26,15 @@ Page({
   onLoad(query) {
     this.acceptanceQuery = query || {};
     this.tapCount = 0;
-    this.setData({ statusBarHeight: layout.statusBarHeight() });
+    this.setData({
+      statusBarHeight: layout.statusBarHeight(),
+      capsuleRightPad: layout.capsuleRightPadding(),
+      isTabRoot: !!(query && query.tab),
+    });
     this.unsubscribeSettings = settings.subscribe(() => this.syncSettings());
+    this.unsubscribeStore = store.subscribe((st) => {
+      this.setData({ pendingTotal: sessionModel.totalPendingCount(st.rows || []) });
+    });
     this.syncSettings();
   },
 
@@ -32,6 +44,7 @@ Page({
 
   onUnload() {
     if (this.unsubscribeSettings) this.unsubscribeSettings();
+    if (this.unsubscribeStore) this.unsubscribeStore();
   },
 
   syncSettings() {
@@ -41,6 +54,7 @@ Page({
     const remoteAddress = state
       ? (state.baseUrl || state.httpOrigin || (state.workspace && state.workspace.path) || state.deviceName || '')
       : '';
+    const storeState = store.getState();
     settings.applyNavigationBarTheme();
     this.setData({
       languageLabel: settings.labelOf(settings.LANGUAGES, snap.language),
@@ -49,6 +63,7 @@ Page({
       copy: snap.copy,
       connected: connected,
       remoteAddress: remoteAddress || snap.copy.unconnected,
+      pendingTotal: sessionModel.totalPendingCount((storeState && storeState.rows) || []),
     });
   },
 

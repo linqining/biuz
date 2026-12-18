@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.LocalAppSettings
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
 import cn.biuz.android.app.ui.components.BiuzLoadingState
@@ -78,6 +79,7 @@ fun ProjectsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val effectiveDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
     var loading by remember { mutableStateOf(true) }
     var tree by remember { mutableStateOf<ProjectsTree?>(null) }
     var notConnected by remember { mutableStateOf(false) }
@@ -227,14 +229,15 @@ fun ProjectsScreen(
         val removedTemplate = "已移除 " + project.name
         // 写面波次④：移除弹层呈现时测量数据大小（hostId=local 才可删数据——
         // web useProjectManagement.ts:43-44 数据候选口径）
-        LaunchedEffect(project.id) {
+        // P-09：破坏性磁盘存储数据清理仅在开发者模式（effectiveDeveloperMode）下开放
+        LaunchedEffect(project.id, effectiveDeveloperMode) {
             deleteDataChecked = false
             measuredBytes = null
-            if (project.hostId == "local") {
+            if (effectiveDeveloperMode && project.hostId == "local") {
                 measuredBytes = session.measureProjectData(listOf(project.id), project.hostId)?.totalBytes
             }
         }
-        val canDeleteData = measuredBytes != null
+        val canDeleteData = effectiveDeveloperMode && measuredBytes != null
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(removeTitle) },

@@ -1,8 +1,10 @@
 .row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  min-height: 96rpx;
+  box-sizing: border-box;
   gap: var(--space-2);
-  padding: 8rpx 8rpx 8rpx 19rpx;
+  padding: 16rpx 16rpx 16rpx 24rpx;
   border-radius: var(--radius-md);
   background-color: transparent;
 }

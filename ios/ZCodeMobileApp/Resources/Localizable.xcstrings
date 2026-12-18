@@ -20804,6 +20804,466 @@
           }
         }
       }
+    },
+    "同步并重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync & Retry"
+          }
+        }
+      }
+    },
+    "重新连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnect"
+          }
+        }
+      }
+    },
+    "操作未完成，请稍后重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Action could not be completed. Please try again."
+          }
+        }
+      }
+    },
+    "会话进度已更新，需同步最新状态后重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session state has advanced. Sync latest state and retry."
+          }
+        }
+      }
+    },
+    "桌面端响应超时，请稍后重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop response timed out. Please try again."
+          }
+        }
+      }
+    },
+    "与桌面端连接已中断，请检查网络或重新连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnected from desktop. Check network or reconnect."
+          }
+        }
+      }
+    },
+    "移动端处于安全只读保护，该写操作请在电脑端完成": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocked by mobile read-only safety guard. Please perform this write on desktop."
+          }
+        }
+      }
+    },
+    "未找到该会话，可能已在桌面端移除或切换了工作区": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session not found. It may have been removed or belongs to another workspace."
+          }
+        }
+      }
+    },
+    "当前工作区尚未初始化 Git 仓库": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current workspace is not a Git repository."
+          }
+        }
+      }
+    },
+    "暂无已暂存的文件变更可提交": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No staged file changes to commit."
+          }
+        }
+      }
+    },
+    "远端分支有新提交，请先在桌面端拉取合并后再推送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote branch has new commits. Pull and merge on desktop before pushing."
+          }
+        }
+      }
+    },
+    "桌面端未能完成该操作，请重试或展开详情查看原因": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop could not complete this action. Retry or view details."
+          }
+        }
+      }
+    },
+    "详情": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details"
+          }
+        }
+      }
+    },
+    "收起详情": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Details"
+          }
+        }
+      }
+    },
+    "会话内查找": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find in Chat"
+          }
+        }
+      }
+    },
+    "关闭会话内查找": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Find in Chat"
+          }
+        }
+      }
+    },
+    "上一处匹配": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Match"
+          }
+        }
+      }
+    },
+    "下一处匹配": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Match"
+          }
+        }
+      }
+    },
+    "有待批事项 · 点击展开批阅": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending approval · Tap to review"
+          }
+        }
+      }
+    },
+    "已创建派生会话「%@」": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created forked session \"%@\""
+          }
+        }
+      }
+    },
+    "已创建新的派生会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created forked session"
+          }
+        }
+      }
+    },
+    "立即打开 →": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Now →"
+          }
+        }
+      }
+    },
+    "回到上次位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to last position"
+          }
+        }
+      }
+    },
+    "手绘草图并添加到当前对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draw a sketch and attach to chat"
+          }
+        }
+      }
+    },
+    "上移": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        }
+      }
+    },
+    "本轮暂无已执行的 Hook 明细": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No executed hook details in this turn"
+          }
+        }
+      }
+    },
+    "Hook 执行详情": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hook Execution Details"
+          }
+        }
+      }
+    },
+    "后台运行与活动摘要": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background Activity Summary"
+          }
+        }
+      }
+    },
+    "一键创建会话并运行": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create session and run"
+          }
+        }
+      }
+    },
+    "启动工作流失败，请稍后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to start workflow. Please try again."
+          }
+        }
+      }
+    },
+    "%@ 后自动提交": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-submits in %@"
+          }
+        }
+      }
+    },
+    "暂停中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausing…"
+          }
+        }
+      }
+    },
+    "已暂停自动提交倒计时": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-submit countdown paused"
+          }
+        }
+      }
+    },
+    "暂停倒计时失败 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to pause countdown · %@"
+          }
+        }
+      }
+    },
+    "提交（%lld）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commit (%lld)"
+          }
+        }
+      }
+    },
+    "%lld 个文件已暂存可提交": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld staged files ready to commit"
+          }
+        }
+      }
+    },
+    "已复制引用 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied mention %@"
+          }
+        }
+      }
+    },
+    "设备连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device Connection"
+          }
+        }
+      }
+    },
+    "扫描电脑端二维码配对": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan desktop QR code to pair"
+          }
+        }
+      }
+    },
+    "关闭时会话页每轮只保留首条思考（已连接时同步桌面端）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep only the first reasoning block per turn when off (syncs with desktop)"
+          }
+        }
+      }
+    },
+    "开启后 TodoWrite 工具卡在会话流内展开（已连接时同步桌面端）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand TodoWrite cards inline in chat stream (syncs with desktop)"
+          }
+        }
+      }
+    },
+    "审批响应与提问自动继续（桌面侧）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approval behavior & auto-continue on desktop"
+          }
+        }
+      }
+    },
+    "读取与修改远程 Agent 设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View and edit remote agent settings"
+          }
+        }
+      }
+    },
+    "思考等级按会话独立生效，请在会话输入框底部点思考胶囊切换（新建会话时亦可在表单中预设）。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thinking level applies per session. Tap the thinking chip in the chat composer to switch (or preset when creating a session)."
+          }
+        }
+      }
+    },
+    "界面字号": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UI Font Size"
+          }
+        }
+      }
+    },
+    "%lld 子代理": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld subagents"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

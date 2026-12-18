@@ -63,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import cn.biuz.android.app.notifications.ConversationNotificationTracker
 import cn.biuz.android.app.notifications.LocalNotificationNotifier
 import cn.biuz.android.app.settings.AppSettingsStore
+import cn.biuz.android.app.ui.chat.ChatMentionHandoffBox
 import cn.biuz.android.app.ui.screen.AboutScreen
 import cn.biuz.android.app.ui.screen.ArchivesScreen
 import cn.biuz.android.app.ui.screen.AutomationsScreen
@@ -613,16 +614,31 @@ fun BiuZApp(
                     },
                     onOpenDevices = { navController.navigate(Routes.DEVICES) },
                     onOpenPendingApprovals = { navController.navigate(Routes.PENDING_APPROVALS) },
-                    // R4 D6：列表尾「工具」组撤除——统一搜索/文件改由 chat ⋯ 菜单承载
-                    // （ChatScreen onOpenCommandCenter/onOpenFiles），设置由底栏设置 tab 承载
+                    // P-06：首页直通全局搜索（会话 + 文件）以及轻量「文件」「更改」快捷入口
+                    onOpenCommandCenter = { navController.navigate(Routes.COMMAND_CENTER) },
+                    onOpenFiles = { navController.navigate(Routes.FILES_TREE) },
+                    onOpenChanges = { navController.navigate(Routes.FILES) },
                 )
             }
-            // 文件页（Diff 审查根 → 目录树 → 文件预览；iOS FileTreeView/
-            // DiffReviewView 直译对位。D22：source/sessionId 查询参数可选——
-            // 会话页 ⋯「更改」直达会话变更源并显式锚定 sessionId）
+            // 文件页（Diff 审查根 → 目录树 → 文件预览；支持 P-08 从活跃会话进入时一键「引用到对话 (@)」回填草稿并弹回会话）
             composable(Routes.FILES) { backStackEntry ->
                 val sourceArg = backStackEntry.arguments?.getString("source")
                 val sessionIdArg = backStackEntry.arguments?.getString("sessionId")
+                val backStackChatId: String? = androidx.compose.runtime.remember(backStackEntry) {
+                    runCatching { navController.getBackStackEntry(Routes.CHAT) }
+                        .getOrNull()
+                        ?.arguments
+                        ?.getString("sessionId")
+                        ?.takeIf { it.isNotBlank() }
+                }
+                val mentionCallback: ((String) -> Unit)? = if (backStackChatId != null) {
+                    { mentionToken: String ->
+                        ChatMentionHandoffBox.deposit(backStackChatId, mentionToken)
+                        navController.popBackStack(Routes.CHAT, inclusive = false)
+                    }
+                } else {
+                    null
+                }
                 FilesScreen(
                     session = session,
                     onBack = { navController.popBackStack() },
@@ -631,9 +647,25 @@ fun BiuZApp(
                         cn.biuz.android.app.ui.screen.DiffSource.entries
                             .firstOrNull { it.id == sourceArg },
                     initialSessionId = sessionIdArg,
+                    onMentionToChat = mentionCallback,
                 )
             }
-            composable(Routes.FILES_TREE) {
+            composable(Routes.FILES_TREE) { backStackEntry ->
+                val backStackChatId: String? = androidx.compose.runtime.remember(backStackEntry) {
+                    runCatching { navController.getBackStackEntry(Routes.CHAT) }
+                        .getOrNull()
+                        ?.arguments
+                        ?.getString("sessionId")
+                        ?.takeIf { it.isNotBlank() }
+                }
+                val mentionCallback: ((String) -> Unit)? = if (backStackChatId != null) {
+                    { mentionToken: String ->
+                        ChatMentionHandoffBox.deposit(backStackChatId, mentionToken)
+                        navController.popBackStack(Routes.CHAT, inclusive = false)
+                    }
+                } else {
+                    null
+                }
                 FileTreeScreen(
                     session = session,
                     onBack = { navController.popBackStack() },
@@ -646,18 +678,35 @@ fun BiuZApp(
                             ),
                         )
                     },
+                    onMentionToChat = mentionCallback,
                 )
             }
             composable(Routes.FILES_PREVIEW) { backStackEntry ->
                 val path = backStackEntry.arguments?.getString("path").orEmpty()
                 val name = backStackEntry.arguments?.getString("name").orEmpty()
                 val size = backStackEntry.arguments?.getString("size")?.toLongOrNull()?.takeIf { it >= 0 }
+                val backStackChatId: String? = androidx.compose.runtime.remember(backStackEntry) {
+                    runCatching { navController.getBackStackEntry(Routes.CHAT) }
+                        .getOrNull()
+                        ?.arguments
+                        ?.getString("sessionId")
+                        ?.takeIf { it.isNotBlank() }
+                }
+                val mentionCallback: ((String) -> Unit)? = if (backStackChatId != null) {
+                    { mentionToken: String ->
+                        ChatMentionHandoffBox.deposit(backStackChatId, mentionToken)
+                        navController.popBackStack(Routes.CHAT, inclusive = false)
+                    }
+                } else {
+                    null
+                }
                 FilePreviewScreen(
                     session = session,
                     path = path,
                     name = name,
                     size = size,
                     onBack = { navController.popBackStack() },
+                    onMentionToChat = mentionCallback,
                 )
             }
             composable(Routes.CHAT) { backStackEntry ->

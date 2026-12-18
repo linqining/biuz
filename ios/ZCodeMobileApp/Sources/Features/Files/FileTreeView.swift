@@ -5,6 +5,12 @@ import SwiftUI
 struct FileTreeView: View {
     @Environment(\.fileStore) private var store
     @Environment(AppSession.self) private var session
+    var onInsertMention: ((String) -> Void)?
+
+    init(onInsertMention: ((String) -> Void)? = nil) {
+        self.onInsertMention = onInsertMention
+    }
+
     @State private var tree: [FileNode] = []
     @State private var expanded: Set<String> = ["src", "src/core"]
     @State private var query = ""
@@ -136,6 +142,8 @@ struct FileTreeView: View {
                             .padding(.vertical, 5)
                             .background(showChangedOnly ? T.accentDim.opacity(0.55) : T.bgCard)
                             .clipShape(Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("09-chip-changed-only")
@@ -147,30 +155,14 @@ struct FileTreeView: View {
                         commitSection
                     }
                     if let loadError {
-                        // 读面失败横幅（旧树仍展示时声明数据可能过期；可重试）
-                        HStack(spacing: T.sp2) {
-                            Image(systemName: "exclamationmark.triangle")
-                                .font(.system(size: 12))
-                            Text(loadError)
-                                .font(T.font(12, .semibold))
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                            Button {
-                                Task { await loadTree() }
-                            } label: {
-                                Text(String(localized: "重试"))
-                                    .font(T.font(12, .semibold))
-                                    .foregroundColor(T.accentText)
-                                    .padding(.horizontal, T.sp2)
-                                    .frame(minHeight: 32)
-                                    .contentShape(Rectangle())
-                            }
-                            .accessibilityIdentifier("09-act-retry-tree")
-                        }
-                        .foregroundColor(T.orangeBright)
-                        .listRowBackground(T.bgCard)
+                        // U-11：读面失败横幅人话化（旧树仍展示时声明数据可能过期；可重试 + 保留详情折叠）
+                        HumanErrorBanner(
+                            rawError: loadError,
+                            identifier: "09-load-error-banner",
+                            onRecover: { _ in Task { await loadTree() } })
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: T.sp4, bottom: 4, trailing: T.sp4))
                         .listRowSeparator(.hidden)
-                        .accessibilityIdentifier("09-load-error-banner")
                     }
                     if tree.isEmpty, loadError == nil {
                         // 真空态（工作区无文件/目录为空）：与加载态、失败态三者可区分
@@ -455,9 +447,13 @@ struct FileTreeView: View {
                             label: node.name,
                             isDirectory: node.isDirectory,
                             workspaceRoot: session.connection.workspace?.path)
-                        UIPasteboard.general.string = mention + " "
-                        noticeIsError = false
-                        notice = String(localized: "已复制引用 \(node.name)")
+                        if let onInsertMention {
+                            onInsertMention(mention)
+                        } else {
+                            UIPasteboard.general.string = mention + " "
+                            noticeIsError = false
+                            notice = String(localized: "已复制引用 \(node.name)")
+                        }
                     } label: {
                         Label(String(localized: "引用到对话 (@)"), systemImage: "at")
                     }
@@ -492,7 +488,15 @@ struct FileTreeView: View {
 /// 失败/演示态降级为说明文案（不虚构预览）。
 struct FilePreviewView: View {
     @Environment(\.fileStore) private var store
+    @Environment(AppSession.self) private var session
     let node: FileNode
+    var onInsertMention: ((String) -> Void)?
+
+    init(node: FileNode, onInsertMention: ((String) -> Void)? = nil) {
+        self.node = node
+        self.onInsertMention = onInsertMention
+    }
+
     /// G42 残面：代码预览偏好（字号/行号/换行——web codePreviewSettings 三键同语义；
     /// 主题双键 TinySyntax 无 shiki 面不投影，登记差异）
     @State private var previewSettings = CodePreviewSettings.read()
@@ -618,17 +622,37 @@ struct FilePreviewView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                // G-027：分享文件内容（文本经已读内容写临时文件；路径仅作 fallback 文件名）。
-                // 截断（超分页读上限）时给明确不可分享提示，不分享半份内容。
-                Button {
-                    Task { await shareFile() }
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 15))
-                        .foregroundColor(T.text)
-                        .frame(width: 44, height: 44)
+                HStack(spacing: 2) {
+                    if let onInsertMention {
+                        Button {
+                            let mention = ChatViewModel.buildFileMentionMarkdown(
+                                path: node.path,
+                                label: node.name,
+                                isDirectory: node.isDirectory,
+                                workspaceRoot: session.connection.workspace?.path)
+                            onInsertMention(mention)
+                        } label: {
+                            Image(systemName: "at")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(T.accentText)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(String(localized: "引用到对话 (@)"))
+                        .accessibilityIdentifier("09-act-quote")
+                    }
+                    // G-027：分享文件内容（文本经已读内容写临时文件；路径仅作 fallback 文件名）。
+                    // 截断（超分页读上限）时给明确不可分享提示，不分享半份内容。
+                    Button {
+                        Task { await shareFile() }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 15))
+                            .foregroundColor(T.text)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityIdentifier("09-act-share")
                 }
-                .accessibilityIdentifier("09-act-share")
             }
         }
         .sheet(item: Binding(
@@ -676,32 +700,17 @@ struct FilePreviewView: View {
         isLoading = false
     }
 
-    /// 文本读取失败块（三态之错误态：图标 + 服务端 reason + 重试）
+    /// 文本读取失败块（U-11：三态之错误态经 HumanErrorBanner 人话化 + 技术详情折叠 + 重试）
     private var readFailedBlock: some View {
-        VStack(alignment: .leading, spacing: T.sp2) {
-            HStack(spacing: T.sp2) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 18))
-                    .foregroundColor(T.orangeBright)
-                Text(String(localized: "文件内容读取失败"))
-                    .font(T.font(14, .semibold))
-                    .foregroundColor(T.text)
-            }
-            Text(readFailureMessage ?? String(localized: "桌面端未返回文件内容，可稍后重试。"))
-                .font(T.font(12))
-                .foregroundColor(T.text3)
-                .lineSpacing(4)
-            TextActionButton(
-                title: "重试",
-                action: { Task {
+        HumanErrorBanner(
+            rawError: readFailureMessage ?? String(localized: "桌面端未返回文件内容，可稍后重试。"),
+            identifier: "09-read-failed",
+            onRecover: { _ in
+                Task {
                     isLoading = true
                     await loadContent()
-                } },
-                identifier: "09-act-retry-content")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
-        .accessibilityIdentifier("09-read-failed")
+                }
+            })
     }
 
     /// 图片 / PDF 只读预览体（失败降级说明，不虚构预览）
@@ -954,15 +963,10 @@ struct CommitSheet: View {
                         identityRow
                         messageSection
                         if let errorMessage {
-                            HStack(spacing: T.sp2) {
-                                Image(systemName: "exclamationmark.circle")
-                                    .font(.system(size: 12))
-                                Text(errorMessage)
-                                    .font(T.font(12, .semibold))
-                                Spacer(minLength: 0)
-                            }
-                            .foregroundColor(T.orangeBright)
-                            .accessibilityIdentifier("09-commit-error")
+                            HumanErrorBanner(
+                                rawError: errorMessage,
+                                identifier: "09-commit-error",
+                                onDismiss: { self.errorMessage = nil })
                         }
                     }
                     .padding(T.sp4)

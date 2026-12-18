@@ -10,10 +10,17 @@ import SwiftUI
 struct ConversationListView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.conversationStore) private var store
+    @Environment(\.fileStore) private var fileStore
     @Environment(AppSession.self) private var session
+    @Environment(AppSettingsModel.self) private var settings
     @State private var conversations: [Conversation] = []
     @State private var archivedConversations: [Conversation] = []
     @State private var query = ""
+    /// P-06：顶栏设备切换、工作区文件、工作区更改、全局统一搜索（Command Center）上浮首页
+    @State private var showDevicesSheet = false
+    @State private var showFilesSheet = false
+    @State private var showChangesSheet = false
+    @State private var showCommandCenter = false
     /// 首屏加载态（**只有真正没数据可看时才是 true**）。
     ///
     /// 用户 2026-11-29「左右切换 tab 不应该重新加载会话（返回也是，不要出现重新加载会话），
@@ -279,10 +286,16 @@ struct ConversationListView: View {
                 // 同步失败/超时优先于「空列表」呈现（2026-11-28：此前失败态与真空态
                 // 共用同一屏，用户无法区分「没会话」与「没同步上」）
                 if let failure = syncFailure {
+                    let translated = HumanErrorTranslator.translate(failure)
+                    let detail = (settings.effectiveDeveloperMode
+                        && translated.technicalDetail != translated.userSummary
+                        && !translated.technicalDetail.isEmpty)
+                        ? "\(translated.userSummary)\n\(translated.technicalDetail)"
+                        : translated.userSummary
                     EmptyStateView(
                         icon: "exclamationmark.arrow.triangle.2.circlepath",
                         title: "同步会话失败",
-                        detail: failure,
+                        detail: detail,
                         cta: "重试", ctaAction: { Task { await reload(showSpinner: true) } },
                         ctaIdentifier: "04-act-resync")
                     .accessibilityIdentifier("04-sync-failure")
@@ -361,6 +374,64 @@ struct ConversationListView: View {
                 showNewSheet = false
                 router.openChat(conversationID: conversation.id)
             })
+        }
+        // P-06：顶栏「电脑名 ▾」打开设备/服务器切换半屏 sheet，不再跳设置深层子页
+        .sheet(isPresented: $showDevicesSheet) {
+            NavigationStack {
+                DevicesPage()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(String(localized: "完成")) {
+                                showDevicesSheet = false
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityIdentifier("04-devices-close")
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        // P-06：工作区文件树上浮首页快捷入口
+        .sheet(isPresented: $showFilesSheet) {
+            NavigationStack {
+                FileTreeView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button(String(localized: "完成")) {
+                                showFilesSheet = false
+                            }
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityIdentifier("04-files-close")
+                        }
+                    }
+                    .navigationDestination(for: FileRoute.self) { route in
+                        switch route {
+                        case .tree:
+                            FileTreeView()
+                        case .preview(let node):
+                            FilePreviewView(node: node)
+                        case .commitGraph:
+                            CommitGraphPage()
+                        }
+                    }
+            }
+        }
+        // P-06：工作区更改（Git Diff / Stage / Commit / Push / CommitGraph）上浮首页快捷入口
+        .sheet(isPresented: $showChangesSheet) {
+            SessionChangesSheet(
+                sessionId: "",
+                sessionTitle: workspacePillLabel(session.connection.workspace),
+                initialSource: .workspaceUnstaged)
+        }
+        // P-06：全局统一搜索（跨会话 + 工作区文件 Command Center）上浮首页
+        .sheet(isPresented: $showCommandCenter) {
+            CommandCenterSheet(
+                session: session,
+                store: store,
+                fileStore: fileStore,
+                onOpenConversation: { target in
+                    router.openChat(conversationID: target)
+                })
         }
         .alert("重命名会话", isPresented: Binding(
             get: { renameTarget != nil },
@@ -555,39 +626,81 @@ struct ConversationListView: View {
     // 常驻入口；原「新建任务」行与任务 tab FAB 撤除（空态 CTA 保留——仅列表为空时出现，
     // 同一 sheet）。会话内 Fork / 在新会话询问是消息动作，不算入口。
 
-    /// 身份行（2026-11-25 UIUX 审查合并）：设备切换 + 工作区胶囊**同一行**——
-    /// 原「设备行 / 任务列表 / 工作区胶囊」三层堆叠把同一个电脑名打印两遍（用户
-    /// 「没有内在逻辑」）；点设备名进「服务器与账户」（L4-B），点胶囊切工作区。
+    /// 身份行（P-06 统一顶栏）：`[电脑名 ▾]` 打开设备切换 sheet + `[工作区 ▾]` 切换器
+    /// + 轻量级 `[文件]` 与 `[更改]` 工作区全局快捷入口。
     private var identityRow: some View {
-        HStack(spacing: T.sp2) {
+        HStack(spacing: T.sp1) {
             deviceButton
-            Spacer(minLength: 8)
             if case .connected = session.mode, !workspaceEntries.isEmpty {
                 switcherPill
             }
+            Spacer(minLength: 4)
+            Button {
+                showFilesSheet = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11, weight: .medium))
+                    Text(String(localized: "文件"))
+                        .font(T.font(12, .medium))
+                        .lineLimit(1)
+                }
+                .foregroundColor(T.text2)
+                .padding(.horizontal, T.sp2)
+                .frame(height: 30)
+                .background(T.bgInput)
+                .clipShape(Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("04-act-files")
+
+            Button {
+                showChangesSheet = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 11, weight: .medium))
+                    Text(String(localized: "更改"))
+                        .font(T.font(12, .medium))
+                        .lineLimit(1)
+                }
+                .foregroundColor(T.text2)
+                .padding(.horizontal, T.sp2)
+                .frame(height: 30)
+                .background(T.bgInput)
+                .clipShape(Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("04-act-changes")
         }
         .padding(.horizontal, T.sp4)
-        .padding(.top, T.sp1)
-        .padding(.bottom, 2)
+        .padding(.top, 2)
+        .padding(.bottom, 0)
+        .accessibilityElement(children: .contain)
     }
 
     private var deviceButton: some View {
         let server = ServerRegistry.selectedServer ?? ServerRegistry.servers.first
         return Button {
-            router.pushSettings(.serverAccount)
+            showDevicesSheet = true
         } label: {
-            HStack(spacing: T.sp2) {
+            HStack(spacing: 5) {
                 Image(systemName: "laptopcomputer")
-                    .font(.system(size: 14))
+                    .font(.system(size: 13))
                     .foregroundColor(T.text2)
                 Text(server?.displayName ?? String(localized: "未连接设备"))
-                    .font(T.font(14, .medium))
+                    .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                     .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(T.text3)
             }
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -617,10 +730,24 @@ struct ConversationListView: View {
                     .onChange(of: query) { _, newValue in
                         scheduleSearch(newValue)
                     }
+                Button {
+                    showCommandCenter = true
+                } label: {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 15))
+                        .foregroundColor(T.text2)
+                        .frame(width: 44, height: 44)
+                        .background(T.bgInput)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "统一搜索"))
+                .accessibilityIdentifier("04-act-command-center")
                 viewMenu
             }
             .padding(.horizontal, T.sp4)
             .padding(.top, T.sp1)
+            .accessibilityElement(children: .contain)
             // 2026-11-25 UIUX 审查 A3：数据只有一种来源时不渲染（cloud 档隐藏后
             // 「全部 / 我的 Mac」内容恒等 = 纯噪）；≥2 种来源才呈现过滤语义。
             // 过滤/持久化逻辑保留（list.sourceFilter.v1），cloud 源接入即恢复可见。
@@ -675,7 +802,7 @@ struct ConversationListView: View {
                                     .foregroundColor(T.text3)
                                 Spacer()
                             }
-                            .frame(minHeight: 36)
+                            .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("04-act-pinned-more")
@@ -735,10 +862,15 @@ struct ConversationListView: View {
                     }
                 } else if let error = taskGroupsError {
                     Section {
-                        Text(String(localized: "按分组加载失败 · \(error)"))
-                            .font(T.font(13))
-                            .foregroundColor(T.text3)
-                            .accessibilityIdentifier("04-view-grouped-error")
+                        HumanErrorBanner(
+                            rawError: error,
+                            identifier: "04-view-grouped-error",
+                            onRecover: { _ in
+                                taskGroupsError = nil
+                                taskGroups = nil
+                            })
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
                 } else if let tg = taskGroups {
                     let conversations = filtered
@@ -764,7 +896,7 @@ struct ConversationListView: View {
                                     .foregroundColor(T.seal)
                                 Spacer()
                             }
-                            .frame(minHeight: 36)
+                            .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
                         .listRowBackground(Color.clear)
@@ -1113,9 +1245,11 @@ struct ConversationListView: View {
         }
         .foregroundColor(T.text2)
         .padding(.horizontal, T.sp2)
-        .frame(minHeight: 32)
+        .frame(height: 30)
         .background(T.bgInput)
         .clipShape(Capsule())
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     /// 菜单项：当前工作区 ✓ 禁选（modelMenu 选中态先例）；其余项点击弹确认
@@ -1416,17 +1550,8 @@ struct ConversationListView: View {
         Button {
             router.openChat(conversationID: conversation.id)
         } label: {
-            ConversationRowView(conversation: conversation) {
-                // G33 徽标点按 = 暂停本次自动决议（snoozeInteractionAutoResolution；
-                // 首次有效操作永久暂停，重复/迟到幂等 noop——web interactionAutoResolutionCommand
-                // 同口径）。行按钮嵌套按钮：内层 .buttonStyle(.plain) 独立命中
-                if let interactionId = conversation.pendingInteractionId {
-                    Task {
-                        _ = await store.snoozeInteractionAutoResolution(
-                            conversation.id, interactionId: interactionId)
-                    }
-                }
-            }
+            // U-06：取消行内微型「提问」徽标独立点击拦截，整行任意点按直达会话；暂停倒计时统一在详情页提问卡头部读秒条完成
+            ConversationRowView(conversation: conversation)
         }
         .buttonStyle(PressableButtonStyle())
         .listRowBackground(Color.clear)
@@ -1818,10 +1943,10 @@ struct ConversationRowView: View {
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -2051,32 +2176,29 @@ struct PendingInteractionBadge: View {
     }
 
     var body: some View {
-        Button {
-            if canSnooze { action?() }
-        } label: {
-            HStack(spacing: 3) {
-                if deadline != nil, visibleAt != nil {
-                    // 每秒重算（行本体不随秒重渲——进度环自持时钟）
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        if let progress = progress(at: context.date) {
-                            CountdownRing(progress: progress, size: 11)
-                        }
+        // U-06：行内微型徽标不再作为嵌套 Button 拦截行点击（仅纯视觉与进度环指示，allowsHitTesting=false）
+        HStack(spacing: 3) {
+            if deadline != nil, visibleAt != nil {
+                // 每秒重算（行本体不随秒重渲——进度环自持时钟）
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if let progress = progress(at: context.date) {
+                        CountdownRing(progress: progress, size: 11)
                     }
-                    .frame(width: 11, height: 11)
                 }
-                Text(label)
-                    .font(T.font(10, .semibold))
+                .frame(width: 11, height: 11)
             }
-            .foregroundColor(kind == "permission" ? T.orange : T.seal)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background((kind == "permission" ? T.orange : T.seal).opacity(0.12))
-            .clipShape(Capsule())
+            Text(label)
+                .font(T.font(10, .semibold))
         }
-        .buttonStyle(.plain)
-        .disabled(!canSnooze)
+        .foregroundColor(kind == "permission" ? T.orange : T.seal)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background((kind == "permission" ? T.orange : T.seal).opacity(0.12))
+        .clipShape(Capsule())
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
         .accessibilityIdentifier("04-badge-pending-\(kind)")
-        .accessibilityHint(canSnooze ? String(localized: "点按暂停自动决议") : "")
     }
 }
 

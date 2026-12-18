@@ -47,3 +47,40 @@ internal object NewSessionHandoffBox {
     /** 测试/降级用：清空。 */
     fun clear() = pending.clear()
 }
+
+/**
+ * P-08：文件树 / 文件预览 / Diff 列表点「引用到对话 (@)」→ 回退到当前活跃会话输入框的交接箱。
+ * 支持响应式监听 [version]，会话页恢复前台或流触发时立即 drain 并追加到 composer 草稿。
+ */
+object ChatMentionHandoffBox {
+    private val lock = Any()
+    private val pendingBySession = LinkedHashMap<String, MutableList<String>>()
+    private val _version = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val version: kotlinx.coroutines.flow.StateFlow<Long> = _version
+
+    fun deposit(sessionId: String, mentionToken: String) {
+        val cleanSession = sessionId.trim()
+        val cleanToken = mentionToken.trim()
+        if (cleanSession.isEmpty() || cleanToken.isEmpty()) return
+        synchronized(lock) {
+            pendingBySession.getOrPut(cleanSession) { mutableListOf() }.add(cleanToken)
+            _version.value = _version.value + 1L
+        }
+    }
+
+    fun drain(sessionId: String): List<String> {
+        val cleanSession = sessionId.trim()
+        if (cleanSession.isEmpty()) return emptyList()
+        synchronized(lock) {
+            val items = pendingBySession.remove(cleanSession) ?: return emptyList()
+            return items.toList()
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            pendingBySession.clear()
+            _version.value = 0L
+        }
+    }
+}

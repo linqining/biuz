@@ -162,6 +162,8 @@ const commandFace = {
   sessions: {},
 };
 
+const pendingListeners = new Set();
+
 function getSessionState(sessionId) {
   if (!commandFace.sessions[sessionId]) {
     commandFace.sessions[sessionId] = {
@@ -169,9 +171,22 @@ function getSessionState(sessionId) {
       watermarkSeq: 0,
       logEpoch: '',
       revision: 0,
+      pendingInteractions: [],
     };
   }
   return commandFace.sessions[sessionId];
+}
+
+function subscribePendingInteractions(fn) {
+  pendingListeners.add(fn);
+  return function unsubscribe() {
+    pendingListeners.delete(fn);
+  };
+}
+
+function getCachedPendingInteractions(sessionId) {
+  const sub = sessionId && commandFace.sessions[sessionId];
+  return (sub && Array.isArray(sub.pendingInteractions)) ? sub.pendingInteractions : [];
 }
 
 /** M2：判断快照是否陈旧（同 logEpoch 且 snapshotSeq <= watermarkSeq 时丢弃）。 */
@@ -268,9 +283,14 @@ function handleConversationFrame(rawFrame) {
     if (snap && !delta) resyncConversation(sessionId);
     return;
   }
+  const chatModel = require('./chat-model.js');
+  const parsed = chatModel.parsePendingInteractions(raw);
+  subState.pendingInteractions = parsed;
+  pendingListeners.forEach(function (fn) {
+    try { fn(sessionId, parsed); } catch (e) { /* 忽略监听异常 */ }
+  });
   if (!commandFace.activeSessionId || commandFace.activeSessionId === sessionId) {
-    const chatModel = require('./chat-model.js');
-    chatStore.setPendingInteractions(chatModel.parsePendingInteractions(raw));
+    chatStore.setPendingInteractions(parsed);
   }
 }
 
@@ -295,11 +315,24 @@ function ensureConversationFrames() {
 }
 
 function subscribeConversation(sessionId) {
+  return _doSubscribeConversation(sessionId, true);
+}
+
+/** U-05 待批页后台预热订阅（不篡改当前 chat 活跃会话指针；已持有 subscriptionId 时幂等复用）。 */
+function subscribeConversationSilent(sessionId) {
+  const existing = sessionId && commandFace.sessions[sessionId];
+  if (existing && existing.subscriptionId) {
+    return Promise.resolve({ ok: true, subscriptionId: existing.subscriptionId });
+  }
+  return _doSubscribeConversation(sessionId, false);
+}
+
+function _doSubscribeConversation(sessionId, markActive) {
   const face = commandFace;
   if (!face.client || !sessionId || !face.workspacePath) {
     return Promise.resolve({ ok: false, failure: { kind: 'undelivered', text: '未连接桌面端' } });
   }
-  face.activeSessionId = sessionId;
+  if (markActive) face.activeSessionId = sessionId;
   const subState = getSessionState(sessionId);
   ensureConversationFrames();
   const req = {
@@ -608,6 +641,28 @@ function rerunWorkflow(name, scope) {
     }).catch(function (err) {
       return { ok: false, text: (err && err.message) || '命令未送达' };
     });
+}
+
+/** P-10 已保存工作流清单（协议接口文档 §9.1 `listSavedWorkflows`，无参调用，多形态回执宽容）。 */
+function listSavedWorkflows() {
+  const face = commandFace;
+  if (!face.client) return Promise.resolve([]);
+  return face.client.call('zcode-agent', 'listSavedWorkflows', []).then(function (value) {
+    const rawList = Array.isArray(value)
+      ? value
+      : ((value && (value.workflows || value.savedWorkflows || value.items)) || []);
+    return (Array.isArray(rawList) ? rawList : []).map(function (w) {
+      if (!w || typeof w !== 'object') return null;
+      const name = w.name || w.workflowName || w.id;
+      if (!name) return null;
+      return {
+        id: String(w.id || name),
+        name: String(name),
+        description: String(w.description || ''),
+        scope: String(w.scope || 'project'),
+      };
+    }).filter(function (row) { return !!row; });
+  }).catch(function () { return []; });
 }
 
 function listSkills() {
@@ -941,9 +996,9 @@ function mapTaskRows(value) {
       let lightSnoozedAt = null;
       const light = (item.pendingInteraction && typeof item.pendingInteraction === 'object')
         ? item.pendingInteraction : null;
-      if (light && light.interactionId && (light.kind === 'permission' || light.kind === 'userInput')) {
+      if (light && light.interactionId) {
         lightId = String(light.interactionId);
-        lightKind = light.kind;
+        lightKind = String(light.kind || 'permission');
         const auto = (light.autoResolution && typeof light.autoResolution === 'object')
           ? light.autoResolution : null;
         if (auto) {
@@ -952,6 +1007,7 @@ function mapTaskRows(value) {
           lightSnoozedAt = Number(auto.snoozedAt) || null;
         }
       }
+      const pendingCount = Number(item.pendingApprovalCount) || (lightId ? 1 : 0);
       return {
         id: String(id),
         title: item.title || '未命名会话',
@@ -964,6 +1020,7 @@ function mapTaskRows(value) {
         groupId: item.groupId || null,
         groupName: item.groupName || item.groupTitle || item.groupId || null,
         workflowActivity: item.workflowActivity || null,
+        pendingApprovalCount: pendingCount,
         pendingInteractionId: lightId,
         pendingInteractionKind: lightKind,
         pendingInteractionDeadline: lightDeadline,
@@ -1123,11 +1180,16 @@ module.exports = {
   lastAddress: lastAddress,
   mapTaskRows: mapTaskRows,
   subscribeConversation: subscribeConversation,
+  subscribeConversationSilent: subscribeConversationSilent,
+  subscribePendingInteractions: subscribePendingInteractions,
+  getCachedPendingInteractions: getCachedPendingInteractions,
+  resyncSession: resyncConversation,
   resolveInteraction: resolveInteraction,
   snoozeInteractionAutoResolution: snoozeInteractionAutoResolution,
   commandCenterSearch: commandCenterSearch,
   searchWorkspaceFiles: searchWorkspaceFiles,
   readFileText: readFileText,
+  listSavedWorkflows: listSavedWorkflows,
   listSkills: listSkills,
   readTaskGroups: readTaskGroups,
   workflowRunsFor: workflowRunsFor,

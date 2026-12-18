@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 
 struct QueueBarView: View {
     let queue: ConversationQueueInfo
+    /// U-01：主输入框聚焦时自动折叠为单行紧凑摘要条；点击展开时可回调收起键盘
+    var forceCollapsed: Bool = false
+    var onExpandFromForceCollapse: (() -> Void)? = nil
     var onSendNow: (String) async -> String?
     var onDelete: (String) async -> String?
     var onEdit: (String, String) async -> String?
@@ -28,6 +31,15 @@ struct QueueBarView: View {
     // G13 拖拽态：拖起项 id + 当前悬停落点（高亮描边反馈）
     @State private var draggingItemId: String?
     @State private var dropTargetId: String?
+    /// U-01：≥2 条排队消息时默认折叠为 32pt 摘要条（用户手动点开后记 true，跌回 <2 条时复位）
+    @State private var manualExpandedOverride: Bool? = nil
+
+    private var isCollapsed: Bool {
+        if forceCollapsed { return true }
+        if editingItemId != nil { return false }
+        if let manualExpandedOverride { return !manualExpandedOverride }
+        return queue.items.count >= 2
+    }
 
     /// U7：队列拖拽重排锚点计算（对齐上游 ConversationQueuePanel.tsx:88-119）：
     /// - 向上拖（fromIndex > overIndex）：插入目标之前 → beforeQueueItemId = targetId
@@ -63,13 +75,40 @@ struct QueueBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp1) {
             HStack(spacing: T.sp2) {
-                Image(systemName: "square.stack.3d.up.fill")
-                    .font(.system(size: 11))
-                    .foregroundColor(T.seal)
-                Text(String(localized: "排队中 \(queue.items.count)"))
-                    .font(T.font(12, .semibold))
-                    .foregroundColor(T.text)
-                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        if forceCollapsed {
+                            manualExpandedOverride = true
+                            onExpandFromForceCollapse?()
+                        } else {
+                            manualExpandedOverride = isCollapsed
+                        }
+                    }
+                } label: {
+                    HStack(spacing: T.sp2) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(T.seal)
+                        Text(String(localized: "排队中 \(queue.items.count)"))
+                            .font(T.font(12, .semibold))
+                            .foregroundColor(T.text)
+                        if isCollapsed, let firstText = queue.items.first?.text.trimmingCharacters(in: .whitespacesAndNewlines), !firstText.isEmpty {
+                            Text(firstText)
+                                .font(T.font(11))
+                                .foregroundColor(T.text3)
+                                .lineLimit(1)
+                        }
+                        Image(systemName: isCollapsed ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(T.text3)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("05-queue-toggle-expand")
+
                 Button {
                     Task {
                         if let message = await onToggleAutoDrain(!queue.autoDrain) {
@@ -83,43 +122,50 @@ struct QueueBarView: View {
                         .font(T.font(11, .semibold))
                         .foregroundColor(queue.autoDrain ? T.accentText : T.text3)
                         .padding(.horizontal, T.sp2)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 5)
                         .background(queue.autoDrain ? T.accentDim.opacity(0.5) : T.bgInput)
                         .clipShape(Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-queue-act-autodrain")
             }
-            if !queue.autoDrain {
-                HStack(spacing: T.sp2) {
-                    Image(systemName: "pause.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundColor(T.orange)
-                    Text(queue.pauseReason == "error"
-                        ? String(localized: "自动发送已暂停（执行异常）")
-                        : String(localized: "自动发送已暂停"))
-                        .font(T.font(11))
-                        .foregroundColor(T.orange)
-                    Spacer(minLength: 0)
-                    Button(String(localized: "继续发送")) {
-                        Task {
-                            if let message = await onToggleAutoDrain(true) {
-                                showFeedback(message)
+            if !isCollapsed {
+                if !queue.autoDrain {
+                    HStack(spacing: T.sp2) {
+                        Image(systemName: "pause.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(T.orange)
+                        Text(queue.pauseReason == "error"
+                            ? String(localized: "自动发送已暂停（执行异常）")
+                            : String(localized: "自动发送已暂停"))
+                            .font(T.font(11))
+                            .foregroundColor(T.orange)
+                        Spacer(minLength: 0)
+                        Button {
+                            Task {
+                                if let message = await onToggleAutoDrain(true) {
+                                    showFeedback(message)
+                                }
                             }
+                        } label: {
+                            Text(String(localized: "继续发送"))
+                                .font(T.font(11, .semibold))
+                                .foregroundColor(T.accentText)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("05-queue-act-resume")
                     }
-                    .font(T.font(11, .semibold))
-                    .foregroundColor(T.accentText)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("05-queue-act-resume")
+                    .padding(.horizontal, T.sp2)
+                    .background(T.orange.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
                 }
-                .padding(.horizontal, T.sp2)
-                .padding(.vertical, 4)
-                .background(T.orange.opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: T.rS))
-            }
-            ForEach(queue.items) { item in
-                queueRow(item)
+                ForEach(queue.items) { item in
+                    queueRow(item)
+                }
             }
             if let message = feedback {
                 Text(message)
@@ -128,9 +174,12 @@ struct QueueBarView: View {
             }
         }
         .padding(.horizontal, T.sp4)
-        .padding(.vertical, T.sp2)
+        .padding(.vertical, isCollapsed ? 0 : T.sp1)
         .background(T.tabbarBg)
         .overlay(alignment: .top) { Divider().overlay(T.border) }
+        .onChange(of: queue.items.count) { _, newCount in
+            if newCount < 2 { manualExpandedOverride = nil }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-queue-bar")
     }
@@ -162,9 +211,11 @@ struct QueueBarView: View {
                             .font(T.font(12, .semibold))
                             .foregroundColor(T.onAccent)
                             .padding(.horizontal, T.sp2)
-                            .frame(minHeight: 30)
+                            .frame(minHeight: 32)
                             .background(T.accent)
                             .clipShape(Capsule())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     Button {
@@ -174,12 +225,14 @@ struct QueueBarView: View {
                         Text(String(localized: "取消"))
                             .font(T.font(12))
                             .foregroundColor(T.text2)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             } else {
                 let owner = lockOwner(item)
-                HStack(alignment: .top, spacing: T.sp2) {
+                HStack(alignment: .center, spacing: T.sp2) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: T.sp1) {
                             if item.isCompact {
@@ -234,43 +287,70 @@ struct QueueBarView: View {
                         }
                         .accessibilityIdentifier("05-queue-act-release-\(item.id)")
                     } else {
-                        // 立即发送（桌面「立即」同语义：sendQueuedNow，CAS）
-                        rowAction(icon: "arrow.up.circle.fill", label: String(localized: "立即")) {
-                            let message = await onSendNow(item.id)
-                            showFeedback(message)
-                        }
-                        .accessibilityIdentifier("05-queue-act-send-\(item.id)")
-                        // U7：对齐 web ConversationQueuePanel——/compact 队列项不可编辑
-                        if !item.isCompact {
-                            rowAction(icon: "pencil", label: String(localized: "编辑")) {
-                                Task {
-                                    if let message = await onBeginEdit(item.id) {
-                                        showFeedback(message)
-                                    } else {
-                                        editingText = item.text
-                                        editingItemId = item.id
-                                    }
-                                }
-                            }
-                            .accessibilityIdentifier("05-queue-act-edit-\(item.id)")
-                        }
-                        if queue.items.first?.id != item.id {
-                            rowAction(icon: "arrow.up.to.line", label: "") {
-                                let message = await onMoveUp(item.id)
+                        // U-07：收敛为 [立即] + [⋯] 两颗 ≥44pt 热区按钮，消灭 23×28pt 四连钮误删陷阱（§5-14 Menu 纪律）
+                        HStack(spacing: 4) {
+                            rowAction(icon: "arrow.up.circle.fill", label: String(localized: "立即")) {
+                                let message = await onSendNow(item.id)
                                 showFeedback(message)
                             }
+                            .accessibilityIdentifier("05-queue-act-send-\(item.id)")
+
+                            Menu {
+                                if !item.isCompact {
+                                    Button {
+                                        Task {
+                                            if let message = await onBeginEdit(item.id) {
+                                                showFeedback(message)
+                                            } else {
+                                                editingText = item.text
+                                                editingItemId = item.id
+                                            }
+                                        }
+                                    } label: {
+                                        Label(String(localized: "编辑"), systemImage: "pencil")
+                                    }
+                                    .accessibilityIdentifier("05-queue-act-edit-\(item.id)")
+                                }
+                                if queue.items.first?.id != item.id {
+                                    Button {
+                                        Task {
+                                            let message = await onMoveUp(item.id)
+                                            showFeedback(message)
+                                        }
+                                    } label: {
+                                        Label(String(localized: "上移"), systemImage: "arrow.up.to.line")
+                                    }
+                                    .accessibilityIdentifier("05-queue-act-moveup-\(item.id)")
+                                }
+                                Button(role: .destructive) {
+                                    Task {
+                                        let message = await onDelete(item.id)
+                                        showFeedback(message)
+                                    }
+                                } label: {
+                                    Label(String(localized: "删除"), systemImage: "trash")
+                                }
+                                .accessibilityIdentifier("05-queue-act-delete-\(item.id)")
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(T.text2)
+                                    .frame(width: 30, height: 30)
+                                    .background(T.bgInput)
+                                    .clipShape(Circle())
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("05-queue-act-more-\(item.id)")
                         }
-                        rowAction(icon: "trash", label: "") {
-                            let message = await onDelete(item.id)
-                            showFeedback(message)
-                        }
-                        .accessibilityIdentifier("05-queue-act-delete-\(item.id)")
+                        .accessibilityElement(children: .contain)
                     }
                 }
                 .padding(.horizontal, T.sp2)
-                .padding(.vertical, 6)
+                .padding(.vertical, 2)
                 .background(T.bgCard)
                 .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .accessibilityElement(children: .contain)
                 .overlay(
                     RoundedRectangle(cornerRadius: T.rS).stroke(
                         dropTargetId == item.id && draggingItemId != nil && draggingItemId != item.id
@@ -309,7 +389,7 @@ struct QueueBarView: View {
         Button {
             Task { await action() }
         } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 Image(systemName: icon)
                     .font(.system(size: 11))
                 if !label.isEmpty {
@@ -317,10 +397,12 @@ struct QueueBarView: View {
                 }
             }
             .foregroundColor(T.text2)
-            .padding(.horizontal, label.isEmpty ? 6 : T.sp2)
-            .frame(minHeight: 28)
+            .padding(.horizontal, label.isEmpty ? 8 : T.sp2)
+            .frame(minHeight: 30)
             .background(T.bgInput)
             .clipShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -344,6 +426,7 @@ enum AttachmentSource: Identifiable {
     case clipboard
     case mentionFiles
     case lastInput
+    case whiteboard
     var id: String {
         switch self {
         case .camera: return "camera"
@@ -352,6 +435,7 @@ enum AttachmentSource: Identifiable {
         case .clipboard: return "clipboard"
         case .mentionFiles: return "mention-files"
         case .lastInput: return "last-input"
+        case .whiteboard: return "whiteboard"
         }
     }
 }
@@ -359,6 +443,7 @@ enum AttachmentSource: Identifiable {
 struct AttachmentSourceSheet: View {
     /// 选中来源（宿主收起 sheet 后于 onDismiss 接力呈现对应选择器/动作）
     var onPick: (AttachmentSource) -> Void
+    var supportsWhiteboard: Bool = true
     @Environment(\.dismiss) private var dismiss
 
     /// 上传组四通道（Android AttachSourceSheet 上传组同序同词面）
@@ -371,13 +456,16 @@ struct AttachmentSourceSheet: View {
         ]
     }
 
-    /// 输入组两通道（web composer 输入辅助的触屏承载：@ 文件提及面板 / prompt
-    /// 历史单向循环回填——Android 输入组同构）
+    /// 输入组通道（P-07：白板移入 `+` 附件面板，释放会话顶栏黄金位）
     private var inputOptions: [(AttachmentSource, String, String, String)] {
-        [
+        var rows: [(AttachmentSource, String, String, String)] = [
             (.mentionFiles, "at", "提及文件…", String(localized: "选择文件插入 @ 引用")),
             (.lastInput, "clock.arrow.circlepath", "上一次输入", String(localized: "回填上一条发送文本")),
         ]
+        if supportsWhiteboard {
+            rows.append((.whiteboard, "scribble.variable", "白板", String(localized: "手绘草图并添加到当前对话")))
+        }
+        return rows
     }
 
     var body: some View {

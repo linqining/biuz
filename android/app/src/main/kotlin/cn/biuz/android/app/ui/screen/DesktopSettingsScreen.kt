@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.LocalAppSettings
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
 import cn.biuz.android.app.ui.components.BiuzLoadingState
@@ -84,6 +85,7 @@ fun DesktopSettingsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val effectiveDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
     var loading by remember { mutableStateOf(true) }
     var rows by remember { mutableStateOf<List<DesktopSettingsRow>>(emptyList()) }
     var notConnected by remember { mutableStateOf(false) }
@@ -100,16 +102,11 @@ fun DesktopSettingsScreen(
         failure = null
         notConnected = false
         try {
-            // 白名单过滤：只留有中文名、移动端可调的设置（其余是桌面内部状态，
-            // 原样上屏是一列英文 camelCase 键——见 keyNameRes 注释）
-            // 展示顺序 = keyNameRes 声明顺序（mapOf 保插入序）：通用 → 终端网络 → 浏览器
-            // → Agent → 工具分组 → 归档套餐。表外键排最后（理论上不会出现——上面已过滤）
-            val order = keyNameRes.keys.withIndex().associate { (i, k) -> k to i }
             val fetched = session.loadDesktopSettings()
-            val hasLocalePreference = fetched.any { it.key == "localePreference" }
-            rows = fetched
-                .filter { it.key in keyNameRes && !(it.key == "locale" && hasLocalePreference) }
-                .sortedWith(compareBy({ order[it.key] ?: Int.MAX_VALUE }, { it.key }))
+            rows = filterVisibleDesktopSettings(
+                fetched = fetched,
+                developerMode = effectiveDeveloperMode,
+            )
         } catch (e: DesktopSettingsError.NotConnected) {
             notConnected = true
             rows = emptyList()
@@ -124,7 +121,7 @@ fun DesktopSettingsScreen(
 
     val mode by session.mode.collectAsStateWithLifecycle()
     val connected = mode is AppSession.Mode.Connected
-    LaunchedEffect(connected) {
+    LaunchedEffect(connected, effectiveDeveloperMode) {
         if (connected) {
             load()
         } else {
@@ -388,36 +385,48 @@ private data class PendingChange(val key: String, val newValue: JSONValue)
  * 原样上屏就是一列英文 camelCase 键（2026-11-25 用户报「桌面设置还有些英文没有对应的
  * 中文」）。只有本表收录的键才渲染；未知键（含桌面后续新增项）不展示，收录后再开。
  */
+/**
+ * P-09：桌面设置白名单瘦身与开发者门控。
+ *
+ * 已移除纯桌面端 Electron 窗口/托盘/内嵌终端/内嵌浏览器/本地证书类键
+ * （如 `closeToTrayOnWindows`、`desktopZoomLevel`、`desktopChromiumHardwareAccelerationEnabled`、
+ * `terminalFontFamily`、`httpProxyCaCertPath` 等），并去重已在设置主页/自动归档页独立承载的
+ * `messageStreamShowReasoning`、`messageStreamShowTodos`、`taskAutoArchive*`，
+ * 仅保留移动端远程控制有意义的 Agent 行为与宿主运行设置。
+ * 运维/代理类键（[devOnlyDesktopKeys]）仅在 `developerMode = true` 时展示。
+ */
+internal val devOnlyDesktopKeys: Set<String> = setOf(
+    "httpProxy",
+    "httpProxyNoProxy",
+    "dataBaseDir",
+)
+
+internal val desktopOnlyPrunedKeys: Set<String> = setOf(
+    "closeToTrayOnWindows",
+    "desktopZoomLevel",
+    "desktopChromiumHardwareAccelerationEnabled",
+    "terminalFontFamily",
+    "terminalInheritSystemProfile",
+    "integratedTerminalShell",
+    "httpProxyCaCertPath",
+    "embeddedBrowserAllowInsecureCertificates",
+    "embeddedBrowserViewportPreference",
+    "fileTreeHtmlClickOpensBrowser",
+    "computerUseComposerEntryHidden",
+    "receivePreviewUpdates",
+    "autoDownloadAndInstallUpdates",
+)
+
 internal val keyNameRes: Map<String, Int> = mapOf(
-    // 通用
+    // 通用与防休眠
     "locale" to R.string.desktop_key_locale,
     "localePreference" to R.string.desktop_key_localePreference,
-    "receivePreviewUpdates" to R.string.desktop_key_receivePreviewUpdates,
-    "autoDownloadAndInstallUpdates" to R.string.desktop_key_autoDownloadAndInstallUpdates,
-    "closeToTrayOnWindows" to R.string.desktop_key_closeToTrayOnWindows,
     "keepAwakeWhileRunning" to R.string.desktop_key_keepAwakeWhileRunning,
-    "desktopZoomLevel" to R.string.desktop_key_desktopZoomLevel,
-    "desktopChromiumHardwareAccelerationEnabled" to R.string.desktop_key_desktopChromiumHardwareAccelerationEnabled,
-    "dataBaseDir" to R.string.desktop_key_dataBaseDir,
-    // 终端与网络
-    "terminalInheritSystemProfile" to R.string.desktop_key_terminalInheritSystemProfile,
-    "terminalFontFamily" to R.string.desktop_key_terminalFontFamily,
-    "integratedTerminalShell" to R.string.desktop_key_integratedTerminalShell,
-    "httpProxy" to R.string.desktop_key_httpProxy,
-    "httpProxyNoProxy" to R.string.desktop_key_httpProxyNoProxy,
-    "httpProxyCaCertPath" to R.string.desktop_key_httpProxyCaCertPath,
-    // 浏览器
-    "embeddedBrowserAllowInsecureCertificates" to R.string.desktop_key_embeddedBrowserAllowInsecureCertificates,
-    "embeddedBrowserViewportPreference" to R.string.desktop_key_embeddedBrowserViewportPreference,
-    "fileTreeHtmlClickOpensBrowser" to R.string.desktop_key_fileTreeHtmlClickOpensBrowser,
-    "computerUseComposerEntryHidden" to R.string.desktop_key_computerUseComposerEntryHidden,
-    // Agent 行为
+    // Agent 远程行为（去重思考过程/待办/自动归档）
     "zcodeInteractionBehavior" to R.string.desktop_key_zcodeInteractionBehavior,
     "askUserQuestionAutoResolutionEnabled" to R.string.desktop_key_askUserQuestionAutoResolutionEnabled,
     "pluginAutoRecommendationEnabled" to R.string.desktop_key_pluginAutoRecommendationEnabled,
     "modelIoFullRetentionEnabled" to R.string.desktop_key_modelIoFullRetentionEnabled,
-    "messageStreamShowReasoning" to R.string.desktop_key_messageStreamShowReasoning,
-    "messageStreamShowTodos" to R.string.desktop_key_messageStreamShowTodos,
     "nativeSearchEnhancementsEnabled" to R.string.desktop_key_nativeSearchEnhancementsEnabled,
     "toolSearchMode" to R.string.desktop_key_toolSearchMode,
     "agentAlwaysBackgroundEnabled" to R.string.desktop_key_agentAlwaysBackgroundEnabled,
@@ -426,12 +435,30 @@ internal val keyNameRes: Map<String, Int> = mapOf(
     "memoryEnabled" to R.string.desktop_key_memoryEnabled,
     "proactiveSuggestionsEnabled" to R.string.desktop_key_proactiveSuggestionsEnabled,
     "dynamicWorkflowMode" to R.string.desktop_key_dynamicWorkflowMode,
-    // 归档与套餐
-    "taskAutoArchiveEnabled" to R.string.desktop_key_taskAutoArchiveEnabled,
-    "taskAutoArchiveOlderThanDays" to R.string.desktop_key_taskAutoArchiveOlderThanDays,
+    // 套餐区域
     "providerFamilyDomain" to R.string.desktop_key_providerFamilyDomain,
     "providerFamilyConnectionSelections" to R.string.desktop_key_providerFamilyConnectionSelections,
+    // 开发者/运维向（仅 effectiveDeveloperMode 开启时展示）
+    "httpProxy" to R.string.desktop_key_httpProxy,
+    "httpProxyNoProxy" to R.string.desktop_key_httpProxyNoProxy,
+    "dataBaseDir" to R.string.desktop_key_dataBaseDir,
 )
+
+internal fun filterVisibleDesktopSettings(
+    fetched: List<DesktopSettingsRow>,
+    developerMode: Boolean,
+): List<DesktopSettingsRow> {
+    val order = keyNameRes.keys.withIndex().associate { (i, k) -> k to i }
+    val hasLocalePreference = fetched.any { it.key == "localePreference" }
+    return fetched
+        .filter { row ->
+            row.key in keyNameRes &&
+                row.key !in desktopOnlyPrunedKeys &&
+                !(row.key == "locale" && hasLocalePreference) &&
+                (developerMode || row.key !in devOnlyDesktopKeys)
+        }
+        .sortedWith(compareBy({ order[it.key] ?: Int.MAX_VALUE }, { it.key }))
+}
 
 /**
  * 已知枚举型桌面设置候选值【实证·上游仓 validationAppSettings.ts + protocol.ts +

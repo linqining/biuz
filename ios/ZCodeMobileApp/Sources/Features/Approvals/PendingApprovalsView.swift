@@ -15,6 +15,63 @@ import SwiftUI
 // 已知边界（真机取证项，登记于 design-spec §3.1）：sessions-index 是否跨工作区
 // 携带待批摘要未证——跨区会话待批可能缺席；缺席行不给卡（不做假可供性）。
 
+/// U-05 纯函数协调器：默认展开首条 + 静默预热第 2 条（并发订阅上限 ≤2）+ 落印 700ms 后自动流转下一折
+enum PendingApprovalsCoordinator {
+    static let maxConcurrentSubscriptions = 2
+
+    /// 计算当前应展开的会话 ID 与后台静默预订阅的第 2 条会话 ID（总活跃订阅数 ≤ 2）
+    static func resolveSubscriptionPlan(
+        pendingIDs: [String],
+        currentExpandedID: String?,
+        manuallyCollapsedID: String? = nil,
+        inlineLimit: Int = 8
+    ) -> (expandedID: String?, prewarmID: String?) {
+        let eligible = Array(pendingIDs.prefix(inlineLimit))
+        guard !eligible.isEmpty else { return (nil, nil) }
+
+        if let current = currentExpandedID, let idx = eligible.firstIndex(of: current) {
+            let nextIdx = idx + 1
+            let prewarm: String?
+            if nextIdx < eligible.count {
+                prewarm = eligible[nextIdx]
+            } else if eligible.count > 1, idx != 0 {
+                prewarm = eligible[0]
+            } else {
+                prewarm = nil
+            }
+            return (current, prewarm)
+        }
+
+        if let collapsed = manuallyCollapsedID, eligible.first == collapsed {
+            return (nil, eligible.first)
+        }
+
+        let first = eligible[0]
+        let second = eligible.count > 1 ? eligible[1] : nil
+        return (first, second)
+    }
+
+    /// 当前会话全部待批项盖章停驻完成后，计算自动流转的下一折会话 ID
+    static func nextExpandedIDAfterStamp(
+        completedID: String,
+        orderedIDsBefore: [String],
+        remainingIDs: [String],
+        inlineLimit: Int = 8
+    ) -> String? {
+        let eligibleRemaining = Array(remainingIDs.prefix(inlineLimit)).filter { $0 != completedID }
+        guard !eligibleRemaining.isEmpty else { return nil }
+        let remainingSet = Set(eligibleRemaining)
+
+        if let prevIdx = orderedIDsBefore.firstIndex(of: completedID),
+           prevIdx + 1 < orderedIDsBefore.count {
+            for candidate in orderedIDsBefore[(prevIdx + 1)...] where remainingSet.contains(candidate) {
+                return candidate
+            }
+        }
+        return eligibleRemaining.first
+    }
+}
+
 /// 单个待批会话的轻量模型：与 ChatViewModel 的决议族逐字同构（store 调用是唯一
 /// 出口；U-5 失败口径/落印停驻一致）。不含消息流/面板/composer 面——待批页只
 /// 消费 pendingInteractions 投影。
@@ -24,6 +81,8 @@ final class ApprovalSessionModel: InteractionDeciding {
     let conversationID: String
     var title: String
     private let store: ConversationStore
+    /// U-05：该会话最后一项待批盖章 700ms 停驻结束后的连批流转回调
+    var onAllInteractionsStamped: ((String) -> Void)?
 
     var isLoading = true
     /// 慢加载标记：订阅超时/失败的兜底（2026-11-25 用户报「点击载入详情一直转」——
@@ -115,10 +174,14 @@ final class ApprovalSessionModel: InteractionDeciding {
         guard stampHolds[interaction.id] == nil else { return }
         stampHolds[interaction.id] = StampHold(interaction: interaction, approved: approved)
         let id = interaction.id
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(nanoseconds: ChatViewModel.stampHoldNanos)
-            stampHolds[id] = nil
-            await refreshPendingInteractions()
+            guard let self else { return }
+            self.stampHolds[id] = nil
+            await self.refreshPendingInteractions()
+            if self.stampHolds.isEmpty && self.pendingInteractions.isEmpty {
+                self.onAllInteractionsStamped?(self.conversationID)
+            }
         }
     }
 
@@ -173,10 +236,15 @@ final class ApprovalSessionModel: InteractionDeciding {
             conversationID,
             interactionId: interaction.id,
             answer: answer)
-        if answer["action"]?.stringValue != "cancel" {
+        let isCancel = answer["action"]?.stringValue == "cancel"
+        if !isCancel {
             beginStampIfAuthoritative(interaction, ack: ack, approved: true)
         }
         await refreshPendingInteractions()
+        if isCancel, let ack, CommandAck(ack).isAuthoritativeSuccess,
+           stampHolds.isEmpty && pendingInteractions.isEmpty {
+            onAllInteractionsStamped?(conversationID)
+        }
         return Self.controlFeedback(ack, verb: "回答")
     }
 
@@ -253,12 +321,21 @@ struct PendingApprovalsView: View {
     /// 卡片层模型（按展开差量启停；id 键控）
     @State private var models: [String: ApprovalSessionModel] = [:]
     @State private var modelsTask: [String: Task<Void, Never>] = [:]
-    /// 展开态（手风琴；单开——展开新的收起旧的，屏面与订阅成本都有界）
+    /// 展开态（手风琴；单开 + U-05 进入即默认展开首条、静默预热第 2 条、盖章后自动流转下一折）
     @State private var expandedID: String?
+    @State private var manuallyCollapsedID: String?
+    @State private var completedPendingSyncIDs: Set<String> = []
+    @State private var scrollTargetID: String?
     @State private var isLoading = true
 
     /// 展开上限（超出者仅摘要行 +「在会话中处理」；订阅成本有界）
     static let inlineLimit = 8
+
+    /// RootView 三 Tab 常驻 ZStack：仅当用户真实进入「待批」Tab 时才激活默认展开与预订阅，
+    /// 保持会话 Tab 冷启挂载零会话订阅不变量（E2E test15 依赖）。
+    private var isApprovalsTabActive: Bool {
+        router.selectedTab == .approvals
+    }
 
     var body: some View {
         let storeID = ObjectIdentifier(store)
@@ -332,35 +409,57 @@ struct PendingApprovalsView: View {
                 }
             }
         }
-        .onDisappear { teardownModels() }
+        .onChange(of: router.selectedTab) { _, newTab in
+            if newTab == .approvals {
+                manuallyCollapsedID = nil
+                reconcileExpansionAndPrewarm(animated: false)
+            } else if router.approvalsPath.isEmpty {
+                teardownModels()
+            }
+        }
+        .onDisappear {
+            if router.selectedTab != .approvals {
+                teardownModels()
+            }
+        }
     }
 
     private func list(_ rows: [Conversation]) -> some View {
-        ScrollView {
-            LazyVStack(spacing: T.sp3) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, conversation in
-                    VStack(alignment: .leading, spacing: T.sp2) {
-                        if index < Self.inlineLimit {
-                            sessionSection(conversation)
-                        } else {
-                            summaryRow(conversation)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: T.sp3) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, conversation in
+                        VStack(alignment: .leading, spacing: T.sp2) {
+                            if index < Self.inlineLimit {
+                                sessionSection(conversation)
+                            } else {
+                                summaryRow(conversation)
+                            }
                         }
+                        .padding(.horizontal, T.sp3)
+                        .padding(.vertical, T.sp2)
+                        .background(T.bgCard)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: T.rM)
+                                .stroke(T.border, lineWidth: 1)
+                        )
+                        .id(conversation.id)
                     }
-                    .padding(.horizontal, T.sp3)
-                    .padding(.vertical, T.sp2)
-                    .background(T.bgCard)
-                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: T.rM)
-                            .stroke(T.border, lineWidth: 1)
-                    )
                 }
+                .padding(.horizontal, T.sp4)
+                .padding(.vertical, T.sp3)
             }
-            .padding(.horizontal, T.sp4)
-            .padding(.vertical, T.sp3)
+            .scrollIndicators(.hidden)
+            .refreshable { await reload() }
+            .onChange(of: scrollTargetID) { _, targetID in
+                guard let targetID else { return }
+                withAnimation(.easeInOut(duration: 0.24)) {
+                    proxy.scrollTo(targetID, anchor: .top)
+                }
+                scrollTargetID = nil
+            }
         }
-        .scrollIndicators(.hidden)
-        .refreshable { await reload() }
     }
 
     /// 会话段：头行（手风琴开关）+ 展开时的决议卡（与会话页同一套组件与落印）。
@@ -423,14 +522,15 @@ struct PendingApprovalsView: View {
                     .foregroundColor(T.text3)
             }
             Spacer(minLength: 0)
-            // 出口常显：无论加载中还是已载入决议卡，均可直达原会话查看上下文
+            // 出口常显：无论加载中还是已载入决议卡，均可直达原会话查看上下文（U-07 热区 ≥44pt）
             Button {
                 router.openChatFromApprovals(conversationID: conversation.id)
             } label: {
                 Text(String(localized: "在会话中查看"))
                     .font(T.font(12, .semibold))
                     .foregroundColor(T.seal)
-                    .frame(minHeight: 32)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("09-approvals-open-chat-\(conversation.id)")
@@ -511,54 +611,131 @@ struct PendingApprovalsView: View {
     // MARK: 数据
 
     private func apply(_ list: [Conversation]) {
-        pendingConversations = list
+        let rawPending = list
             .filter { $0.pendingApprovalCount > 0 && !$0.isArchived }
             .sorted { $0.updatedAt > $1.updatedAt }
+        // 若远端 sessions-index 已撤下刚批完的会话，清理本地过渡标记
+        let rawIDs = Set(rawPending.map(\.id))
+        completedPendingSyncIDs = completedPendingSyncIDs.intersection(rawIDs)
+        pendingConversations = rawPending.filter { !completedPendingSyncIDs.contains($0.id) }
         isLoading = false
-        syncModels()
+        reconcileExpansionAndPrewarm(animated: true)
     }
 
     private func reload() async {
+        completedPendingSyncIDs.removeAll()
         apply(await store.conversations())
     }
 
-    /// 手风琴开关：展开新的（单开）收起旧的；展开 → start()（订阅），收起 → stop()
+    /// 手风琴开关：展开新的（单开）并静默预热相邻下一条；收起当前行则记录手动收起态
     private func toggleExpansion(_ conversation: Conversation) {
         let id = conversation.id
         if expandedID == id {
-            collapse(id)
+            manuallyCollapsedID = id
+            withAnimation(.easeInOut(duration: 0.18)) {
+                expandedID = nil
+            }
+            syncActiveSubscriptions(expandedID: nil, prewarmID: id)
             UISelectionFeedbackGenerator().selectionChanged()
             return
         }
-        if let previous = expandedID {
-            collapse(previous)
+        manuallyCollapsedID = nil
+        withAnimation(.easeInOut(duration: 0.18)) {
+            expandedID = id
         }
-        expandedID = id
-        if models[id] == nil {
-            let model = ApprovalSessionModel(store: store, conversation: conversation)
-            models[id] = model
-            modelsTask[id] = Task { await model.start() }
-        }
+        let plan = PendingApprovalsCoordinator.resolveSubscriptionPlan(
+            pendingIDs: pendingConversations.map(\.id),
+            currentExpandedID: id,
+            manuallyCollapsedID: nil,
+            inlineLimit: Self.inlineLimit)
+        syncActiveSubscriptions(expandedID: plan.expandedID, prewarmID: plan.prewarmID)
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
-    private func collapse(_ id: String) {
-        if expandedID == id { expandedID = nil }
+    /// U-05：某会话最后一张待批卡 700ms 落印停驻结束 → 自动流转展开下一折并平滑滚入视口
+    private func handleSessionAllStamped(_ completedID: String) {
+        let orderedBefore = pendingConversations.map(\.id)
+        completedPendingSyncIDs.insert(completedID)
+        let remaining = pendingConversations.filter { $0.id != completedID }
+        let nextID = PendingApprovalsCoordinator.nextExpandedIDAfterStamp(
+            completedID: completedID,
+            orderedIDsBefore: orderedBefore,
+            remainingIDs: remaining.map(\.id),
+            inlineLimit: Self.inlineLimit)
+        manuallyCollapsedID = nil
+        withAnimation(.easeInOut(duration: 0.22)) {
+            pendingConversations = remaining
+            expandedID = nextID
+        }
+        let plan = PendingApprovalsCoordinator.resolveSubscriptionPlan(
+            pendingIDs: remaining.map(\.id),
+            currentExpandedID: nextID,
+            manuallyCollapsedID: nil,
+            inlineLimit: Self.inlineLimit)
+        syncActiveSubscriptions(expandedID: plan.expandedID, prewarmID: plan.prewarmID)
+        if let nextID {
+            scrollTargetID = nextID
+        }
+    }
+
+    /// U-05：在「待批」Tab 激活期间自动展开首条 + 后台预订阅第 2 条（最多并发 2 路订阅）
+    private func reconcileExpansionAndPrewarm(animated: Bool) {
+        guard isApprovalsTabActive else {
+            // 非待批 Tab 挂载零订阅（防抢跑会话快照）
+            if !models.isEmpty { teardownModels() }
+            return
+        }
+        let plan = PendingApprovalsCoordinator.resolveSubscriptionPlan(
+            pendingIDs: pendingConversations.map(\.id),
+            currentExpandedID: expandedID,
+            manuallyCollapsedID: manuallyCollapsedID,
+            inlineLimit: Self.inlineLimit)
+        if expandedID != plan.expandedID {
+            if animated {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    expandedID = plan.expandedID
+                }
+            } else {
+                expandedID = plan.expandedID
+            }
+        }
+        syncActiveSubscriptions(expandedID: plan.expandedID, prewarmID: plan.prewarmID)
+    }
+
+    private func ensureModelStarted(for id: String) {
+        guard models[id] == nil,
+              let conversation = pendingConversations.first(where: { $0.id == id }) else { return }
+        let model = ApprovalSessionModel(store: store, conversation: conversation)
+        model.onAllInteractionsStamped = { [id] _ in
+            handleSessionAllStamped(id)
+        }
+        models[id] = model
+        modelsTask[id] = Task { await model.start() }
+    }
+
+    /// 精确维持至多 2 路活跃订阅（当前展开项 + 最多 1 条预热项），超界或滑出项立即 stop()
+    private func syncActiveSubscriptions(expandedID: String?, prewarmID: String?) {
+        var keep = Set<String>()
+        if let expandedID { keep.insert(expandedID) }
+        if let prewarmID, keep.count < PendingApprovalsCoordinator.maxConcurrentSubscriptions {
+            keep.insert(prewarmID)
+        }
+        for id in Array(models.keys) where !keep.contains(id) {
+            stopModel(id)
+        }
+        if let expandedID {
+            ensureModelStarted(for: expandedID)
+        }
+        if let prewarmID, keep.contains(prewarmID), prewarmID != expandedID {
+            ensureModelStarted(for: prewarmID)
+        }
+    }
+
+    private func stopModel(_ id: String) {
         modelsTask[id]?.cancel()
         modelsTask[id] = nil
         models[id]?.stop()
         models.removeValue(forKey: id)
-    }
-
-    /// 摘要刷新后差量对齐：掉出列表/超上限的展开态收起（订阅不悬挂）
-    private func syncModels() {
-        let wanted = Set(pendingConversations.prefix(Self.inlineLimit).map(\.id))
-        for id in models.keys where !wanted.contains(id) {
-            collapse(id)
-        }
-        if let expanded = expandedID, !wanted.contains(expanded) {
-            collapse(expanded)
-        }
     }
 
     private func teardownModels() {
@@ -569,5 +746,6 @@ struct PendingApprovalsView: View {
         }
         models.removeAll()
         expandedID = nil
+        manuallyCollapsedID = nil
     }
 }

@@ -309,6 +309,12 @@ function parsePendingInteraction(json) {
     pluginScope = payload.scope || json.scope || '';
     pluginAction = payload.action || json.action || '';
   }
+  // U-06 自动决议倒计时元数据（autoResolution: { deadlineAt, visibleAt, snoozedAt }）
+  const auto = (json.autoResolution && typeof json.autoResolution === 'object' ? json.autoResolution : null)
+    || (payload.autoResolution && typeof payload.autoResolution === 'object' ? payload.autoResolution : null);
+  const autoResolveDeadlineAt = auto && Number(auto.deadlineAt) > 0 ? Number(auto.deadlineAt) : null;
+  const autoResolveVisibleAt = auto && Number(auto.visibleAt) > 0 ? Number(auto.visibleAt) : null;
+  const autoResolveSnoozedAt = auto && Number(auto.snoozedAt) > 0 ? Number(auto.snoozedAt) : null;
   return {
     id: id,
     kind: kind,
@@ -328,7 +334,28 @@ function parsePendingInteraction(json) {
     pluginReason: pluginReason,
     pluginScope: pluginScope,
     pluginAction: pluginAction,
+    autoResolveDeadlineAt: autoResolveDeadlineAt,
+    autoResolveVisibleAt: autoResolveVisibleAt,
+    autoResolveSnoozedAt: autoResolveSnoozedAt,
   };
+}
+
+/**
+ * U-06 提问卡头部精确读秒格式（mm:ss）：
+ * - 已暂停（snoozedAt > 0）、无 deadline、尚未进入 visibleAt 窗口或已归零返回 null。
+ */
+function formatAutoResolveCountdown(card, nowMs) {
+  if (!card || card.autoResolveSnoozedAt) return null;
+  const deadline = Number(card.autoResolveDeadlineAt) || 0;
+  if (!deadline) return null;
+  const now = nowMs === undefined ? Date.now() : Number(nowMs);
+  const visibleAt = Number(card.autoResolveVisibleAt) || 0;
+  if (visibleAt > 0 && now < visibleAt) return null;
+  const remainSec = Math.max(0, Math.ceil((deadline - now) / 1000));
+  if (remainSec <= 0) return null;
+  const mm = String(Math.floor(remainSec / 60)).padStart(2, '0');
+  const ss = String(remainSec % 60).padStart(2, '0');
+  return mm + ':' + ss;
 }
 
 /**
@@ -370,4 +397,5 @@ module.exports = {
   parsePendingInteraction: parsePendingInteraction,
   parsePendingInteractions: parsePendingInteractions,
   questionAnswersAnswer: questionAnswersAnswer,
+  formatAutoResolveCountdown: formatAutoResolveCountdown,
 };

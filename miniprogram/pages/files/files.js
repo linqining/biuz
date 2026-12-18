@@ -5,6 +5,7 @@
 // 与 iOS `FileTreeView`。数据面只读（ReadOnlyGate：file 频道默认拒绝直写）。
 const layout = require('../../utils/layout.js');
 const model = require('../../utils/files-model.js');
+const humanError = require('../../utils/human-error.js');
 const store = require('../../utils/files-store.js');
 const rpc = require('../../utils/rpc-serialization.js');
 
@@ -46,7 +47,7 @@ Page({
     this.setData({
       status: state.status,
       workspacePath: state.workspacePath || '',
-      error: state.error || '',
+      error: state.error ? humanError.translateError(state.error).summary : '',
       rows: model.flatten(state.tree, this.data.expanded).map(function (row) {
         return Object.assign({}, row, { sizeText: model.sizeText(row.node) });
       }),

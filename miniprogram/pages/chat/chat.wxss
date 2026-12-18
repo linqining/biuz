@@ -300,14 +300,50 @@
   overflow-y: auto;
 }
 .card__plan-text { font-size: var(--font-sm); color: var(--color-muted); white-space: pre-wrap; }
+/* U-06 提问卡头部精确读秒倒计时（热区 >= 88x72rpx） */
+.card__countdown {
+  min-height: 72rpx;
+  padding: 0 20rpx;
+  margin-bottom: 14rpx;
+  border-radius: var(--radius-sm);
+  background: var(--color-input);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.card__countdown-text { font-size: var(--font-xs); color: var(--color-foreground); }
+.card__countdown-btn {
+  min-width: 88rpx;
+  min-height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-seal);
+}
 .card__error {
   margin-top: 14rpx;
   border: 1rpx solid var(--color-destructive-border);
   background: var(--color-destructive-dim);
   border-radius: var(--radius-sm);
   padding: 10rpx 14rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
 }
-.card__error-text { font-size: var(--font-xs); color: var(--color-destructive); word-break: break-all; }
+.card__error-text { flex: 1; font-size: var(--font-xs); color: var(--color-destructive); word-break: break-all; }
+.card__error-cta {
+  flex: 0 0 auto;
+  min-height: 56rpx;
+  padding: 0 12rpx;
+  display: flex;
+  align-items: center;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-destructive);
+}
 
 /* ---- 朱批盖章（motion-spec：460ms 三段 + 外溢圈 520ms/180ms；落印恒 −2.5°） ---- */
 .stamp {
@@ -397,8 +433,38 @@
 }
 .mention__tab--on { color: var(--color-seal); background: var(--color-seal-dim); }
 
-/* G25 工作流 run 卡（墨线框 + 双档 token，遵循一屏一印克制原则） */
+/* G25 + U-01 工作流 run 区（默认折叠为 64rpx 单行摘要胶囊） */
 .runs { padding: 8rpx 24rpx 0; }
+.runs__summary {
+  min-height: 64rpx;
+  padding: 0 20rpx;
+  margin-bottom: 8rpx;
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  border: 1rpx solid var(--color-border);
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+.runs__summary-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: var(--color-muted);
+}
+.runs__summary-text {
+  flex: 1;
+  font-size: 24rpx;
+  color: var(--color-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.runs__summary-toggle {
+  flex: 0 0 auto;
+  font-size: 22rpx;
+  color: var(--color-muted);
+}
 .run-card {
   background: var(--color-elevated); border-radius: var(--radius-md); padding: 16rpx 20rpx;
   margin-bottom: 8rpx; border: 1rpx solid var(--color-border-strong);

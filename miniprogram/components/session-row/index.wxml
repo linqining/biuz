@@ -7,8 +7,8 @@
   <view class="row__main">
     <view class="row__titleline">
       <text class="row__title">{{row.title}}</text>
-      <!-- G33 行内待批徽标（web TaskInteractionBadge 同构；可暂停=点按冒 snooze 事件） -->
-      <view class="row__badge" wx:if="{{badge}}" catch:tap="onBadgeTap" data-kind="{{badge.kind}}">
+      <!-- U-06：行内待批徽标仅作状态展示，取消 16pt 微型徽标独立点击拦截，确保整行点击 100% 稳定进入会话 -->
+      <view class="row__badge" wx:if="{{badge}}" data-kind="{{badge.kind}}">
         <text class="row__badge-text">{{badge.label}}</text>
       </view>
       <!-- G40 残面：cron/off-peak 图标（web TaskListItem.tsx:759-779 同位——时间前；

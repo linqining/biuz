@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -246,9 +247,49 @@ fun SessionPanelsSection(
         )
     }
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
-        if (activitySummary.visible) {
-            ActivitySummaryRow(
+    var activitySheetOpen by remember { mutableStateOf(false) }
+    var hookSheetOpen by remember { mutableStateOf(false) }
+    val latest = latestFileChanges
+    val hasAnyStripChip = activitySummary.visible || hookInvocationCount > 0 ||
+        available.isNotEmpty() || (latest != null && onOpenChanges != null)
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+        // U-01 单行 32dp 面板胶囊条（全部芯片收束为单行横向滚动条，热区 ≥ 44dp；详情统一走 ModalBottomSheet）
+        if (hasAnyStripChip) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
+                if (activitySummary.visible) {
+                    ActivitySummaryChip(
+                        model = activitySummary,
+                        selected = activitySheetOpen,
+                        onClick = { activitySheetOpen = true },
+                    )
+                }
+                if (hookInvocationCount > 0) {
+                    HookDetailsChip(
+                        hooks = hooksThisTurn,
+                        selected = hookSheetOpen,
+                        onClick = { hookSheetOpen = true },
+                    )
+                }
+                available.forEach { kind ->
+                    PanelChip(
+                        kind = kind,
+                        selected = expanded == kind,
+                        badge = panelBadgeText(kind, goal, plan, runs, works, subagents),
+                        onClick = { onExpandedChange(if (expanded == kind) null else kind) },
+                    )
+                }
+                if (latest != null && onOpenChanges != null) {
+                    LatestChangesCapsule(changes = latest, onClick = onOpenChanges)
+                }
+            }
+        }
+        if (activitySheetOpen && activitySummary.visible) {
+            ActivitySummaryBottomSheet(
                 model = activitySummary,
                 directory = subagentDirectory,
                 directoryFailed = directoryFailure,
@@ -258,34 +299,16 @@ fun SessionPanelsSection(
                     val cursor = subagentDirectory?.nextCursor
                     if (cursor != null) scope.launch { viewModel.loadSubagentDirectory(cursor) }
                 },
+                onDismiss = { activitySheetOpen = false },
             )
         }
-        // 本轮 Hook 详情入口（web ConversationHookDetailsAction 同构）：hookInvocation
-        // 行不进消息流，只在此汇总。没有 Hook 的轮不渲染任何占位。
-        hookInvocationCount.takeIf { it > 0 }?.let { count ->
-            HookDetailsRow(hooks = hooksThisTurn)
+        if (hookSheetOpen && hookInvocationCount > 0) {
+            HookDetailsBottomSheet(
+                hooks = hooksThisTurn,
+                onDismiss = { hookSheetOpen = false },
+            )
         }
-        // chips 行（默认收起态全部可见面；每 chip 附紧凑进度徽标 + latestFileChanges 胶囊）
-        val latest = latestFileChanges
-        if (available.isNotEmpty() || latest != null) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                available.forEach { kind ->
-                    PanelChip(
-                        kind = kind,
-                        selected = expanded == kind,
-                        badge = panelBadgeText(kind, goal, plan, runs, works, subagents),
-                        onClick = { onExpandedChange(if (expanded == kind) null else kind) },
-                    )
-                }
-                if (latest != null) {
-                    LatestChangesCapsule(changes = latest, onClick = onOpenChanges)
-                }
-            }
-        }
-        // 展开面板改为半屏 BottomSheet 承载（Batch 3：chips 常驻顶部占最小高，详情不挤压消息阅读区）
+        // 展开面板改为半屏 BottomSheet 承载（chips 常驻顶部占最小高，详情不挤压消息阅读区）
         val kind = expanded
         if (kind != null && kind in available) {
             ModalBottomSheet(
@@ -416,30 +439,38 @@ fun SessionPanelsSection(
  * blocked 不算一次执行）。整行在无执行时不出（调用方已按 hookCount>0 门控）。
  */
 @Composable
-private fun HookDetailsRow(hooks: List<cn.biuz.android.protocol.HookInvocationInfo>) {
-    var expanded by remember { mutableStateOf(false) }
-    // 汇总执行明细（按 hookIndex 升序；只取 didExecute）
-    val items = remember(hooks) {
-        hooks.flatMap { hook ->
-            hook.executions
-                .filter { it.didExecute }
-                .sortedBy { it.hookIndex }
-                .map { it to hook.hookEventName }
-        }
+private fun HookDetailsChip(
+    hooks: List<cn.biuz.android.protocol.HookInvocationInfo>,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val executedCount = remember(hooks) {
+        hooks.sumOf { hook -> hook.executions.count { it.didExecute } }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
-        val hookInteraction = remember { MutableInteractionSource() }
+    val hookInteraction = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+            .pressableScale(hookInteraction)
+            .clickable(interactionSource = hookInteraction, indication = null, onClick = onClick)
+            .testTag("05-hook-details-trigger"),
+    ) {
         Row(
             modifier = Modifier
-                .pressableScale(hookInteraction)
+                .height(32.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(BiuZBgCard)
-                .border(1.dp, BiuZBorder, RoundedCornerShape(999.dp))
-                .clickable(interactionSource = hookInteraction, indication = null) { expanded = !expanded }
-                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                .testTag("05-hook-details-trigger"),
+                .background(
+                    if (selected) BiuZAccentDim.copy(alpha = BiuZAccentDim.alpha * BiuZAlpha.half) else BiuZBgCard,
+                )
+                .border(
+                    1.dp,
+                    if (selected) BiuZAccent.copy(alpha = BiuZAlpha.half) else BiuZBorder,
+                    RoundedCornerShape(999.dp),
+                )
+                .padding(horizontal = BiuZSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Anchor,
@@ -453,7 +484,7 @@ private fun HookDetailsRow(hooks: List<cn.biuz.android.protocol.HookInvocationIn
                 color = BiuZText2,
             )
             Text(
-                text = "${items.size}",
+                text = "$executedCount",
                 style = TextStyle(
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
@@ -461,17 +492,63 @@ private fun HookDetailsRow(hooks: List<cn.biuz.android.protocol.HookInvocationIn
                 ),
                 color = BiuZText3,
             )
-            Text(text = if (expanded) "▴" else "▾", fontSize = 10.sp, color = BiuZText3)
         }
-        if (expanded) {
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HookDetailsBottomSheet(
+    hooks: List<cn.biuz.android.protocol.HookInvocationInfo>,
+    onDismiss: () -> Unit,
+) {
+    val items = remember(hooks) {
+        hooks.flatMap { hook ->
+            hook.executions
+                .filter { it.didExecute }
+                .sortedBy { it.hookIndex }
+                .map { it to hook.hookEventName }
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = BiuZBgElevated,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = BiuZSpacing.lg)
+                .padding(bottom = BiuZSpacing.xl)
+                .testTag("05-hook-details-content"),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.hook_sheet_title),
+                    style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    color = BiuZText,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable(onClick = onDismiss),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        color = BiuZText2,
+                    )
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(BiuZRadius.small)
-                    .background(BiuZBgCard)
-                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                    .testTag("05-hook-details-content"),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .heightIn(max = PANEL_BODY_MAX_HEIGHT)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
             ) {
                 items.forEach { (exec, eventName) ->
                     Row(
@@ -593,16 +670,11 @@ private fun hookStatusLabel(status: String): String = when (status) {
  *   [ActivitySummaryModel.hasSubagentDirectory] 恒 false（`hasDirectoryTargets=false`）。
  */
 @Composable
-private fun ActivitySummaryRow(
+private fun ActivitySummaryChip(
     model: ActivitySummaryModel,
-    directory: cn.biuz.android.protocol.SessionSubagentDirectory? = null,
-    directoryFailed: Boolean = false,
-    directoryFailureText: String? = null,
-    onLoadDirectory: (() -> Unit)? = null,
-    onLoadMore: (() -> Unit)? = null,
+    selected: Boolean,
+    onClick: () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    var directoryOpen by remember { mutableStateOf(false) }
     val label = stringResource(
         when {
             model.isRunningAny -> R.string.activity_running
@@ -611,30 +683,37 @@ private fun ActivitySummaryRow(
             else -> R.string.activity_completed
         },
     )
-    // 结果色（web：completed 成功色 / failed 破坏色 / stopped 中性色；运行中另用强调色转圈）
     val accentColor = when {
         model.isRunningAny -> BiuZAccent
         model.result == ActivityResult.Failed -> BiuZRed
         model.result == ActivityResult.Stopped -> BiuZText3
         else -> BiuZGreen
     }
-    Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
-        val summaryInteraction = remember { MutableInteractionSource() }
+    val summaryInteraction = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+            .pressableScale(summaryInteraction)
+            .clickable(interactionSource = summaryInteraction, indication = null, onClick = onClick)
+            .testTag("05-activity-summary"),
+    ) {
         Row(
             modifier = Modifier
-                .pressableScale(summaryInteraction)
+                .height(32.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(BiuZBgCard)
-                .border(1.dp, BiuZBorder, RoundedCornerShape(999.dp))
-                .clickable(interactionSource = summaryInteraction, indication = null) { expanded = !expanded }
-                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                .testTag("05-activity-summary"),
+                .background(
+                    if (selected) BiuZAccentDim.copy(alpha = BiuZAccentDim.alpha * BiuZAlpha.half) else BiuZBgCard,
+                )
+                .border(
+                    1.dp,
+                    if (selected) BiuZAccent.copy(alpha = BiuZAlpha.half) else BiuZBorder,
+                    RoundedCornerShape(999.dp),
+                )
+                .padding(horizontal = BiuZSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            // 头像组（web `activityAvatars` 叠图同构）：最多 3 枚 agent 面孔，
-            // 后一枚整体压在前一枚上（web `-space-x-1.5` + `zIndex: index+1`），
-            // 各带结果徽标点。无头像时退回状态点/转圈。
             if (model.avatarSubagents.isNotEmpty()) {
                 Row {
                     model.avatarSubagents.take(3).forEachIndexed { index, avatar ->
@@ -642,9 +721,6 @@ private fun ActivitySummaryRow(
                             modifier = Modifier
                                 .offset(x = (-4 * index).dp)
                                 .size(14.dp)
-                                // 中性底 + 墨字（印系：头像不该用状态色铺底——那会变成「绿团」，
-                                // web 的 WorkflowAgentFace 也是「面孔 + 结果徽标点」两件事分开）。
-                                // 状态只由下面的徽标点承载。
                                 .background(BiuZBgInput, CircleShape)
                                 .border(1.dp, BiuZBgCard, CircleShape),
                             contentAlignment = Alignment.Center,
@@ -654,7 +730,6 @@ private fun ActivitySummaryRow(
                                 style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                                 color = BiuZText2,
                             )
-                            // 结果徽标点（左下角，web AgentResultBadge 同位；parked 显示橙色点）
                             if (avatar.parked) {
                                 Box(
                                     modifier = Modifier
@@ -696,7 +771,6 @@ private fun ActivitySummaryRow(
                 style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                 color = if (model.isRunningAny) BiuZAccent else BiuZText2,
             )
-            // 计数：null = 完整历史读失败（显示「若干」而非 0，web count===null 同义）
             val countText = when {
                 model.count == null -> stringResource(R.string.activity_completed_unknown)
                 model.count == 0 && !model.isRunningAny -> null
@@ -724,18 +798,60 @@ private fun ActivitySummaryRow(
                     color = BiuZRed,
                 )
             }
-            if (model.ended.isNotEmpty() || model.running.isNotEmpty()) {
-                Text(text = if (expanded) "▴" else "▾", fontSize = 10.sp, color = BiuZText3)
-            }
         }
-        if (expanded) {
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActivitySummaryBottomSheet(
+    model: ActivitySummaryModel,
+    directory: cn.biuz.android.protocol.SessionSubagentDirectory? = null,
+    directoryFailed: Boolean = false,
+    directoryFailureText: String? = null,
+    onLoadDirectory: (() -> Unit)? = null,
+    onLoadMore: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    var directoryOpen by remember { mutableStateOf(false) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = BiuZBgElevated,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = BiuZSpacing.lg)
+                .padding(bottom = BiuZSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.activity_sheet_title),
+                    style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    color = BiuZText,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable(onClick = onDismiss),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        color = BiuZText2,
+                    )
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(BiuZRadius.small)
-                    .background(BiuZBgCard)
-                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                    .heightIn(max = PANEL_BODY_MAX_HEIGHT)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
             ) {
                 model.running.forEach { item ->
                     ActivityDetailLine(
@@ -753,133 +869,141 @@ private fun ActivitySummaryRow(
                         summary = item.summary,
                     )
                 }
-            }
-        }
-        // 子代理目录入口（web EndedDirectoryRow「子代理目录 · N」同构）：
-        // 点开按需拉 `session/subagents`；拉到后展开历史清单 + 「加载更多」。
-        if (model.hasSubagentDirectory && onLoadDirectory != null) {
-            val dirInteraction = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pressableScale(dirInteraction)
-                    .clip(BiuZRadius.small)
-                    .clickable(interactionSource = dirInteraction, indication = null) {
-                        directoryOpen = !directoryOpen
-                        if (directoryOpen && directory == null) onLoadDirectory()
-                    }
-                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                    .testTag("05-activity-subagent-directory"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(text = "⌗", fontSize = 10.sp, color = BiuZText3)
-                Text(
-                    text = stringResource(R.string.activity_directory_subagents),
-                    style = TextStyle(fontSize = 11.sp),
-                    color = BiuZText2,
-                )
-                Text(
-                    text = "${model.subagentDirectoryCount}",
-                    style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
-                    color = BiuZText3,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(text = if (directoryOpen) "▴" else "▸", fontSize = 10.sp, color = BiuZText3)
-            }
-            if (directoryOpen) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(BiuZRadius.small)
-                        .background(BiuZBgCard)
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                        .testTag("05-activity-subagent-directory-content"),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    if (directory == null && directoryFailed) {
-                        // 失败如实上屏 + 重试（不得停在「正在加载…」，AGENTS §5-12）
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.activity_directory_failed),
-                                style = TextStyle(fontSize = 11.sp),
-                                color = BiuZOrange,
-                            )
-                            directoryFailureText?.take(40)?.let { reason ->
-                                Text(
-                                    text = reason,
-                                    style = TextStyle(fontSize = 10.sp),
-                                    color = BiuZText3,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
+                if (model.hasSubagentDirectory && onLoadDirectory != null) {
+                    val dirInteraction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .sizeIn(minHeight = 44.dp)
+                            .pressableScale(dirInteraction)
+                            .clip(BiuZRadius.small)
+                            .clickable(interactionSource = dirInteraction, indication = null) {
+                                directoryOpen = !directoryOpen
+                                if (directoryOpen && directory == null) onLoadDirectory()
                             }
-                            Text(
-                                text = stringResource(R.string.activity_directory_retry),
-                                style = TextStyle(fontSize = 11.sp),
-                                color = BiuZAccent,
-                                modifier = Modifier
-                                    .clickable { onLoadDirectory?.invoke() }
-                                    .testTag("05-activity-subagent-directory-retry"),
-                            )
-                        }
-                    } else if (directory == null) {
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                            .testTag("05-activity-subagent-directory"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(text = "⌗", fontSize = 10.sp, color = BiuZText3)
                         Text(
-                            text = stringResource(R.string.activity_directory_loading),
+                            text = stringResource(R.string.activity_directory_subagents),
                             style = TextStyle(fontSize = 11.sp),
+                            color = BiuZText2,
+                        )
+                        Text(
+                            text = "${model.subagentDirectoryCount}",
+                            style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                             color = BiuZText3,
                         )
-                    } else {
-                        directory.items.forEach { item ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(text = "⌗", fontSize = 10.sp, color = BiuZText3)
+                        Spacer(Modifier.weight(1f))
+                        Text(text = if (directoryOpen) "▴" else "▸", fontSize = 10.sp, color = BiuZText3)
+                    }
+                    if (directoryOpen) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgCard)
+                                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                                .testTag("05-activity-subagent-directory-content"),
+                            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xxs),
+                        ) {
+                            if (directory == null && directoryFailed) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.activity_directory_failed),
+                                        style = TextStyle(fontSize = 11.sp),
+                                        color = BiuZOrange,
+                                    )
+                                    directoryFailureText?.take(40)?.let { reason ->
+                                        Text(
+                                            text = reason,
+                                            style = TextStyle(fontSize = 10.sp),
+                                            color = BiuZText3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                                            .clickable { onLoadDirectory() }
+                                            .testTag("05-activity-subagent-directory-retry"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.activity_directory_retry),
+                                            style = TextStyle(fontSize = 11.sp),
+                                            color = BiuZAccent,
+                                        )
+                                    }
+                                }
+                            } else if (directory == null) {
                                 Text(
-                                    text = item.title.ifEmpty { item.subagentType },
+                                    text = stringResource(R.string.activity_directory_loading),
                                     style = TextStyle(fontSize = 11.sp),
-                                    color = BiuZText2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
+                                    color = BiuZText3,
                                 )
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    text = directoryStatusLabel(item.status),
-                                    style = TextStyle(fontSize = 10.sp),
-                                    color = when (item.status) {
-                                        "success" -> BiuZGreen
-                                        "failed" -> BiuZRed
-                                        "lost" -> BiuZOrange
-                                        else -> BiuZText3
-                                    },
-                                )
+                            } else {
+                                directory.items.forEach { item ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(text = "⌗", fontSize = 10.sp, color = BiuZText3)
+                                        Text(
+                                            text = item.title.ifEmpty { item.subagentType },
+                                            style = TextStyle(fontSize = 11.sp),
+                                            color = BiuZText2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            text = directoryStatusLabel(item.status),
+                                            style = TextStyle(fontSize = 10.sp),
+                                            color = when (item.status) {
+                                                "success" -> BiuZGreen
+                                                "failed" -> BiuZRed
+                                                "lost" -> BiuZOrange
+                                                else -> BiuZText3
+                                            },
+                                        )
+                                    }
+                                }
+                                val next = directory.nextCursor
+                                if (next != null && onLoadMore != null) {
+                                    Box(
+                                        contentAlignment = Alignment.CenterStart,
+                                        modifier = Modifier
+                                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                                            .clickable { onLoadMore() }
+                                            .padding(vertical = BiuZSpacing.xxs)
+                                            .testTag("05-activity-subagent-directory-more"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.activity_directory_more),
+                                            style = TextStyle(fontSize = 11.sp),
+                                            color = BiuZAccent,
+                                        )
+                                    }
+                                }
+                                if (directory.items.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.activity_directory_empty),
+                                        style = TextStyle(fontSize = 11.sp),
+                                        color = BiuZText3,
+                                    )
+                                }
                             }
-                        }
-                        val next = directory.nextCursor
-                        if (next != null && onLoadMore != null) {
-                            Text(
-                                text = stringResource(R.string.activity_directory_more),
-                                style = TextStyle(fontSize = 11.sp),
-                                color = BiuZAccent,
-                                modifier = Modifier
-                                    .clickable { onLoadMore() }
-                                    .padding(vertical = BiuZSpacing.xxs)
-                                    .testTag("05-activity-subagent-directory-more"),
-                            )
-                        }
-                        if (directory.items.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.activity_directory_empty),
-                                style = TextStyle(fontSize = 11.sp),
-                                color = BiuZText3,
-                            )
                         }
                     }
                 }
@@ -968,52 +1092,59 @@ private fun PanelChip(
     onClick: () -> Unit,
 ) {
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Row(
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
             .pressableScale(interaction)
-            .clip(RoundedCornerShape(999.dp))
-            // 选中底 = accentDim(10%) × 50% ≈ 5% 墨（iOS SessionPanelsView.swift:196
-            // `accentDim.opacity(0.55)` 同义）。`copy(alpha=)` 是赋值不是相乘，写成 half 会
-            // 直接变 50% 墨——墨字压中灰底，实测对比 ≈1.9:1（WCAG 不过）。
-            .background(
-                if (selected) {
-                    BiuZAccentDim.copy(alpha = BiuZAccentDim.alpha * BiuZAlpha.half)
-                } else {
-                    BiuZBgCard
-                },
-            )
-            .border(
-                1.dp,
-                if (selected) BiuZAccent.copy(alpha = BiuZAlpha.half) else BiuZBorder,
-                RoundedCornerShape(999.dp),
-            )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
             .testTag("05-panel-chip-${kind.name.lowercase()}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(
-            imageVector = kind.icon,
-            contentDescription = null,
-            tint = if (selected) BiuZAccent else BiuZSeal,
-            modifier = Modifier.size(12.dp),
-        )
-        Text(
-            text = stringResource(kind.labelRes),
-            style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-            color = if (selected) BiuZAccent else BiuZText2,
-        )
-        badge?.let {
-            Text(
-                text = it,
-                style = TextStyle(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                ),
-                color = if (selected) BiuZAccent else BiuZText3,
+        Row(
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(999.dp))
+                // 选中底 = accentDim(10%) × 50% ≈ 5% 墨（iOS SessionPanelsView.swift:196
+                // `accentDim.opacity(0.55)` 同义）。`copy(alpha=)` 是赋值不是相乘，写成 half 会
+                // 直接变 50% 墨——墨字压中灰底，实测对比 ≈1.9:1（WCAG 不过）。
+                .background(
+                    if (selected) {
+                        BiuZAccentDim.copy(alpha = BiuZAccentDim.alpha * BiuZAlpha.half)
+                    } else {
+                        BiuZBgCard
+                    },
+                )
+                .border(
+                    1.dp,
+                    if (selected) BiuZAccent.copy(alpha = BiuZAlpha.half) else BiuZBorder,
+                    RoundedCornerShape(999.dp),
+                )
+                .padding(horizontal = BiuZSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = kind.icon,
+                contentDescription = null,
+                tint = if (selected) BiuZAccent else BiuZSeal,
+                modifier = Modifier.size(12.dp),
             )
+            Text(
+                text = stringResource(kind.labelRes),
+                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                color = if (selected) BiuZAccent else BiuZText2,
+            )
+            badge?.let {
+                Text(
+                    text = it,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    color = if (selected) BiuZAccent else BiuZText3,
+                )
+            }
         }
     }
 }

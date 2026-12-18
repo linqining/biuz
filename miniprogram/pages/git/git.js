@@ -5,6 +5,7 @@
 // 写面（stage/unstage）需连接层，未接入时如实提示。
 const layout = require('../../utils/layout.js');
 const model = require('../../utils/diff-model.js');
+const humanError = require('../../utils/human-error.js');
 const store = require('../../utils/diff-store.js');
 
 Page({
@@ -43,7 +44,7 @@ Page({
       status: state.status,
       sections: sections,
       totals: model.totals(state.files),
-      error: state.error || '',
+      error: state.error ? humanError.translateError(state.error).summary : '',
     });
   },
 

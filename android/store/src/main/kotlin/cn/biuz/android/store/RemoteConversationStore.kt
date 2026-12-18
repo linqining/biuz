@@ -987,6 +987,10 @@ class RemoteConversationStore(
     ): WorkflowRunSavedRef? =
         savedWorkflowForRunImpl(conversationId, runId)
 
+    /** P-10：拉取已保存工作流清单（zcode-agent.listSavedWorkflows 只读）。 */
+    override suspend fun savedWorkflows(conversationId: String?): List<SavedWorkflowSummary> =
+        savedWorkflowsImpl(conversationId)
+
     /** G25：从 run 保存工作流（targetExists 返回后由 UI 确认覆盖再重发 overwrite=true） */
     override suspend fun saveWorkflowRun(
         conversationId: String,

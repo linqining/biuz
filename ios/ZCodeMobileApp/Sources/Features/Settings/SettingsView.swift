@@ -38,7 +38,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: T.sp4) {
-                userCard
+                userAccountCard
                 serverAccountGroup
                 settingGroups
                 // 关于区 · 桌面宿主（P3-11B system.info；连接态呈现，含失败态文案）
@@ -80,8 +80,11 @@ struct SettingsView: View {
             }
             .padding(.horizontal, T.sp4)
             .padding(.top, T.sp2)
-            // 关于区宿主信息随连接态重拉（连接成功/断开均刷新呈现）
-            .task(id: session.isConnected) { await loadDesktopHostInfo() }
+            // 关于区宿主信息与流内开关随连接态重拉（连接成功/断开均刷新呈现，消除本地与远端脑裂）
+            .task(id: session.isConnected) {
+                await loadDesktopHostInfo()
+                await syncRemoteStreamSettingsIfConnected()
+            }
             .task { await refreshNotificationAuthorization() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
@@ -122,18 +125,14 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 服务器与账户分组（插于用户卡后第一组）
+    // MARK: 设备连接分组（P-09：账户行并入顶部用户卡，本组专注电脑配对与连接）
 
     @ViewBuilder
     private var serverAccountGroup: some View {
         let server = session.savedServer
         VStack(alignment: .leading, spacing: T.sp2) {
             HStack(spacing: 8) {
-                // 2026-11-25 UIUX 审查 H1：原「设备与配对 / 服务器 / 账户」三入口散落
-                // 两组且语义重叠 → 合并为「电脑与账户」一组：设备与配对=用户视角的
-                // 电脑入口（列表/切换/在线态），服务器行=技术诊断（dev-gate），
-                // 账户=登录态。一台电脑只经一行进入。
-                Text("电脑与账户")
+                Text("设备连接")
                     .font(T.font(12, .semibold))
                     .foregroundColor(T.text3)
                     .padding(.leading, 2)
@@ -151,8 +150,7 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("12-row-pairing")
                 Divider().overlay(T.border)
-                // 服务器详情 = 地址/令牌/传输诊断页（R5 口径：技术面收开发者模式；
-                // 普通用户的电脑入口是上面的「设备与配对」）
+                // 服务器详情 & 访问令牌 = 技术诊断面（收进开发者模式）
                 if settings.effectiveDeveloperMode, let server {
                     Button {
                         navigateTo(.serverDetail)
@@ -160,69 +158,48 @@ struct SettingsView: View {
                         sessionRow(
                             icon: "laptopcomputer.and.iphone",
                             title: "服务器",
-                            // R5 去技术化：副行只留电脑名（地址/传输细节在开发者模式
-                            // 服务器详情页）；服务器详情入口随行保留（普通用户可进、
-                            // 页内技术字段本就偏诊断）
                             subtitle: server.name ?? server.displayName,
                             online: true,
                             value: session.isConnected ? "已连接" : "已保存")
                     }
                     .accessibilityIdentifier("l4-row-server")
                     Divider().overlay(T.border)
-                    // R5（2026-11-25）：「访问令牌」行（掩码 token / --no-token /
-                    // Keychain 字样）收进开发者模式——令牌更新主路径 = 重新扫码
-                    if settings.effectiveDeveloperMode {
-                        Button {
-                            if let onClose {
-                                onClose()
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 450_000_000)
-                                    session.requestConnectFlow(editTokenOnly: true)
-                                }
-                            } else {
+                    Button {
+                        if let onClose {
+                            onClose()
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 450_000_000)
                                 session.requestConnectFlow(editTokenOnly: true)
                             }
-                        } label: {
-                            sessionRow(
-                                icon: "key",
-                                title: "访问令牌",
-                                subtitle: server.token.isEmpty
-                                    ? "免鉴权（--no-token）· Keychain"
-                                    : "Keychain · \(OAuthCredentialStore.mask(server.token))",
-                                online: nil,
-                                value: "更新")
+                        } else {
+                            session.requestConnectFlow(editTokenOnly: true)
                         }
-                        .accessibilityIdentifier("l4-row-token")
-                        Divider().overlay(T.border)
+                    } label: {
+                        sessionRow(
+                            icon: "key",
+                            title: "访问令牌",
+                            subtitle: server.token.isEmpty
+                                ? "免鉴权（--no-token）· Keychain"
+                                : "Keychain · \(OAuthCredentialStore.mask(server.token))",
+                            online: nil,
+                            value: "更新")
                     }
+                    .accessibilityIdentifier("l4-row-token")
+                    Divider().overlay(T.border)
                 }
-                Button {
-                    navigateTo(.serverAccount)
-                } label: {
-                    sessionRow(
-                        icon: "person",
-                        title: "账户",
-                        subtitle: session.oauthUserInfo.map { "Coding Plan · \($0.displayName)" }
-                            ?? "连接桌面端无需登录",
-                        online: nil,
-                        value: accountValue)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("l4-row-account")
-                Divider().overlay(T.border)
                 Button {
                     if let onClose {
-                        // 未配对根页（connectRoot）齿轮打开的设置 sheet：收起即回到 ConnectHomeView，
-                        // 避免 sheet 收起动画期同步弹 fullScreenCover 触发 UIKit 模态竞争
                         onClose()
                     } else {
                         session.requestConnectFlow(editTokenOnly: false)
                     }
                 } label: {
                     sessionRow(
-                        icon: "plus",
+                        icon: "qrcode.viewfinder",
                         title: "添加服务器",
-                        subtitle: String(localized: "扫码 / 剪贴板 / 手动输入"),
+                        subtitle: settings.effectiveDeveloperMode
+                            ? String(localized: "扫码 / 剪贴板 / 手动输入")
+                            : String(localized: "扫描电脑端二维码配对"),
                         online: nil,
                         value: nil)
                 }
@@ -339,7 +316,39 @@ struct SettingsView: View {
         return String(localized: "额度未获取 · 连接后自动刷新")
     }
 
-    private var userCard: some View {
+    /// P-09：用户卡与账户管理合一（消除顶部用户卡与原「电脑与账户 → 账户」双处重复，同时完整保留 12-usercard 与 l4-row-account 独立无障碍锚点）
+    private var userAccountCard: some View {
+        VStack(spacing: 0) {
+            userCardContent
+                .padding(T.sp4)
+                .accessibilityIdentifier("12-usercard")
+            Divider().overlay(T.border)
+            Button {
+                navigateTo(.serverAccount)
+            } label: {
+                sessionRow(
+                    icon: "person",
+                    title: "账户",
+                    subtitle: session.oauthUserInfo.map { "Coding Plan · \($0.displayName)" }
+                        ?? String(localized: "连接桌面端无需登录"),
+                    online: nil,
+                    value: accountValue)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("l4-row-account")
+        }
+        .background(T.bgCard)
+        .clipShape(RoundedRectangle(cornerRadius: T.rL))
+        .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
+        .task(id: session.isConnected) {
+            if session.isConnected {
+                await session.refreshCodingPlanUsage()
+                session.refreshDesktopReadonlyInfoInBackground()
+            }
+        }
+    }
+
+    private var userCardContent: some View {
         VStack(alignment: .leading, spacing: T.sp3) {
             HStack(spacing: T.sp3) {
                 AgentAvatar(size: 56)
@@ -373,7 +382,6 @@ struct SettingsView: View {
                 Spacer()
             }
             VStack(alignment: .leading, spacing: 5) {
-                // H10：无真实数据时进度条与百分比整块不渲染（仅明细行走诚实文案）
                 if hasRealUsage {
                     HStack {
                         Text("剩余额度")
@@ -391,20 +399,30 @@ struct SettingsView: View {
                     .foregroundColor(T.text3)
             }
         }
-        .card(padding: T.sp4)
-        .accessibilityIdentifier("12-usercard")
-        .task(id: session.isConnected) {
-            if session.isConnected {
-                await session.refreshCodingPlanUsage()
-                session.refreshDesktopReadonlyInfoInBackground()
-            }
-        }
     }
 
     // MARK: - 分组
 
     /// 关于区 · 桌面宿主信息（system 频道 info 无参只读；web 消费点 e.homedir/e.platform
     /// ——bundle 逆向 DirectoryBrowser/终端初始化两处同键）。失败如实呈「未获取」。
+    /// P-09：连接桌面端时同步拉取 `messageStreamShowReasoning` 与 `messageStreamShowTodos`，
+    /// 将本地偏好与远端 `setting` 统一到同一真值源（消除 3 处重复开关脑裂）
+    private func syncRemoteStreamSettingsIfConnected() async {
+        guard case .connected = session.mode, session.connection.isActive else { return }
+        guard let result = try? await session.connection.call("setting", "get", .json(.object([:]))) else { return }
+        let dict = result.jsonValue?["settings"]?.objectValue
+            ?? result.jsonValue?["values"]?.objectValue
+            ?? result.jsonValue?.objectValue ?? [:]
+        let remoteReasoning = dict["messageStreamShowReasoning"]?.boolValue
+        let remoteTodos = dict["messageStreamShowTodos"]?.boolValue
+        if remoteReasoning != nil || remoteTodos != nil {
+            settings.update {
+                if let remoteReasoning { $0.showThinkingProcess = remoteReasoning }
+                if let remoteTodos { $0.showTodosInStream = remoteTodos }
+            }
+        }
+    }
+
     private func loadDesktopHostInfo() async {
         let connection = session.connection
         guard connection.isActive else {
@@ -464,20 +482,11 @@ struct SettingsView: View {
 
     private var settingGroups: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
-            // 2026-11-25 UIUX 审查 H1：原「设备与远控」组撤销——设备与配对上移进
-            // 「电脑与账户」；IM Bot 属扩展能力，独立成组
-            group("扩展") {
-                navRow(route: .bots, icon: "app.badge.filled", title: "IM Bot",
-                       subtitle: "微信 / 飞书 / Telegram 通道 · 桌面端托管",
-                       value: nil, identifier: "12-row-bot")
-            }
             group("基础设置") {
                 navRow(route: .model, icon: "cpu", title: "模型设置",
                        subtitle: nil, value: settings.value.model, identifier: "12-row-model")
                 navRow(route: .appearance, icon: "circle.lefthalf.filled", title: "外观",
                        subtitle: nil, value: settings.value.appearance.label, identifier: "12-row-appearance")
-                navRow(route: .diagnostics, icon: "stethoscope", title: "诊断与日志",
-                       subtitle: "导出连接日志用于问题反馈", value: nil, identifier: "12-row-diagnostics")
                 navRow(route: .language, icon: "globe", title: "语言",
                        subtitle: nil, value: settings.value.language, identifier: "12-row-language")
                 toggleRow(icon: "bell", title: "通知", subtitle: "任务完成 / 待审批 / 失败本地推送",
@@ -486,7 +495,6 @@ struct SettingsView: View {
                             set: { newValue in
                                 settings.update { $0.notificationsEnabled = newValue }
                                 if newValue {
-                                    // 显式打开才请求系统授权（冷启动静默镜像，防授权框干扰）
                                     Task {
                                         await NotificationService.shared.requestEnable()
                                         await refreshNotificationAuthorization()
@@ -522,16 +530,23 @@ struct SettingsView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("12-notify-denied-banner")
                 }
-                toggleRow(icon: "brain", title: "显示思考过程", subtitle: "关闭时会话页每轮只保留首条思考",
+                // P-09：流内思考过程与待办卡唯一入口（本地 AppSettings 与连接态桌面 setting.update 同步双写）
+                toggleRow(icon: "brain", title: "显示思考过程", subtitle: "关闭时会话页每轮只保留首条思考（已连接时同步桌面端）",
                           isOn: Binding(
                             get: { settings.value.showThinkingProcess },
                             set: { newValue in
                                 settings.update { $0.showThinkingProcess = newValue }
+                                if case .connected = session.mode {
+                                    let connection = session.connection
+                                    Task {
+                                        _ = try? await connection.call(
+                                            "setting", "update",
+                                            .json(.object(["messageStreamShowReasoning": .bool(newValue)])))
+                                    }
+                                }
                             }),
                           identifier: "12-row-thinking")
-                // G7 / U4：消息流内待办卡开关（web messageStreamShowTodos 默认关；
-                // 连接态同步写入桌面 setting.update 消除本地/桌面脑裂）
-                toggleRow(icon: "list.checklist", title: "消息流显示待办卡", subtitle: "开启后 TodoWrite 工具卡在会话流内展开",
+                toggleRow(icon: "list.checklist", title: "消息流显示待办卡", subtitle: "开启后 TodoWrite 工具卡在会话流内展开（已连接时同步桌面端）",
                           isOn: Binding(
                             get: { settings.value.showTodosInStream },
                             set: { newValue in
@@ -548,26 +563,18 @@ struct SettingsView: View {
                           identifier: "12-row-stream-todos")
             }
             group("数据与统计") {
-                // H9（U-2）：假值三目（12.4M tokens/128 条等演示串）永久移除——
-                // 恒用「连接后同步…」引导文案，value 恒 nil
                 navRow(route: .usage, icon: "chart.bar", title: "用量统计",
                        subtitle: String(localized: "连接后同步桌面用量"),
                        value: nil, identifier: "12-row-usage")
                 navRow(route: .memory, icon: "brain", title: "记忆",
                        subtitle: String(localized: "连接后同步桌面记忆"),
                        value: nil, identifier: "12-row-memory")
-                // 018 项目管理（web「项目排在归档管理之前」同位；readTree 只读第一波）
                 navRow(route: .projects, icon: "folder", title: "项目",
                        subtitle: String(localized: "侧栏项目与已移除项目（只读）"),
                        value: nil, identifier: "18-row-projects")
             }
             group("Agent 能力") {
-                // 027 个性化：无交互仅指引页收拢为行内说明（Batch 3 减少空壳推页）
-                inlineInfoRow(
-                    icon: "person.text.rectangle",
-                    title: "个性化",
-                    subtitle: "个性化指令仅支持在本地桌面端设置，请前往本地桌面端的「个性化」设置。",
-                    identifier: "27-row-personalization")
+                // P-09：空壳不可点「个性化」行已移除；钩子/自动归档与存储清理/IM Bot/诊断日志收归开发者模式
                 navRow(route: .skills, icon: "wand.and.stars", title: "技能",
                        subtitle: String(localized: "连接后同步桌面技能"),
                        value: nil, identifier: "12-row-skills")
@@ -581,41 +588,31 @@ struct SettingsView: View {
                        subtitle: nil, value: nil, badge: "New", identifier: "12-row-plugins")
                 navRow(route: .automation, icon: "clock.badge.checkmark", title: "自动化",
                        subtitle: "定时任务与触发器", value: nil, badge: "Beta", identifier: "12-row-automation")
-                // 024 钩子（web Agent 能力组同位；hooks.loadHooks 只读清单）
-                navRow(route: .hooks, icon: "anchor", title: "钩子",
-                       subtitle: String(localized: "任务生命周期钩子（只读）"),
-                       value: nil, identifier: "24-row-hooks")
-                // P2 批次只读页入口（G-022/G-024/G-025；写面均维持拦截）
                 navRow(route: .savedWorkflows, icon: "flowchart.fill", title: String(localized: "工作流库"),
                        subtitle: String(localized: "已保存工作流与最近运行"), value: nil, identifier: "12-row-workflows")
                 navRow(route: .offPeakTasks, icon: "moon.stars", title: "错峰任务",
                        subtitle: String(localized: "低峰期排队的后台任务"), value: nil, identifier: "12-row-offpeak")
-                // HIDDEN(对齐修复): 反馈工单入口隐藏（feedback.list 双重未取证：web feedbackService 仅
-                // create/comment/upload 族无 list，app 侧形状亦未探针——审查报告 §五）· 恢复条件：feedback.list
-                // 真机探针回执成形后还原（隐藏入口 H1；destination 的 .feedbackTickets 分支保留编译）
-                // navRow(route: .feedbackTickets, icon: "ladybug", title: "反馈工单",
-                //        subtitle: "查看工单进度", value: nil, identifier: "12-row-feedback")
-                // P3-11C 桌面设置同步（settingService get/update；修改带确认弹层）。
-                // H9：保留按连接态二分（连接态「读取与修改」/未连接「连接后可读写」——
-                // 二分是时态正确性所需，删除的只是演示态特供假值）
-                navRow(route: .desktopSettings, icon: "desktopcomputer", title: "桌面设置",
-                       subtitle: session.isConnected ? String(localized: "读取与修改桌面端设置") : String(localized: "连接桌面端后可读写"),
-                       value: nil, identifier: "12-row-desktop-settings")
-                // G43（2026-11-25）：自动归档（web TaskAutoArchiveSettings 同位——
-                // 档位 3/7/14/30 天 + 开关；setting 频道写桌面侧同名键）
-                navRow(route: .autoArchive, icon: "archivebox", title: "自动归档",
-                       subtitle: String(localized: "旧任务按保留时长自动归档（桌面侧设置）"),
-                       value: nil, identifier: "12-row-auto-archive")
-                // G41（2026-11-25）：行为设置（web AgentBehaviorSectionContent 策展面——
-                // 审批响应方式/提问自动继续/模型IO/流内思考与待办五键原生分组）
                 navRow(route: .behaviorSettings, icon: "slider.horizontal.3", title: "行为设置",
-                       subtitle: String(localized: "审批响应 / 提问自动继续 / 消息流呈现（桌面侧）"),
+                       subtitle: String(localized: "审批响应与提问自动继续（桌面侧）"),
                        value: nil, identifier: "12-row-behavior")
+                navRow(route: .desktopSettings, icon: "desktopcomputer", title: "桌面设置",
+                       subtitle: session.isConnected ? String(localized: "读取与修改远程 Agent 设置") : String(localized: "连接桌面端后可读写"),
+                       value: nil, identifier: "12-row-desktop-settings")
             }
-            // HIDDEN(开发者模式)：开发者分组仅在开发者模式开启时出现（总开关自持——
-            // 关闭本开关分组即消失；品牌行 7 连击为隐藏开启入口）
+            // P-09：低频运维 / 开发者诊断项统一收归开发者模式（7 套 E2E 携带 -ZCodeDevMode 保持可见）
             if settings.effectiveDeveloperMode {
                 group("开发者") {
+                    navRow(route: .bots, icon: "app.badge.filled", title: "IM Bot",
+                           subtitle: "微信 / 飞书 / Telegram 通道 · 桌面端托管",
+                           value: nil, identifier: "12-row-bot")
+                    navRow(route: .hooks, icon: "anchor", title: "钩子",
+                           subtitle: String(localized: "任务生命周期钩子（只读）"),
+                           value: nil, identifier: "24-row-hooks")
+                    navRow(route: .autoArchive, icon: "archivebox", title: "自动归档",
+                           subtitle: String(localized: "旧任务按保留时长自动归档（桌面侧设置）"),
+                           value: nil, identifier: "12-row-auto-archive")
+                    navRow(route: .diagnostics, icon: "stethoscope", title: "诊断与日志",
+                           subtitle: "导出连接日志用于问题反馈", value: nil, identifier: "12-row-diagnostics")
                     toggleRow(icon: "hammer.fill", title: "开发者模式",
                               subtitle: "连接页显示手动输入 / 桌面端开启指引 / 令牌说明",
                               isOn: Binding(
@@ -938,18 +935,37 @@ struct ModelSettingsView: View {
                 if session.isConnected {
                     providerConnectionSection
                 }
-                section("思考等级") {
-                    ZSegmentedPicker(
-                        items: ThoughtLevel.allCases,
-                        label: \.label,
-                        selection: Binding(
-                            get: { settings.value.thoughtLevel },
-                            set: { newValue in settings.update { $0.thoughtLevel = newValue } }),
-                        identifierPrefix: "12-seg-thought")
+                // P-09：已连接态隐藏仅写本地偏好的误导性思考等级分段器，明确引导至会话输入区按会话切换
+                if session.isConnected || usedRemoteList {
+                    section("思考等级") {
+                        HStack(spacing: T.sp2) {
+                            Image(systemName: "brain")
+                                .font(.system(size: 14))
+                                .foregroundColor(T.accentText)
+                                .frame(width: 24)
+                            Text(String(localized: "思考等级按会话独立生效，请在会话输入框底部点思考胶囊切换（新建会话时亦可在表单中预设）。"))
+                                .font(T.font(13))
+                                .foregroundColor(T.text2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(T.sp3)
+                        .accessibilityIdentifier("12-thought-per-session-hint")
+                    }
+                } else {
+                    section("思考等级") {
+                        ZSegmentedPicker(
+                            items: ThoughtLevel.allCases,
+                            label: \.label,
+                            selection: Binding(
+                                get: { settings.value.thoughtLevel },
+                                set: { newValue in settings.update { $0.thoughtLevel = newValue } }),
+                            identifierPrefix: "12-seg-thought")
+                    }
+                    Text("思考等级越高，Agent 推理越深入，但响应更慢、额度消耗更快。")
+                        .font(T.font(12))
+                        .foregroundColor(T.text3)
                 }
-                Text("思考等级越高，Agent 推理越深入，但响应更慢、额度消耗更快。")
-                    .font(T.font(12))
-                    .foregroundColor(T.text3)
             }
             .padding(T.sp4)
         }
@@ -1220,33 +1236,37 @@ struct AppearanceSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: T.sp4) {
-                ZSegmentedPicker(
-                    items: AppearanceMode.allCases,
-                    label: \.label,
-                    selection: Binding(
-                        get: { settings.value.appearance },
-                        set: { newValue in settings.update { $0.appearance = newValue } }),
-                    identifierPrefix: "12-seg-appearance")
-                ForEach(AppearanceMode.allCases) { mode in
-                    Button {
-                        settings.update { $0.appearance = mode }
-                    } label: {
-                        HStack {
-                            Text(mode.label)
-                                .font(T.font(15, .medium))
-                                .foregroundColor(T.text)
-                            Spacer()
-                            if settings.value.appearance == mode {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(T.accent)
+                // P-09：外观页仅保留一套干净的浅色/深色/跟随系统单选列表（移除冗余分段控件），保留 12-appearance-* 锚点
+                VStack(spacing: 0) {
+                    ForEach(Array(AppearanceMode.allCases.enumerated()), id: \.element.id) { index, mode in
+                        Button {
+                            settings.update { $0.appearance = mode }
+                        } label: {
+                            HStack {
+                                Text(mode.label)
+                                    .font(T.font(15, .medium))
+                                    .foregroundColor(T.text)
+                                Spacer()
+                                if settings.value.appearance == mode {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(T.accent)
+                                }
                             }
+                            .padding(.horizontal, T.sp3)
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, T.sp3)
-                        .frame(minHeight: 48)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("12-appearance-\(mode.rawValue)")
+                        if index < AppearanceMode.allCases.count - 1 {
+                            Divider().overlay(T.border)
+                        }
                     }
-                    .accessibilityIdentifier("12-appearance-\(mode.rawValue)")
                 }
+                .background(T.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: T.rL))
+                .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
                 Text("默认使用浅色主题；选择「跟随系统」后随系统深浅变化即时换肤，选择固定档则始终保持该主题。")
                     .font(T.font(12))
                     .foregroundColor(T.text3)
@@ -1289,7 +1309,7 @@ private struct UiFontSizeSettingsSection: View {
                         Text("\(px)")
                             .font(T.mono(12, selectedPx == px ? .semibold : .regular))
                             .foregroundColor(selectedPx == px ? T.onAccent : T.text2)
-                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                             .background(selectedPx == px ? T.accent : T.bgInput)
                             .clipShape(RoundedRectangle(cornerRadius: T.rS))
                     }

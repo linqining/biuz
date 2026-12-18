@@ -26,14 +26,17 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -118,7 +121,11 @@ import cn.biuz.android.app.ui.LocalAppSettings
 import cn.biuz.android.app.ui.chat.AttachmentFullscreenState
 import cn.biuz.android.app.ui.chat.AttachmentFullscreenHost
 import cn.biuz.android.app.ui.chat.AttachmentStripContext
+import cn.biuz.android.app.ui.chat.ChatMentionHandoffBox
 import cn.biuz.android.app.ui.chat.MessageActionRow
+import cn.biuz.android.app.ui.common.HumanErrorBanner
+import cn.biuz.android.app.ui.common.HumanErrorTranslator
+import cn.biuz.android.app.ui.common.RecoveryActionKind
 import cn.biuz.android.app.ui.chat.ChatViewModel
 import cn.biuz.android.app.ui.chat.InteractionActions
 import cn.biuz.android.app.ui.chat.InteractionCard
@@ -182,8 +189,8 @@ private val INTERACTION_ZONE_MAX_HEIGHT = 240.dp
  * D21 本地检索命中判定（iOS ChatViewModel.filteredMessages :921-928 同构）：正文 +
  * 工具卡目标/输出三面大小写不敏感包含。
  */
-private fun messageMatchesQuery(message: ChatMessage, query: String): Boolean {
-    val q = query.lowercase()
+fun messageMatchesInChatQuery(message: ChatMessage, query: String): Boolean {
+    val q = query.trim().lowercase()
     if (q.isEmpty()) return true
     if (message.text.lowercase().contains(q)) return true
     val call = message.toolCall ?: return false
@@ -191,7 +198,26 @@ private fun messageMatchesQuery(message: ChatMessage, query: String): Boolean {
         (call.output?.lowercase()?.contains(q) ?: false)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * U-08：会话内搜索保留完整时间线上下文（不过滤非命中行），计算精确命中回合下标序列，
+ * 使 `currentHit / totalHits` 与 `↑`/`↓` 跳步目标一一对应。
+ */
+fun computeInChatSearchMatches(
+    turnUnits: List<cn.biuz.android.app.ui.chat.TurnUnit>,
+    query: String,
+): List<Int> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return buildList {
+        turnUnits.forEachIndexed { index, turn ->
+            val hit = turn.userMessages.any { messageMatchesInChatQuery(it, trimmed) } ||
+                turn.workItems.any { messageMatchesInChatQuery(it, trimmed) }
+            if (hit) add(index)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     sessionId: String,
@@ -217,8 +243,17 @@ fun ChatScreen(
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val focusManager: FocusManager = LocalFocusManager.current
-    // 输入框聚焦态（ghost hint 触发口径：空草稿仅失焦时预测下一条——spec 手机端建议②）
+    // 输入框聚焦态（ghost hint 触发口径 + U-01 软键盘焦点互斥折叠）
     var composerFocused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var isApprovalInputFocused by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var approvalExpandedWhileTyping by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(composerFocused, imeVisible) {
+        if (!composerFocused || !imeVisible) {
+            approvalExpandedWhileTyping = false
+        }
+    }
+    val composerTypingActive = composerFocused && imeVisible && !isApprovalInputFocused
 
     // VM 宿主 = 路由会话；store 换源（StoreSurface.epoch 换装配世代 → conversation 新实例）
     // 走 attach 重绑（同实例幂等短路）
@@ -245,6 +280,19 @@ fun ChatScreen(
     // G15 @ 文件提及面板（Box 内整页覆盖，点选插 @path 回草稿）
     var mentionPickerOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     val planPanel by viewModel.planPanel.collectAsStateWithLifecycle()
+    val latestFileChanges by viewModel.latestFileChanges.collectAsStateWithLifecycle()
+    // P-08：监听文件页 / 文件预览页「引用到对话 (@)」回传的提及 token 并直接注入输入框
+    val mentionHandoffVersion by ChatMentionHandoffBox.version.collectAsStateWithLifecycle()
+    LaunchedEffect(sessionId, mentionHandoffVersion) {
+        val tokens = ChatMentionHandoffBox.drain(sessionId)
+        if (tokens.isNotEmpty()) {
+            var nextDraft = viewModel.draft.value
+            tokens.forEach { token ->
+                nextDraft = ChatViewModel.appendMentionToken(nextDraft, token)
+            }
+            viewModel.updateDraft(nextDraft)
+        }
+    }
     DisposableEffect(sessionId) {
         onDispose { viewModel.detach() } // 离开会话：撤面板/提示行（真退订交 store 租约池）
     }
@@ -402,16 +450,29 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     // 回合分组（web conversationTurnRenderUnits 子集）：已完成回合折叠为工作摘要，
     // 运行中回合保持展开；散行（回显/会话级卡）独立尾单元。
-    // D21 检索开=命中过滤视图（iOS filteredMessages 同构；清空恢复全列表）
+    // U-08：会话内查找保留完整时间线上下文（不再过滤掉非命中消息），仅原位高亮并按命中回合索引精准跳步
     val effectiveSearchQuery = if (searchActive) searchQuery.trim() else ""
-    val visibleMessages = remember(messages, effectiveSearchQuery) {
-        if (effectiveSearchQuery.isEmpty()) messages
-        else messages.filter { messageMatchesQuery(it, effectiveSearchQuery) }
+    val turnUnits = remember(messages) { cn.biuz.android.app.ui.chat.TurnGrouping.group(messages) }
+    val matchedTurnIndices = remember(turnUnits, effectiveSearchQuery) {
+        computeInChatSearchMatches(turnUnits, effectiveSearchQuery)
     }
-    val turnUnits = remember(visibleMessages) { cn.biuz.android.app.ui.chat.TurnGrouping.group(visibleMessages) }
+    val matchedTurnKeys = remember(turnUnits, matchedTurnIndices) {
+        matchedTurnIndices.mapNotNullTo(HashSet()) { turnUnits.getOrNull(it)?.key }
+    }
     var expandedTurns by remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
-    // G49 滚动位置记忆退役（2026-11-26 用户裁决「进入会话自动到最下面，不用每次都点」
-    // ——位置记忆恢复旧位与该诉求相抵；ChatScrollMemory 存档保留停用，清理走 cleanup-list）
+    // U-10：进会话默认落底，若存在历史阅读位置则浮现 3.5s「回到上次位置 ↑」胶囊
+    val rememberedScrollIndex = remember(sessionId) {
+        ChatScrollMemory.load(ChatScrollMemory.key(sessionId))
+    }
+    var restoreScrollIndex by remember(sessionId) {
+        androidx.compose.runtime.mutableStateOf<Int?>(null)
+    }
+    LaunchedEffect(restoreScrollIndex) {
+        if (restoreScrollIndex != null) {
+            delay(3_500L)
+            restoreScrollIndex = null
+        }
+    }
     // G9：行高缓存（messageId 键 LRU 4000，会话切换 clear）+ 活尾跟随判定
     //（「冻结史/尾轮」分区移动端等效——用户滚离底部时新行到达不抢滚底；回底钮恢复跟随。
     // 上游 user-scroll-intent 同语义）
@@ -536,6 +597,9 @@ fun ChatScreen(
         if (!initialScrollDone) {
             initialScrollDone = true
             listState.scrollToBottomAligned()
+            if (rememberedScrollIndex != null && rememberedScrollIndex in 0 until turnUnits.lastIndex) {
+                restoreScrollIndex = rememberedScrollIndex
+            }
             return@LaunchedEffect
         }
         if (!followingTail) return@LaunchedEffect
@@ -558,11 +622,14 @@ fun ChatScreen(
     }
     DisposableEffect(sessionId) {
         onDispose {
-            if (turnUnits.isNotEmpty()) {
+            val memKey = ChatScrollMemory.key(sessionId)
+            if (turnUnits.isNotEmpty() && !followingTail) {
                 ChatScrollMemory.save(
-                    key = ChatScrollMemory.key(sessionId),
-                    itemIndex = listState.firstVisibleItemIndex,
+                    key = memKey,
+                    itemIndex = (listState.firstVisibleItemIndex - headerOffset).coerceAtLeast(0),
                 )
+            } else {
+                ChatScrollMemory.clearKey(memKey)
             }
         }
     }
@@ -778,150 +845,146 @@ fun ChatScreen(
             .statusBarsPadding()
             .imePadding(), // 键盘避让：composer 与其上方 chips/交互卡整体升到键盘上方
     ) {
-        // MARK: 顶栏（web 手机壳 h-11 + border-b：返回 44dp / 标题 14sp medium。
-        // D21 对齐 iOS ChatView：真实会话标题（renameConversation 标题 override 即时
-        // 回流）+ 运行态指示 + 检索钮 + ⋯ 全菜单——iOS :103-124 检索钮与 :501-538
-        // 标题行（📁 项目名 + 运行中胶囊 + ⋯ Menu）同位合并为手机壳单行）
+        // MARK: 顶栏（U-01 + P-07 瘦身：去掉左侧装饰机器人图标与顶栏拥挤按钮，
+        // 中区 weight(1f) 展示 6dp 状态点 + 单行会话标题 + 可选项目副标题；
+        // 右侧仅保留常驻「更改」胶囊（有改动时显示 +N/-M）与「⋯」更多菜单）
+        val headerConversation = currentConversation
+        val projectSubtitle = remember(headerConversation?.directory, surface.workspace?.path) {
+            val rawDir = headerConversation?.directory?.takeIf { it.isNotBlank() }
+                ?: surface.workspace?.path.orEmpty()
+            rawDir.trimEnd('/', '\\')
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .takeIf { it.isNotBlank() }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .heightIn(min = 48.dp)
                 .background(BiuZBg)
-                .padding(horizontal = BiuZSpacing.sm),
+                .padding(horizontal = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.sizeIn(minWidth = 44.dp, minHeight = 44.dp),
+            ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_arrow_back),
                     contentDescription = stringResource(R.string.chat_back),
                     tint = BiuZText,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(BiuZRadius.small)
-                    .background(BiuZBgInput),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.SmartToy,
-                    contentDescription = null,
-                    tint = BiuZAccent,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-            Spacer(Modifier.width(BiuZSpacing.sm))
-            // 真实会话标题
-            Text(
-                text = currentConversation?.title?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.chat_title),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = BiuZText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("05-chat-title"),
-            )
-            // 运行态指示（Capsule 胶囊）
-            val headerConversation = currentConversation
-            if (headerConversation?.isFailed == true) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(BiuZRed, CircleShape)
-                        .testTag("05-chat-failed-dot"),
-                )
-            } else if (headerConversation?.isRunning == true) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(BiuZBlueDim)
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs)
-                        .testTag("05-chat-running-pill"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Box(modifier = Modifier.size(6.dp).background(BiuZBlue, CircleShape))
+                when {
+                    headerConversation?.isFailed == true -> Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(BiuZRed, CircleShape)
+                            .testTag("05-chat-failed-dot"),
+                    )
+                    headerConversation?.isRunning == true -> Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(BiuZBlue, CircleShape)
+                            .testTag("05-chat-running-pill"),
+                    )
+                    else -> Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(BiuZBorderStrong, CircleShape),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.chat_running),
-                        fontSize = 11.sp,
+                        text = headerConversation?.title?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.chat_title),
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = BiuZBlue,
+                        color = BiuZText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("05-chat-title"),
                     )
-                }
-            }
-            planPanel?.takeIf { it.items.isNotEmpty() }?.let { plan ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { todoSheetOpen = true }
-                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
-                        .testTag("05-todo-capsule"),
-                ) {
-                    Text(
-                        text = "${plan.completedCount}/${plan.totalCount} 待办",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = BiuZText3,
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.UnfoldMore,
-                        contentDescription = null,
-                        tint = BiuZText3,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
-            }
-            IconButton(
-                onClick = { whiteboardOpen = true },
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("05-act-whiteboard"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Draw,
-                    contentDescription = stringResource(R.string.whiteboard_title),
-                    tint = BiuZText2,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            IconButton(
-                onClick = {
-                    searchActive = !searchActive
-                    if (searchActive) {
-                        scope.launch {
-                            runCatching { surface.conversation.loadOlder(sessionId) }
-                        }
-                    } else {
-                        searchQuery = ""
+                    if (projectSubtitle != null) {
+                        Text(
+                            text = projectSubtitle,
+                            fontSize = 11.sp,
+                            color = BiuZText3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                },
+                }
+            }
+            // P-07：常驻「更改」入口（有变更显示 +N/-M 或文件计数，无变更显示「更改」；热区 ≥ 44×44dp）
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(44.dp)
-                    .testTag("05-act-search"),
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(BiuZRadius.small)
+                    .clickable { onOpenSessionChanges() }
+                    .testTag("05-act-changes"),
             ) {
-                Icon(
-                    imageVector = if (searchActive) {
-                        Icons.Outlined.Close
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BiuZBgCard)
+                        .border(1.dp, BiuZBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = BiuZSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xxs),
+                ) {
+                    val changes = latestFileChanges
+                    if (changes != null && !changes.reverted && !changes.discontinuous &&
+                        (changes.additions > 0 || changes.deletions > 0)
+                    ) {
+                        if (changes.additions > 0) {
+                            Text(
+                                text = "+${changes.additions}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BiuZGreen,
+                            )
+                        }
+                        if (changes.deletions > 0) {
+                            Text(
+                                text = "-${changes.deletions}",
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BiuZRed,
+                            )
+                        }
+                    } else if (changes != null && changes.files > 0) {
+                        Text(
+                            text = "${stringResource(R.string.chat_topbar_changes)} ${changes.files}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = BiuZText2,
+                        )
                     } else {
-                        Icons.Outlined.Search
-                    },
-                    contentDescription = stringResource(R.string.chat_search_placeholder),
-                    tint = BiuZText,
-                    modifier = Modifier.size(20.dp),
-                )
+                        Text(
+                            text = stringResource(R.string.chat_topbar_changes),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = BiuZText2,
+                        )
+                    }
+                }
             }
             Box {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
                         .clickable { overflowOpen = true }
                         .testTag("05-chat-overflow"),
@@ -929,7 +992,7 @@ fun ChatScreen(
                     Icon(
                         imageVector = Icons.Outlined.MoreHoriz,
                         contentDescription = null,
-                        tint = BiuZText3,
+                        tint = BiuZText2,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -938,12 +1001,17 @@ fun ChatScreen(
                     onDismissRequest = { overflowOpen = false },
                 ) {
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_menu_changes)) },
+                        text = { Text(stringResource(R.string.chat_menu_search)) },
                         onClick = {
                             overflowOpen = false
-                            onOpenSessionChanges()
+                            searchActive = true
+                            scope.launch {
+                                runCatching { surface.conversation.loadOlder(sessionId) }
+                            }
                         },
-                        modifier = Modifier.testTag("05-menu-changes"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-act-search"),
                     )
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(stringResource(R.string.chat_menu_files)) },
@@ -951,15 +1019,19 @@ fun ChatScreen(
                             overflowOpen = false
                             onOpenFiles()
                         },
-                        modifier = Modifier.testTag("05-menu-files"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-menu-files"),
                     )
                     androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(stringResource(R.string.chat_menu_command_center)) },
+                        text = { Text(stringResource(R.string.chat_menu_changes)) },
                         onClick = {
                             overflowOpen = false
-                            onOpenCommandCenter()
+                            onOpenSessionChanges()
                         },
-                        modifier = Modifier.testTag("05-menu-command-center"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-menu-changes"),
                     )
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(stringResource(R.string.task_output_title)) },
@@ -967,15 +1039,9 @@ fun ChatScreen(
                             overflowOpen = false
                             onOpenTaskOutput()
                         },
-                        modifier = Modifier.testTag("05-menu-task-output"),
-                    )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(stringResource(R.string.whiteboard_title)) },
-                        onClick = {
-                            overflowOpen = false
-                            whiteboardOpen = true
-                        },
-                        modifier = Modifier.testTag("05-menu-whiteboard"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-menu-task-output"),
                     )
                     androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
                     androidx.compose.material3.DropdownMenuItem(
@@ -985,7 +1051,9 @@ fun ChatScreen(
                             renameText = currentConversation?.title.orEmpty()
                             renameOpen = true
                         },
-                        modifier = Modifier.testTag("05-menu-rename"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-menu-rename"),
                     )
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(stringResource(R.string.row_action_mark_unread)) },
@@ -994,13 +1062,13 @@ fun ChatScreen(
                             scope.launch {
                                 menuActionError = null
                                 runCatching { surface.conversation.markUnread(sessionId) }
-                                // store 设计：失败不抛、记 lastTaskWriteFailureText——
-                                // 显式回读上屏（§5-12）
                                 val failure = surface.conversation.lastTaskWriteFailureText()
                                 if (failure.isNotEmpty()) menuActionError = failure
                             }
                         },
-                        modifier = Modifier.testTag("05-menu-mark-unread"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-menu-mark-unread"),
                     )
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(stringResource(R.string.chat_menu_archive)) },
@@ -1008,7 +1076,9 @@ fun ChatScreen(
                             overflowOpen = false
                             archiveRequested = true
                         },
-                        modifier = Modifier.testTag("05-menu-archive"),
+                        modifier = Modifier
+                            .sizeIn(minHeight = 44.dp)
+                            .testTag("05-menu-archive"),
                     )
                 }
             }
@@ -1020,21 +1090,21 @@ fun ChatScreen(
                 trackColor = BiuZBorder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp),
+                    .height(2.dp),
             )
         }
 
-        // D21 本地检索行（Capsule）
+        // U-08 会话内查找条（不隐藏非命中上下文，原位高亮 + 精确 currentHit/totalHits 跳步，关闭保位）
         if (searchActive) {
             val trimmedQuery = searchQuery.trim()
-            val hitCount = remember(messages, trimmedQuery) {
-                if (trimmedQuery.isEmpty()) 0
-                else messages.count { messageMatchesQuery(it, trimmedQuery) }
-            }
-            val headerOffset = if (canLoadOlder) 1 else 0
-            val clampedIdx = if (turnUnits.isEmpty()) 0 else searchCursor.coerceIn(0, turnUnits.lastIndex)
+            val totalHits = matchedTurnIndices.size
+            val clampedHitCursor = if (totalHits == 0) 0 else searchCursor.coerceIn(0, totalHits - 1)
             LaunchedEffect(trimmedQuery) {
                 searchCursor = 0
+                if (trimmedQuery.isNotEmpty() && matchedTurnIndices.isNotEmpty()) {
+                    followingTail = false
+                    listState.animateScrollToItem(headerOffset + matchedTurnIndices[0])
+                }
             }
             Row(
                 modifier = Modifier
@@ -1042,9 +1112,9 @@ fun ChatScreen(
                     .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs)
                     .clip(RoundedCornerShape(999.dp))
                     .background(BiuZBgInput)
-                    .padding(horizontal = BiuZSpacing.md),
+                    .padding(start = BiuZSpacing.md, end = BiuZSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Search,
@@ -1073,25 +1143,29 @@ fun ChatScreen(
                     },
                 )
                 Text(
-                    text = if (trimmedQuery.isNotEmpty() && turnUnits.isNotEmpty()) {
-                        "${clampedIdx + 1}/${turnUnits.size}"
-                    } else {
-                        stringResource(R.string.chat_search_hits, hitCount)
+                    text = when {
+                        trimmedQuery.isEmpty() -> stringResource(R.string.chat_search_hits, 0)
+                        totalHits == 0 -> stringResource(R.string.chat_search_zero_counter)
+                        else -> stringResource(R.string.chat_search_counter_fmt, clampedHitCursor + 1, totalHits)
                     },
                     fontSize = 11.sp,
-                    color = if (hitCount > 0) BiuZAccent else BiuZText3,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (totalHits > 0) BiuZAccent else BiuZText3,
                     modifier = Modifier.testTag("05-search-hit-count"),
                 )
-                if (trimmedQuery.isNotEmpty() && turnUnits.isNotEmpty()) {
+                if (trimmedQuery.isNotEmpty() && totalHits > 0) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(BiuZRadius.small)
                             .clickable {
-                                val prev = (clampedIdx - 1 + turnUnits.size) % turnUnits.size
+                                val prev = (clampedHitCursor - 1 + totalHits) % totalHits
                                 searchCursor = prev
-                                scope.launch { listState.animateScrollToItem(headerOffset + prev) }
+                                followingTail = false
+                                scope.launch {
+                                    listState.animateScrollToItem(headerOffset + matchedTurnIndices[prev])
+                                }
                             }
                             .testTag("05-search-prev"),
                     ) {
@@ -1105,12 +1179,15 @@ fun ChatScreen(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(BiuZRadius.small)
                             .clickable {
-                                val next = (clampedIdx + 1) % turnUnits.size
+                                val next = (clampedHitCursor + 1) % totalHits
                                 searchCursor = next
-                                scope.launch { listState.animateScrollToItem(headerOffset + next) }
+                                followingTail = false
+                                scope.launch {
+                                    listState.animateScrollToItem(headerOffset + matchedTurnIndices[next])
+                                }
                             }
                             .testTag("05-search-next"),
                     ) {
@@ -1122,39 +1199,46 @@ fun ChatScreen(
                         )
                     }
                 }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable {
+                            // U-08：关闭会话内查找不重置当前滚动位置
+                            searchActive = false
+                            searchQuery = ""
+                        }
+                        .testTag("05-search-close"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = BiuZText3,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
-        // D21 ⋯ 菜单写面失败行（重命名/归档拒因原文；常驻——写面禁静默 §5-12）
+        val isDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
+        val isEnglishLocale = remember {
+            java.util.Locale.getDefault().language.startsWith("en", ignoreCase = true)
+        }
         menuActionError?.let { error ->
-            Text(
-                text = error,
-                style = TextStyle(fontSize = 12.sp),
-                color = BiuZOrange,
+            val pres = remember(error, isDeveloperMode, isEnglishLocale) {
+                HumanErrorTranslator.translate(error, developerMode = isDeveloperMode, isEnglish = isEnglishLocale)
+            }
+            HumanErrorBanner(
+                presentation = pres,
+                onDismiss = { menuActionError = null },
+                isWarning = true,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs)
-                    .testTag("05-menu-action-error"),
+                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xxs),
+                bannerTag = "05-menu-action-error",
             )
         }
 
-        // 顶栏已呈现项目名上下文，省略重复的 📁 子栏（iOS ChatView 同构）
-
-        // MARK: 聊天页顶会话迷你轨道（G-007；行自带 workflowActivity 活 run 投影——
-        // 只画运行中，全部收尾的会话不渲染轨道）
-        val trackActivity = currentConversation?.workflowActivity
-        if (trackActivity != null && trackActivity.liveRuns.isNotEmpty()) {
-            SessionWorkflowTrackView(
-                activity = trackActivity,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = BiuZSpacing.lg)
-                    .padding(bottom = BiuZSpacing.xs),
-            )
-        }
-
-        // G24 工作区 MCP 待审核指示条（web WorkspaceMcpPendingIndicator 同位——
-        // state.workspaceMcpAdmission 非 null 且 pendingCount>0 即显示；「忽略」纯本地
-        // 内存态；随交互刷新同步重读）
+        // G24 工作区 MCP 待审核指示条（热区 ≥ 44dp）
         val mcpAdmission = mcpAdmissionState
         if (mcpAdmission != null && mcpAdmission.pendingCount > 0 && !mcpAdmissionDismissed) {
             Row(
@@ -1165,7 +1249,7 @@ fun ChatScreen(
                     .clip(BiuZRadius.medium)
                     .background(BiuZBgElevated)
                     .border(1.dp, BiuZOrange.copy(alpha = BiuZAlpha.subtle), BiuZRadius.medium)
-                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
                     .testTag("05-mcp-pending-banner"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
@@ -1228,112 +1312,41 @@ fun ChatScreen(
                 delay(6_000)
                 if (forkCreatedNotice == createdId) forkCreatedNotice = null
             }
-            Row(
+            val forkPres = remember(createdId, isDeveloperMode, isEnglishLocale) {
+                HumanErrorTranslator.translateForkNotice(
+                    sessionId = createdId,
+                    developerMode = isDeveloperMode,
+                    isEnglish = isEnglishLocale,
+                )
+            }
+            HumanErrorBanner(
+                presentation = forkPres,
+                onAction = {
+                    forkCreatedNotice = null
+                    onOpenConversation(createdId)
+                },
+                onDismiss = { forkCreatedNotice = null },
+                modifier = Modifier
+                    .padding(horizontal = BiuZSpacing.lg)
+                    .padding(bottom = BiuZSpacing.xs),
+                bannerTag = "05-fork-notice",
+                actionTag = "05-fork-open",
+            )
+        }
+
+        // U-01：工作流三重指示归一为单行 32dp 面板胶囊条；主输入框弹起软键盘时自动收起腾出阅读视口
+        if (!composerTypingActive) {
+            SessionPanelsSection(
+                viewModel = viewModel,
+                expanded = expandedPanel,
+                onExpandedChange = { expandedPanel = it },
+                onOpenChanges = null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = BiuZSpacing.lg)
-                    .padding(bottom = BiuZSpacing.xs)
-                    .clip(BiuZRadius.medium)
-                    .background(BiuZBgElevated)
-                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
-                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
-                    .testTag("05-fork-notice"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                Text(
-                    text = "已创建派生会话 · $createdId",
-                    fontSize = 11.sp,
-                    color = BiuZText2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = "打开",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BiuZAccent,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable {
-                            forkCreatedNotice = null
-                            onOpenConversation(createdId)
-                        }
-                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
-                        .testTag("05-fork-open"),
-                )
-            }
+                    .padding(bottom = BiuZSpacing.xs),
+            )
         }
-
-        // MARK: 工作流运行摘要行（web「工作流运行中 工作流脚本 / N 个阶段 · M 个子代理工作中…」）
-        // 完整阶段/子代理明细仍在既有 WorkflowPanelCard；此行点按即展开该面板。
-        workflowRuns.firstOrNull { it.rawStatus == "running" }?.let { run ->
-            val phases = run.phaseCount ?: 0
-            val agents = run.actors.count { it.rawStatus == "running" || it.rawStatus == "active" }
-            val meta = buildString {
-                if (phases > 0) append("$phases 个阶段")
-                if (agents > 0) {
-                    if (isNotEmpty()) append(" · ")
-                    append("$agents 个子代理工作中…")
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = BiuZSpacing.lg)
-                    .padding(bottom = BiuZSpacing.sm)
-                    .clip(BiuZRadius.medium)
-                    .border(1.dp, BiuZBorder, BiuZRadius.medium)
-                    .background(BiuZBgCard)
-                    .clickable {
-                        expandedPanel = cn.biuz.android.app.ui.chat.SessionPanelKind.Workflow
-                    }
-                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                    .testTag("05-workflow-running"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AccountTree,
-                    contentDescription = null,
-                    tint = BiuZSeal,
-                    modifier = Modifier.size(16.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "工作流运行中 · " + run.name,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = BiuZText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (meta.isNotEmpty()) {
-                        Text(text = meta, fontSize = 11.sp, color = BiuZText3)
-                    }
-                }
-                Icon(
-                    imageVector = Icons.Outlined.OpenInFull,
-                    contentDescription = null,
-                    tint = BiuZText3,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
-
-        // MARK: 会话面板区（goal/plan/工作流/后台/子代理 chips + 单开面板；iOS ChatView
-        // content 顶部同位——数据缺席整区不渲染，不占消息流空间）
-        SessionPanelsSection(
-            viewModel = viewModel,
-            expanded = expandedPanel,
-            onExpandedChange = { expandedPanel = it },
-            onOpenChanges = onOpenSessionChanges,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.lg)
-                .padding(bottom = BiuZSpacing.sm),
-        )
 
         // 单条消息渲染（回合区块与会话级散行共用）
         val renderMessage: @Composable (ChatMessage, Boolean) -> Unit = { message, isLatestAssistant ->
@@ -1533,26 +1546,13 @@ fun ChatScreen(
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
-            } else if (searchActive && effectiveSearchQuery.isNotEmpty() && turnUnits.isEmpty()) {
-                // D21 检索零命中（iOS 命中过滤视图空态——留白会被误读为会话空）
-                item {
-                    Text(
-                        text = stringResource(R.string.chat_search_no_hits),
-                        style = TextStyle(fontSize = 13.sp),
-                        color = BiuZText3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = BiuZSpacing.offsetLg)
-                            .testTag("05-search-empty"),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                }
             }
             items(turnUnits, key = { it.key }) { turn ->
                 TurnSection(
                     turn = turn,
-                    // 搜索激活时强制展开回合，避免命中落在已折叠思考/工具步骤内时无法展示或跳转落空
-                    expanded = (turn.key in expandedTurns) || effectiveSearchQuery.isNotEmpty(),
+                    // U-08：搜索激活时仅自动展开命中的回合，既保留完整时间线又不把无关回合全部撑开
+                    expanded = (turn.key in expandedTurns) ||
+                        (effectiveSearchQuery.isNotEmpty() && turn.key in matchedTurnKeys),
                     onToggleWork = {
                         expandedTurns = if (turn.key in expandedTurns) {
                             expandedTurns - turn.key
@@ -1579,101 +1579,179 @@ fun ChatScreen(
             }
         }
 
-        // 读面失败三态：与 last-good 共存（§5-12；非开发者模式去技术化摘要）
-        val isDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
+        // U-11 读面失败人话翻译 + 一键自愈 CTA（热区 ≥ 44dp）
         loadFailure?.let { failure ->
-            Row(
+            val loadPres = remember(failure, isDeveloperMode, isEnglishLocale) {
+                HumanErrorTranslator.translate(
+                    raw = failure,
+                    developerMode = isDeveloperMode,
+                    isEnglish = isEnglishLocale,
+                )
+            }
+            HumanErrorBanner(
+                presentation = loadPres,
+                onAction = {
+                    scope.launch {
+                        runCatching {
+                            surface.conversation.triggerResync(viewModel.conversationId)
+                        }
+                    }
+                },
+                isWarning = true,
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
                     .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
+            )
+        }
+
+        // U-10：存在历史阅读滚动记忆时，进会话落底后顶部浮现 3.5s「回到上次位置 ↑」胶囊
+        val savedRestoreTarget = restoreScrollIndex
+        if (savedRestoreTarget != null && turnUnits.isNotEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = BiuZSpacing.sm)
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(BiuZBgElevated)
+                    .border(1.dp, BiuZBorderStrong, RoundedCornerShape(999.dp))
+                    .clickable {
+                        restoreScrollIndex = null
+                        followingTail = false
+                        scope.launch {
+                            val total = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                            listState.animateScrollToItem((headerOffset + savedRestoreTarget).coerceIn(0, total))
+                        }
+                    }
+                    .padding(horizontal = BiuZSpacing.md)
+                    .testTag("05-act-restore-scroll"),
             ) {
                 Text(
-                    text = friendlyChatErrorText(failure, isDeveloperMode),
-                    style = TextStyle(fontSize = 12.sp),
-                    color = cn.biuz.android.app.ui.theme.BiuZOrange,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stringResource(R.string.chat_load_retry),
-                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    text = stringResource(R.string.chat_restore_last_scroll),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = BiuZAccent,
-                    modifier = Modifier
-                        .clickable {
-                            // 读面失败重试 = 主动全量 resync（服务端重发快照；attach 同实例幂等
-                            // 不重拉，重试必须走 resync 通道）
-                            scope.launch {
-                                runCatching {
-                                    surface.conversation.triggerResync(viewModel.conversationId)
-                                }
-                            }
-                        }
-                        .padding(BiuZSpacing.sm),
                 )
             }
         }
 
-        // G9 回底圆形按钮（iOS 44pt 圆形回底同位）
+        // U-10：底部居中「回到底部」悬浮胶囊（不遮挡右侧用户气泡；运行态保留 ↓ 箭头并搭配 14dp 细进度环）
         if (!followingTail && turnUnits.isNotEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(BiuZSpacing.md)
-                    .size(44.dp)
-                    .clip(CircleShape)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = BiuZSpacing.md)
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(RoundedCornerShape(999.dp))
                     .background(BiuZBgCard)
-                    .border(1.dp, BiuZBorderStrong, CircleShape)
+                    .border(1.dp, BiuZBorderStrong, RoundedCornerShape(999.dp))
                     .clickable {
                         followingTail = true
                         scope.launch {
                             listState.animateScrollToBottomAligned()
                         }
                     }
+                    .padding(horizontal = BiuZSpacing.md)
                     .testTag("05-act-back-to-bottom"),
             ) {
                 if (currentConversation?.isRunning == true) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 1.5.dp,
                         color = BiuZAccent,
                     )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.ArrowDownward,
-                        contentDescription = "回到底部",
-                        tint = BiuZText,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDownward,
+                    contentDescription = "回到底部",
+                    tint = BiuZText,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
-        } // G9 Box 闭合（消息流 + 回底钮 overlay）
+        } // G9 Box 闭合（消息流 + 悬浮胶囊 overlay）
 
-        // MARK: 常驻交互卡区（composer 上方固定 · 限高约 35% 屏高并内部滚动，三卡统一）
+        // MARK: 常驻交互卡区（U-01：主输入框弹起软键盘时自动折叠为 36dp 提醒条，点击收键盘展开批阅）
         if (visibleInteractions.isNotEmpty()) {
-            val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
-            val interactionZoneMax = (screenHeightDp * 0.35f).dp.coerceIn(220.dp, 300.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = interactionZoneMax)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = BiuZSpacing.lg)
-                    .padding(bottom = BiuZSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                visibleInteractions.forEach { interaction ->
-                    androidx.compose.runtime.key(interaction.id) {
-                        val hold = stampHolds[interaction.id]
-                        Box {
-                            InteractionCard(interaction = interaction, actions = actions)
-                            // 盖章动效（motion-spec）：ACK 权威成功后落印「照办/不准」，
-                            // 停驻期满由 VM 入账 decidedIds 收卡；失败不落印（U-5）
-                            hold?.let {
-                                SealStamp(approved = it.approved, modifier = Modifier.align(Alignment.Center))
+            val collapsePendingCards = composerTypingActive && !approvalExpandedWhileTyping
+            if (collapsePendingCards) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sizeIn(minHeight = 44.dp)
+                        .clickable {
+                            focusManager.clearFocus(force = true)
+                            approvalExpandedWhileTyping = true
+                        }
+                        .padding(horizontal = BiuZSpacing.lg)
+                        .testTag("05-approval-collapsed-bar"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgElevated)
+                            .border(1.dp, BiuZSeal.copy(alpha = BiuZAlpha.half), RoundedCornerShape(999.dp))
+                            .padding(horizontal = BiuZSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(BiuZSeal, CircleShape),
+                        )
+                        Text(
+                            text = if (visibleInteractions.size > 1) {
+                                stringResource(R.string.chat_pending_collapsed_count_fmt, visibleInteractions.size)
+                            } else {
+                                stringResource(R.string.chat_pending_collapsed_reminder)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZSeal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            } else {
+                val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+                val interactionZoneMax = if (isApprovalInputFocused) {
+                    (screenHeightDp * 0.48f).dp.coerceIn(240.dp, 360.dp)
+                } else {
+                    (screenHeightDp * 0.35f).dp.coerceIn(220.dp, 300.dp)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = interactionZoneMax)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = BiuZSpacing.lg)
+                        .padding(bottom = BiuZSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                ) {
+                    visibleInteractions.forEach { interaction ->
+                        androidx.compose.runtime.key(interaction.id) {
+                            val hold = stampHolds[interaction.id]
+                            Box {
+                                InteractionCard(
+                                    interaction = interaction,
+                                    actions = actions,
+                                    onInputFocusChanged = { focused ->
+                                        isApprovalInputFocused = focused
+                                    },
+                                )
+                                // 盖章动效（motion-spec）：ACK 权威成功后落印「照办/不准」
+                                hold?.let {
+                                    SealStamp(approved = it.approved, modifier = Modifier.align(Alignment.Center))
+                                }
                             }
                         }
                     }
@@ -1710,33 +1788,36 @@ fun ChatScreen(
             )
         }
 
-        // MARK: 排队消息条（桌面同构：紧贴 composer 上方，无排队不渲染）
-        queueInfoState?.let { queue ->
-            QueueBar(
-                queue = queue,
-                failureText = queueActionFailure?.let { failure ->
-                    when (failure) {
-                        is ChatViewModel.QueueActionFailure.Rejected -> failure.text
-                        ChatViewModel.QueueActionFailure.Undelivered ->
-                            stringResource(R.string.queue_fail_undelivered)
-                        ChatViewModel.QueueActionFailure.UnknownState ->
-                            stringResource(R.string.queue_fail_unknown)
-                    }
-                },
-                onSendNow = { id -> scope.launch { viewModel.sendQueuedNow(id) } },
-                onEditSave = { id, text -> scope.launch { viewModel.editQueueItem(id, text) } },
-                onReorder = { dragged, target ->
-                    scope.launch { viewModel.reorderQueueItem(dragged, target) }
-                },
-                onMoveUp = { id -> scope.launch { viewModel.moveQueueItemUp(id) } },
-                onDelete = { id -> scope.launch { viewModel.deleteQueueItem(id) } },
-                onToggleAutoDrain = { enabled -> scope.launch { viewModel.setAutoDrain(enabled) } },
-                onBeginEdit = { id -> scope.launch { viewModel.beginQueueItemEdit(id) } },
-                onCancelEdit = { id -> scope.launch { viewModel.cancelQueueItemEdit(id) } },
-                onReleaseLock = { id -> scope.launch { viewModel.releaseExternalEditLock(id) } },
-                lockOwner = { item -> viewModel.editLockOwner(item) },
-                activeEditItemId = activeEditQueueItemId,
-            )
+        // MARK: 排队消息条（U-01：审批/提问卡内输入框聚焦时暂隐 QueueBar 与 Composer 腾出软键盘上方空间）
+        if (!isApprovalInputFocused) {
+            queueInfoState?.let { queue ->
+                QueueBar(
+                    queue = queue,
+                    failureText = queueActionFailure?.let { failure ->
+                        when (failure) {
+                            is ChatViewModel.QueueActionFailure.Rejected -> failure.text
+                            ChatViewModel.QueueActionFailure.Undelivered ->
+                                stringResource(R.string.queue_fail_undelivered)
+                            ChatViewModel.QueueActionFailure.UnknownState ->
+                                stringResource(R.string.queue_fail_unknown)
+                        }
+                    },
+                    onSendNow = { id -> scope.launch { viewModel.sendQueuedNow(id) } },
+                    onEditSave = { id, text -> scope.launch { viewModel.editQueueItem(id, text) } },
+                    onReorder = { dragged, target ->
+                        scope.launch { viewModel.reorderQueueItem(dragged, target) }
+                    },
+                    onMoveUp = { id -> scope.launch { viewModel.moveQueueItemUp(id) } },
+                    onDelete = { id -> scope.launch { viewModel.deleteQueueItem(id) } },
+                    onToggleAutoDrain = { enabled -> scope.launch { viewModel.setAutoDrain(enabled) } },
+                    onBeginEdit = { id -> scope.launch { viewModel.beginQueueItemEdit(id) } },
+                    onCancelEdit = { id -> scope.launch { viewModel.cancelQueueItemEdit(id) } },
+                    onReleaseLock = { id -> scope.launch { viewModel.releaseExternalEditLock(id) } },
+                    lockOwner = { item -> viewModel.editLockOwner(item) },
+                    activeEditItemId = activeEditQueueItemId,
+                    forceCollapsed = composerTypingActive,
+                )
+            }
         }
 
         // MARK: 会话投影错误横幅（`control.lastError`）
@@ -1770,7 +1851,8 @@ fun ChatScreen(
             }
         }
 
-        // MARK: composer（iOS 同构：平涂底 + 顶部 hairline 分隔）
+        // MARK: composer（U-01：审批/提问卡内输入框聚焦时暂隐，确保卡片与批准/拒绝按钮在软键盘上方完整可点）
+        if (!isApprovalInputFocused) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1781,21 +1863,31 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = BiuZSpacing.lg)
-                    .padding(top = BiuZSpacing.sm, bottom = BiuZSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                    .padding(top = BiuZSpacing.xs, bottom = BiuZSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
             ) {
-            // 发送失败持久错误行（U-6：不随 3s 消失；重试钮；拒因原文透传）
-            // P-020 行级反馈失败原文（常驻错误行，禁静默）
-            feedbackFailure?.let { text -> ComposerErrorRow(text = text) }
+            // 发送失败持久错误行（U-11 人话翻译 + 一键自愈 CTA）
+            feedbackFailure?.let { text ->
+                val fbPres = remember(text, isDeveloperMode, isEnglishLocale) {
+                    HumanErrorTranslator.translate(text, developerMode = isDeveloperMode, isEnglish = isEnglishLocale)
+                }
+                ComposerErrorRow(text = fbPres.humanMessage)
+            }
             sendFailureReason?.let { reason ->
+                val sendPres = remember(reason, isDeveloperMode, isEnglishLocale) {
+                    HumanErrorTranslator.translate(reason, developerMode = isDeveloperMode, isEnglish = isEnglishLocale)
+                }
                 ComposerErrorRow(
-                    text = if (reason.isEmpty()) {
-                        stringResource(R.string.chat_send_undelivered_generic)
-                    } else {
-                        stringResource(R.string.chat_send_undelivered_reason, reason)
+                    text = sendPres.humanMessage,
+                    actionLabel = sendPres.actionLabel ?: stringResource(R.string.composer_retry),
+                    onAction = {
+                        scope.launch {
+                            if (sendPres.actionKind == RecoveryActionKind.RESYNC_AND_RETRY) {
+                                runCatching { surface.conversation.triggerResync(viewModel.conversationId) }
+                            }
+                            viewModel.retrySend()
+                        }
                     },
-                    actionLabel = stringResource(R.string.composer_retry),
-                    onAction = { scope.launch { viewModel.retrySend() } },
                 )
             }
             // 协作模式切换失败/未知态常驻错误行（05-composer-mode-fail 同位；禁 3s 闪过）
@@ -1930,21 +2022,29 @@ fun ChatScreen(
                         }
                     },
                 )
-                Spacer(Modifier.size(BiuZSpacing.sm))
+                Spacer(Modifier.size(BiuZSpacing.xs))
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(BiuZBgInput)
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                         .clickable { mentionPickerOpen = true }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                         .testTag("05-chip-mention"),
                 ) {
-                    Text(
-                        text = "@",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = BiuZText2,
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgInput)
+                            .padding(horizontal = BiuZSpacing.md),
+                    ) {
+                        Text(
+                            text = "@",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZText2,
+                        )
+                    }
                 }
                 contextUsage?.let { usage ->
                     val ratio = (usage.percentText.removeSuffix("%").trim().toFloatOrNull()?.div(100f) ?: 0f)
@@ -1954,36 +2054,43 @@ fun ChatScreen(
                         ratio >= 0.65f -> BiuZOrange
                         else -> BiuZBlue
                     }
-                    Spacer(Modifier.size(BiuZSpacing.sm))
-                    Row(
+                    Spacer(Modifier.size(BiuZSpacing.xs))
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(BiuZBgInput)
+                            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                             .clickable(enabled = !isCompacting) { compactConfirmOpen = true }
-                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                             .testTag("05-composer-context"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
                     ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .width(56.dp)
-                                .height(4.dp)
+                                .height(32.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(BiuZBorder),
+                                .background(BiuZBgInput)
+                                .padding(horizontal = BiuZSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(ratio)
+                                    .width(48.dp)
                                     .height(4.dp)
-                                    .background(meterColor),
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(BiuZBorder),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(ratio)
+                                        .height(4.dp)
+                                        .background(meterColor),
+                                )
+                            }
+                            Text(
+                                text = if (isCompacting) "压缩中…" else usage.percentText,
+                                fontSize = 11.sp,
+                                color = BiuZText3,
                             )
                         }
-                        Text(
-                            text = if (isCompacting) "压缩中…" else usage.percentText,
-                            fontSize = 11.sp,
-                            color = BiuZText3,
-                        )
                     }
                 }
             }
@@ -2037,12 +2144,18 @@ fun ChatScreen(
                     listOf<cn.biuz.android.store.WorkspaceConfigInfo.SlashCommand>(),
                 )
             }
+            var savedWorkflowList by remember {
+                androidx.compose.runtime.mutableStateOf(
+                    listOf<cn.biuz.android.store.SavedWorkflowSummary>(),
+                )
+            }
             LaunchedEffect(composerTrigger?.first == '/') {
-                // / 面板每次打开重读 workspaceConfig 投影（store 内存读零 RPC；
-                // config 帧晚到场景下面板下次打开即见——异步流不外泄协议面的折中）
                 if (composerTrigger?.first == '/' && viewModel.isReadOnly) {
                     configSlashCommands = runCatching {
                         surface.conversation.workspaceConfig()?.slashCommands ?: emptyList()
+                    }.getOrDefault(emptyList())
+                    savedWorkflowList = runCatching {
+                        surface.conversation.savedWorkflows(sessionId)
                     }.getOrDefault(emptyList())
                 }
             }
@@ -2084,9 +2197,16 @@ fun ChatScreen(
                 }
             }
             val slashMatches = if (composerTrigger?.first == '/' && viewModel.isReadOnly) {
-                val prefix = composerTrigger.second
+                val prefix = composerTrigger.second.lowercase()
                 if (prefix.isEmpty()) slashCommandRows
-                else slashCommandRows.filter { it.first.startsWith(prefix) }
+                else slashCommandRows.filter { it.first.lowercase().startsWith(prefix) }
+            } else {
+                emptyList()
+            }
+            val savedWorkflowMatches = if (composerTrigger?.first == '/' && viewModel.isReadOnly) {
+                val prefix = composerTrigger.second.lowercase()
+                if (prefix.isEmpty()) savedWorkflowList
+                else savedWorkflowList.filter { it.name.lowercase().contains(prefix) }
             } else {
                 emptyList()
             }
@@ -2098,6 +2218,7 @@ fun ChatScreen(
                 emptyList()
             }
             val triggerPanelVisible = slashMatches.isNotEmpty() ||
+                savedWorkflowMatches.isNotEmpty() ||
                 composerTrigger?.first == '$' ||
                 composerTrigger?.first == '#'
             if (triggerPanelVisible) {
@@ -2170,6 +2291,44 @@ fun ChatScreen(
                                     onClick = { viewModel.replaceTrailingTrigger("/" + name + " ") },
                                     tag = "05-slash-row-" + name,
                                 )
+                            }
+                            if (savedWorkflowMatches.isNotEmpty()) {
+                                PanelSectionHeader(stringResource(R.string.saved_workflows_section))
+                                savedWorkflowMatches.forEach { wf ->
+                                    val scopeLabel = if (wf.scope == "global") {
+                                        stringResource(R.string.saved_workflows_scope_global)
+                                    } else {
+                                        stringResource(R.string.saved_workflows_scope_project)
+                                    }
+                                    TriggerCandidateRow(
+                                        symbol = "▶ ",
+                                        title = wf.name,
+                                        description = wf.description.ifBlank { scopeLabel },
+                                        onClick = {
+                                            viewModel.replaceTrailingTrigger("")
+                                            scope.launch {
+                                                val ack = surface.conversation.startSavedWorkflow(
+                                                    conversationId = null,
+                                                    name = wf.name,
+                                                    scope = wf.scope,
+                                                    args = null,
+                                                )
+                                                val cmdAck = cn.biuz.android.protocol.CommandAck(ack)
+                                                if (ack == null || cmdAck.isFailure) {
+                                                    menuActionError = cmdAck.failureText
+                                                        ?: context.getString(R.string.err_human_generic)
+                                                } else {
+                                                    val createdId = ack["sessionId"]?.stringValue
+                                                        ?: ack["result"]?.objectValue?.get("sessionId")?.stringValue
+                                                    if (!createdId.isNullOrEmpty()) {
+                                                        onOpenConversation(createdId)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        tag = "05-slash-wf-" + wf.name,
+                                    )
+                                }
                             }
                         }
                     }
@@ -2351,6 +2510,7 @@ fun ChatScreen(
             }
         }
         }
+        } // !isApprovalInputFocused 闭合
     }
 
     // MARK: composer 面板（协作模式/模型/思考三态分派；单路径关闭 §5-15：
@@ -2591,6 +2751,10 @@ fun ChatScreen(
             onLastInput = {
                 attachSheetOpen = false
                 viewModel.cyclePromptHistory()?.let { text -> viewModel.updateDraft(text) }
+            },
+            onWhiteboard = {
+                attachSheetOpen = false
+                whiteboardOpen = true
             },
         )
     }
@@ -3206,85 +3370,99 @@ private fun ModelThoughtCompositeChip(
 ) {
     val modelInteraction = remember { MutableInteractionSource() }
     val thoughtInteraction = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(BiuZBgInput),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.sizeIn(minHeight = 44.dp),
     ) {
         Row(
             modifier = Modifier
-                .pressableScale(modelInteraction)
-                .clickable(interactionSource = modelInteraction, indication = null, onClick = onModelClick)
-                .padding(start = BiuZSpacing.sm, end = BiuZSpacing.sm, top = BiuZSpacing.xs, bottom = BiuZSpacing.xs)
-                .testTag("05-chip-model"),
+                .height(32.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(BiuZBgInput),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = modelLabel,
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                color = BiuZText2,
-                maxLines = 1,
+            Row(
+                modifier = Modifier
+                    .sizeIn(minWidth = 44.dp, minHeight = 32.dp)
+                    .pressableScale(modelInteraction)
+                    .clickable(interactionSource = modelInteraction, indication = null, onClick = onModelClick)
+                    .padding(horizontal = BiuZSpacing.sm)
+                    .testTag("05-chip-model"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = modelLabel,
+                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    color = BiuZText2,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(BiuZSpacing.xxs))
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(BiuZBorder),
             )
-            Spacer(Modifier.width(BiuZSpacing.xxs))
-            Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = null,
-                tint = BiuZText3,
-                modifier = Modifier.size(12.dp),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(14.dp)
-                .background(BiuZBorder),
-        )
-        Row(
-            modifier = Modifier
-                .pressableScale(thoughtInteraction)
-                .clickable(interactionSource = thoughtInteraction, indication = null, onClick = onThoughtClick)
-                .padding(start = BiuZSpacing.sm, end = BiuZSpacing.sm, top = BiuZSpacing.xs, bottom = BiuZSpacing.xs)
-                .testTag("05-chip-thought"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Psychology,
-                contentDescription = null,
-                tint = BiuZText3,
-                modifier = Modifier.size(12.dp),
-            )
-            Spacer(Modifier.width(BiuZSpacing.xxs))
-            Text(
-                text = thoughtLabel,
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                color = BiuZText2,
-                maxLines = 1,
-            )
-            Spacer(Modifier.width(BiuZSpacing.xxs))
-            Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = null,
-                tint = BiuZText3,
-                modifier = Modifier.size(12.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .sizeIn(minWidth = 44.dp, minHeight = 32.dp)
+                    .pressableScale(thoughtInteraction)
+                    .clickable(interactionSource = thoughtInteraction, indication = null, onClick = onThoughtClick)
+                    .padding(horizontal = BiuZSpacing.sm)
+                    .testTag("05-chip-thought"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Psychology,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(BiuZSpacing.xxs))
+                Text(
+                    text = thoughtLabel,
+                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    color = BiuZText2,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(BiuZSpacing.xxs))
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
         }
     }
 }
 
-/** 胶囊基形 */
+/** 胶囊基形（U-07：视觉高 32dp，外层触控热区 ≥ 44×44dp） */
 @Composable
 private fun Chip(label: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
             .pressableScale(interaction)
-            .clip(RoundedCornerShape(999.dp))
-            .background(BiuZBgInput)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .height(32.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(BiuZBgInput)
+                .padding(horizontal = BiuZSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = label,
                 style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
@@ -3329,14 +3507,20 @@ private fun ComposerErrorRow(
             modifier = Modifier.weight(1f),
         )
         if (actionLabel != null && onAction != null) {
-            Text(
-                text = actionLabel,
-                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                color = cn.biuz.android.app.ui.theme.BiuZRed,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(BiuZRadius.small)
                     .clickable(onClick = onAction)
-                    .padding(BiuZSpacing.xs),
-            )
+                    .padding(horizontal = BiuZSpacing.xs),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = cn.biuz.android.app.ui.theme.BiuZRed,
+                )
+            }
         }
     }
 }
@@ -3583,7 +3767,7 @@ private fun ChatErrorBannerRow(
             androidx.compose.material3.IconButton(
                 onClick = onDismiss,
                 modifier = Modifier
-                    .size(32.dp)
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                     .testTag("05-error-banner-dismiss"),
             ) {
                 androidx.compose.material3.Icon(
@@ -3653,18 +3837,23 @@ private fun ChatErrorBannerRow(
 
 @Composable
 private fun ErrorBannerAction(title: String, tag: String, onClick: () -> Unit) {
-    Text(
-        text = title,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        color = BiuZText2,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
             .clip(BiuZRadius.small)
             .background(BiuZBgCard)
             .clickable(onClick = onClick)
-            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
+            .padding(horizontal = BiuZSpacing.md)
             .testTag(tag),
-    )
+    ) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = BiuZText2,
+        )
+    }
 }
 
 /**
@@ -3873,6 +4062,10 @@ object ChatScrollMemory {
         entries[listKey] = value
         return value
     }
+
+    fun clearKey(listKey: String) {
+        entries.remove(listKey)
+    }
 }
 
 // MARK: - G6 待办清单展开 sheet 内容（web ConversationStatusPanel PlanStatusSection 同构）
@@ -4032,6 +4225,7 @@ private fun AttachSourceSheet(
     onPasteClipboard: () -> Unit,
     onMentionFile: () -> Unit,
     onLastInput: () -> Unit,
+    onWhiteboard: () -> Unit = {},
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -4082,6 +4276,12 @@ private fun AttachSourceSheet(
                 label = stringResource(R.string.add_last_input),
                 onClick = onLastInput,
             )
+            AttachSourceRow(
+                imageVector = Icons.Outlined.Draw,
+                label = stringResource(R.string.whiteboard_title),
+                onClick = onWhiteboard,
+                tag = "05-act-whiteboard",
+            )
             Spacer(Modifier.height(BiuZSpacing.xs))
             Box(
                 contentAlignment = Alignment.Center,
@@ -4108,15 +4308,18 @@ private fun AttachSourceRow(
     imageVector: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
+    tag: String? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp)
             .clip(BiuZRadius.medium)
             .background(BiuZBgCard)
             .border(1.dp, BiuZBorder, BiuZRadius.medium)
             .clickable(onClick = onClick)
-            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

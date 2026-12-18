@@ -47,6 +47,8 @@ struct SessionPanelsView: View {
     @Binding var expanded: SessionPanelKind?
     /// 点击最近变更胶囊时打开会话变更详情
     var onOpenChanges: (() -> Void)? = nil
+    /// U-01：待办摘要胶囊并入单行面板条（打开待办清单 Sheet）
+    var onOpenTodos: (() -> Void)? = nil
     // 控制命令反馈（失败原因一行提示；3 秒自动清除）
     @State private var controlFeedback: String?
     @State private var feedbackClearTask: Task<Void, Never>?
@@ -54,21 +56,21 @@ struct SessionPanelsView: View {
     @State private var transcriptActor: WorkflowActorSummary?
     @State private var transcriptMessages: [ChatMessage] = []
     @State private var transcriptLoading = false
+    /// U-01：Hook 执行明细改弹半屏 Sheet，彻底消灭顶部无上限内联展开挤压消息视口
+    @State private var hookSheetOpen = false
+
+    private var executedHooks: [(HookExecutionInfo, String)] {
+        viewModel.hookInvocations.flatMap { hook in
+            hook.executions
+                .filter { $0.didExecute }
+                .sorted { $0.hookIndex < $1.hookIndex }
+                .map { ($0, hook.hookEventName) }
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: T.sp2) {
-            if viewModel.activitySummaryModel.visible {
-                ActivitySummaryRow(model: viewModel.activitySummaryModel)
-            }
-            // 本轮 Hook 详情入口（`hookInvocation` 行不进消息流，与桌面同口径；数据原本被
-            // 字符串层面直接丢弃，用户无处可看）。放在 chips 之上——它是「本轮发生了什么」
-            // 的摘要，不是可展开面板。
-            if !viewModel.hookInvocations.isEmpty {
-                hookDetailsRow
-            }
-            if !availableKinds.isEmpty || viewModel.latestFileChanges != nil {
-                chipsRow
-            }
+        VStack(alignment: .leading, spacing: T.sp1) {
+            chipsRow
             if let message = controlFeedback {
                 Text(message)
                     .font(T.font(11))
@@ -83,6 +85,12 @@ struct SessionPanelsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-session-panels")
+        .background(
+            Color.clear
+                .sheet(isPresented: $hookSheetOpen) {
+                    hookDetailsSheet
+                }
+        )
         // Batch 3：状态面板改半屏 Sheet 承载（chipsRow 保持轻巧单行，消息阅读区不再被面板挤压）
         .sheet(item: Binding(
             get: {
@@ -169,71 +177,95 @@ struct SessionPanelsView: View {
         }
     }
 
-    // MARK: 本轮 Hook 详情（⚓ Hook N ▾ → 展开执行明细）
+    // MARK: 本轮 Hook 详情（U-01：紧凑胶囊触发 + 半屏 Sheet 承载明细）
 
-    @State private var hookExpanded = false
-
-    private var hookDetailsRow: some View {
-        // 汇总执行明细：只取真正执行过的（admission-only blocked 的 didExecute=false）
-        let items: [(HookExecutionInfo, String)] = viewModel.hookInvocations
-            .flatMap { hook in
-                hook.executions
-                    .filter { $0.didExecute }
-                    .sorted { $0.hookIndex < $1.hookIndex }
-                    .map { ($0, hook.hookEventName) }
+    private var hookDetailsChip: some View {
+        let items = executedHooks
+        return Button {
+            onExpansionChange(true)
+            hookSheetOpen = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "link")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(T.text3)
+                Text("Hook")
+                    .font(T.font(12, .semibold))
+                    .foregroundColor(T.text2)
+                Text("\(items.count)")
+                    .font(T.mono(10, .semibold))
+                    .foregroundColor(T.text3)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(T.text3)
             }
-        return VStack(alignment: .leading, spacing: T.sp1) {
-            Button {
-                hookExpanded.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Text("⚓").font(.system(size: 10)).foregroundColor(T.text3)
-                    Text("Hook").font(T.font(12, .semibold)).foregroundColor(T.text2)
-                    Text("\(items.count)")
-                        .font(T.mono(10)).foregroundColor(T.text3)
-                    Text(hookExpanded ? "▴" : "▾").font(.system(size: 10)).foregroundColor(T.text3)
-                }
-                .padding(.horizontal, T.sp2)
-                .padding(.vertical, T.sp1)
-                .background(T.bgCard)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(T.border, lineWidth: 1))
-            }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityIdentifier("05-hook-details-trigger")
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(T.bgCard)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(T.border, lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityIdentifier("05-hook-details-trigger")
+    }
 
-            if hookExpanded {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
-                        let (exec, eventName) = pair
-                        HStack(spacing: 6) {
-                            Text(eventName)
-                                .font(T.mono(11))
-                                .foregroundColor(T.text)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                            Text(Self.hookSourceLabel(exec.sourceKind))
-                                .font(T.font(10))
-                                .foregroundColor(T.text3)
-                            if let ms = exec.durationMs {
-                                Text(Self.hookDurationText(ms))
-                                    .font(T.mono(10))
+    private var hookDetailsSheet: some View {
+        let items = executedHooks
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: T.sp2) {
+                    if items.isEmpty {
+                        Text(String(localized: "本轮暂无已执行的 Hook 明细"))
+                            .font(T.font(12))
+                            .foregroundColor(T.text3)
+                    } else {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, pair in
+                            let (exec, eventName) = pair
+                            HStack(spacing: T.sp2) {
+                                Text(eventName)
+                                    .font(T.mono(12, .medium))
+                                    .foregroundColor(T.text)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(Self.hookSourceLabel(exec.sourceKind))
+                                    .font(T.font(11))
                                     .foregroundColor(T.text3)
+                                if let ms = exec.durationMs {
+                                    Text(Self.hookDurationText(ms))
+                                        .font(T.mono(11))
+                                        .foregroundColor(T.text3)
+                                }
+                                Text(Self.hookStatusLabel(exec.displayStatus))
+                                    .font(T.font(11, .semibold))
+                                    .foregroundColor(Self.hookStatusColor(exec.displayStatus))
                             }
-                            Text(Self.hookStatusLabel(exec.displayStatus))
-                                .font(T.font(10))
-                                .foregroundColor(Self.hookStatusColor(exec.displayStatus))
+                            .padding(.horizontal, T.sp3)
+                            .frame(minHeight: 44)
+                            .background(T.bgCard)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                            .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
+                            .accessibilityIdentifier("05-hook-details-item-\(exec.hookRunId)")
                         }
-                        .accessibilityIdentifier("05-hook-details-item-\(exec.hookRunId)")
                     }
                 }
-                .padding(.horizontal, T.sp2)
-                .padding(.vertical, T.sp1)
-                .background(T.bgCard)
-                .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .padding(T.sp4)
                 .accessibilityIdentifier("05-hook-details-content")
             }
+            .background(T.bgElevated)
+            .navigationTitle("Hook")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "收起")) {
+                        hookSheetOpen = false
+                    }
+                }
+            }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     /// 来源词表（user | plugin | project）——Android hookSourceLabel 同表
@@ -275,13 +307,25 @@ struct SessionPanelsView: View {
         }
     }
 
-    // MARK: chips 行（默认收起态的全部可见面；每 chip 附紧凑进度徽标）
+    // MARK: chips 行（U-01：工作流运行指示 / 活动摘要 / Hook / 面板 / 待办 / 变更 归一为单行 32pt 胶囊条，触控热区 ≥44pt）
 
     private var chipsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: T.sp2) {
+                if let runningRun = viewModel.workflowRuns.first(where: { $0.rawStatus == "running" }) {
+                    runningWorkflowCapsule(runningRun)
+                }
+                if viewModel.activitySummaryModel.visible {
+                    ActivitySummaryRow(model: viewModel.activitySummaryModel)
+                }
+                if !viewModel.hookInvocations.isEmpty {
+                    hookDetailsChip
+                }
                 ForEach(availableKinds) { kind in
                     chip(kind)
+                }
+                if let summary = viewModel.conversation?.todoSummary, !summary.isEmpty {
+                    todoSummaryCapsule(summary)
                 }
                 if let latest = viewModel.latestFileChanges {
                     latestChangesCapsule(latest)
@@ -292,9 +336,72 @@ struct SessionPanelsView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private func runningWorkflowCapsule(_ run: WorkflowRunSummary) -> some View {
+        let activeAgents = run.actors.filter { $0.rawStatus == "running" || $0.rawStatus == "active" }.count
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+                expanded = expanded == .workflow ? nil : .workflow
+            }
+        } label: {
+            HStack(spacing: 5) {
+                SpinnerView(color: T.seal, size: 10)
+                Text(run.name)
+                    .font(T.font(12, .semibold))
+                    .foregroundColor(T.text)
+                    .lineLimit(1)
+                if activeAgents > 0 {
+                    Text(String(localized: "\(activeAgents) 子代理"))
+                        .font(T.mono(10, .semibold))
+                        .foregroundColor(T.text3)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(T.bgCard)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(T.borderStrong, lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityIdentifier("05-workflow-running")
+    }
+
+    @ViewBuilder
+    private func todoSummaryCapsule(_ summary: String) -> some View {
+        let canOpen = (viewModel.planPanel?.items.isEmpty == false) && onOpenTodos != nil
+        Button {
+            onOpenTodos?()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 10))
+                    .foregroundColor(T.text3)
+                Text(summary)
+                    .font(T.mono(11))
+                    .foregroundColor(T.text2)
+                if canOpen {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(T.text3)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(T.bgCard)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(T.border, lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canOpen)
+        .accessibilityIdentifier("05-todo-capsule")
+    }
+
     @ViewBuilder
     private func latestChangesCapsule(_ changes: TurnFileChanges) -> some View {
-        let label = Button {
+        Button {
             onOpenChanges?()
         } label: {
             HStack(spacing: 4) {
@@ -306,11 +413,11 @@ struct SessionPanelsView: View {
                     .foregroundColor(T.text2)
                 if changes.reverted {
                     Text("已撤销")
-                        .font(T.font(10, .medium))
+                        .font(T.font(11, .medium))
                         .foregroundColor(T.text3)
                 } else if changes.discontinuous {
                     Text("独立修改片段")
-                        .font(T.font(10, .medium))
+                        .font(T.font(11, .medium))
                         .foregroundColor(T.text3)
                 } else {
                     if changes.additions > 0 {
@@ -326,15 +433,16 @@ struct SessionPanelsView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .frame(minHeight: 30)
             .background(T.bgCard)
             .overlay(Capsule().stroke(T.borderStrong, lineWidth: 1))
             .clipShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(onOpenChanges == nil)
         .accessibilityIdentifier("05-latest-changes-capsule")
-        label
     }
 
     private var availableKinds: [SessionPanelKind] {
@@ -366,12 +474,14 @@ struct SessionPanelsView: View {
                 }
             }
             .foregroundColor(selected ? T.accentText : T.text2)
-            .padding(.horizontal, T.sp2)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
             .background(selected ? T.accentDim.opacity(0.55) : T.bgCard)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(
                 selected ? T.accentText.opacity(0.6) : T.border, lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("05-panel-chip-\(kind.rawValue)")
@@ -552,16 +662,17 @@ struct GoalPanelView: View {
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 Spacer(minLength: 0)
-                // 编辑目标（暂停/继续左侧；面板小钮同暂停钮 Capsule 语言）
+                // 编辑目标（U-07：44×44pt 触控热区包裹紧凑图标胶囊）
                 Button {
                     onEditGoal()
                 } label: {
                     Image(systemName: "pencil")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(T.text3)
-                        .padding(6)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(T.text2)
+                        .frame(width: 28, height: 28)
                         .background(T.bgInput)
                         .clipShape(Capsule())
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -577,10 +688,12 @@ struct GoalPanelView: View {
                             .font(T.font(11, .semibold))
                     }
                     .foregroundColor(T.accentText)
-                    .padding(.horizontal, T.sp2)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 28)
                     .background(T.accentDim.opacity(0.5))
                     .clipShape(Capsule())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-goal-act-pause")
@@ -1961,74 +2074,82 @@ struct ActivitySummaryRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: T.sp1) {
-            Button {
-                guard hasDetails else { return }
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    expanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    if !model.avatarSubagents.isEmpty {
-                        HStack(spacing: 0) {
-                            ForEach(Array(model.avatarSubagents.prefix(3).enumerated()),
-                                    id: \.element.childSessionId) { index, avatar in
-                                SubagentAvatarFace(avatar: avatar)
-                                    .offset(x: -4 * CGFloat(index))
-                                    .zIndex(Double(index))
-                            }
+        Button {
+            guard hasDetails else { return }
+            expanded = true
+        } label: {
+            HStack(spacing: 5) {
+                if !model.avatarSubagents.isEmpty {
+                    HStack(spacing: 0) {
+                        ForEach(Array(model.avatarSubagents.prefix(3).enumerated()),
+                                id: \.element.childSessionId) { index, avatar in
+                            SubagentAvatarFace(avatar: avatar)
+                                .offset(x: -4 * CGFloat(index))
+                                .zIndex(Double(index))
                         }
-                    } else if model.isRunningAny {
-                        SpinnerView(color: accentColor, size: 10)
-                    } else {
-                        Circle()
-                            .fill(accentColor)
-                            .frame(width: 6, height: 6)
                     }
-                    Text(labelText)
-                        .font(T.font(12, .semibold))
-                        .foregroundColor(model.isRunningAny ? T.accentText : T.text2)
-                    if let countText {
-                        Text(countText)
-                            .font(T.mono(10, .semibold))
-                            .foregroundColor(accentColor)
+                } else if model.isRunningAny {
+                    SpinnerView(color: accentColor, size: 10)
+                } else {
+                    Circle()
+                        .fill(accentColor)
+                        .frame(width: 6, height: 6)
+                }
+                Text(labelText)
+                    .font(T.font(12, .semibold))
+                    .foregroundColor(model.isRunningAny ? T.accentText : T.text2)
+                if let countText {
+                    Text(countText)
+                        .font(T.mono(10, .semibold))
+                        .foregroundColor(accentColor)
+                }
+                if model.isRunningAny && model.failedCount > 0 {
+                    Text("· ✕ \(model.failedCount)")
+                        .font(T.mono(10, .semibold))
+                        .foregroundColor(T.red)
+                }
+                if hasDetails {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(T.text3)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 30)
+            .background(T.bgCard)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(T.border, lineWidth: 1))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityIdentifier("05-activity-summary")
+        .sheet(isPresented: $expanded) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: T.sp2) {
+                        ForEach(model.running) { item in
+                            ActivityDetailLine(kind: item.kind, title: item.title, result: nil, summary: nil)
+                        }
+                        ForEach(model.ended) { item in
+                            ActivityDetailLine(kind: item.kind, title: item.title, result: item.result, summary: item.summary)
+                        }
                     }
-                    if model.isRunningAny && model.failedCount > 0 {
-                        Text("· ✕ \(model.failedCount)")
-                            .font(T.mono(10, .semibold))
-                            .foregroundColor(T.red)
-                    }
-                    if hasDetails {
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10))
-                            .foregroundColor(T.text3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(T.sp4)
+                    .accessibilityIdentifier("05-activity-summary-details")
+                }
+                .background(T.bgElevated)
+                .navigationTitle(labelText)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "收起")) { expanded = false }
                     }
                 }
-                .padding(.horizontal, T.sp2)
-                .padding(.vertical, T.sp1)
-                .background(T.bgCard)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(T.border, lineWidth: 1))
             }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityIdentifier("05-activity-summary")
-
-            if expanded && hasDetails {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(model.running) { item in
-                        ActivityDetailLine(kind: item.kind, title: item.title, result: nil, summary: nil)
-                    }
-                    ForEach(model.ended) { item in
-                        ActivityDetailLine(kind: item.kind, title: item.title, result: item.result, summary: item.summary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, T.sp2)
-                .padding(.vertical, T.sp1)
-                .background(T.bgCard)
-                .clipShape(RoundedRectangle(cornerRadius: T.rS))
-                .accessibilityIdentifier("05-activity-summary-details")
-            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }

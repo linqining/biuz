@@ -550,6 +550,57 @@ internal suspend fun RemoteConversationStore.savedWorkflowForRunImpl(
     )
 }
 
+/**
+ * P-10：已保存工作流清单（`zcode-agent.listSavedWorkflows` 只读查询）。
+ * 兼容顶层数组或 `{entries|workflows|savedWorkflows|items: [...]}` 包裹形状。
+ */
+internal suspend fun RemoteConversationStore.savedWorkflowsImpl(
+    conversationId: String?,
+): List<SavedWorkflowSummary> {
+    val fields = LinkedHashMap<String, JSONValue>()
+    applySessionTarget(fields, conversationId)
+    val json: JSONValue = try {
+        transport.call(
+            "zcode-agent", "listSavedWorkflows",
+            RPCValue.json(JSONValue.Obj(fields)),
+        ).jsonValue
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        return emptyList()
+    } ?: return emptyList()
+    return parseSavedWorkflowsResponse(json)
+}
+
+fun parseSavedWorkflowsResponse(json: JSONValue): List<SavedWorkflowSummary> {
+    val obj = json.objectValue
+    val body = obj?.get("result")?.objectValue ?: obj
+    val array = json.arrayValue
+        ?: body?.get("entries")?.arrayValue
+        ?: body?.get("workflows")?.arrayValue
+        ?: body?.get("savedWorkflows")?.arrayValue
+        ?: body?.get("items")?.arrayValue
+        ?: emptyList()
+    val byKey = LinkedHashMap<String, SavedWorkflowSummary>()
+    for (item in array) {
+        val d = item.objectValue ?: continue
+        val name = d["name"]?.stringValue?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        val scope = d["scope"]?.stringValue?.trim()?.takeIf { it.isNotEmpty() } ?: "project"
+        val description = d["meta"]?.objectValue?.get("description")?.stringValue?.trim()
+            ?: d["description"]?.stringValue?.trim()
+            ?: ""
+        val key = "$scope:$name"
+        if (key !in byKey) {
+            byKey[key] = SavedWorkflowSummary(
+                name = name,
+                scope = scope,
+                description = description,
+            )
+        }
+    }
+    return byKey.values.toList()
+}
+
 /** G25：从 run 保存工作流（targetExists 返回后由 UI 确认覆盖再重发 overwrite=true） */
 internal suspend fun RemoteConversationStore.saveWorkflowRunImpl(
     conversationId: String,

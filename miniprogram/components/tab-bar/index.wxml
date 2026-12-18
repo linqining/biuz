@@ -1,0 +1,29 @@
+<view class="tabbar safe-bottom">
+  <view class="tabbar__item {{current === 'sessions' ? 'tabbar__item--on' : ''}}"
+    data-tab="sessions" bind:tap="onSwitch" data-testid="12-tab-sessions">
+    <view class="tabbar__icon-wrap">
+      <text class="tabbar__glyph">会话</text>
+      <view class="tabbar__dot" wx:if="{{unreadCount > 0}}"></view>
+    </view>
+  </view>
+
+  <view class="tabbar__item {{current === 'approvals' ? 'tabbar__item--on' : ''}}"
+    data-tab="approvals" bind:tap="onSwitch" data-testid="12-tab-approvals">
+    <view class="tabbar__icon-wrap">
+      <view class="tabbar__seal {{(current === 'approvals' || pendingCount > 0) ? 'tabbar__seal--lit' : ''}}">
+        <text class="tabbar__seal-ch">批</text>
+      </view>
+      <view class="tabbar__badge" wx:if="{{pendingCount > 0}}">
+        <text class="tabbar__badge-text">{{pendingCount > 99 ? '99+' : pendingCount}}</text>
+      </view>
+    </view>
+    <text class="tabbar__sub {{current === 'approvals' ? 'tabbar__sub--seal' : ''}}">待批</text>
+  </view>
+
+  <view class="tabbar__item {{current === 'settings' ? 'tabbar__item--on' : ''}}"
+    data-tab="settings" bind:tap="onSwitch" data-testid="12-tab-settings">
+    <view class="tabbar__icon-wrap">
+      <text class="tabbar__glyph">设置</text>
+    </view>
+  </view>
+</view>

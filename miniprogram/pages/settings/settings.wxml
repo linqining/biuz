@@ -1,7 +1,7 @@
 <!-- 013-设置：基础设置 / 数据与统计 / 关于（主题类与双语文案即时生效） -->
 <view class="page settings-page {{themeClass}}" style="padding-top: {{statusBarHeight}}px">
-  <view class="settings-header">
-    <text class="settings-header__back" bind:tap="onBack" data-test="13-act-back">‹</text>
+  <view class="settings-header" style="padding-right: {{capsuleRightPad}}px">
+    <text class="settings-header__back" wx:if="{{!isTabRoot}}" bind:tap="onBack" data-test="13-act-back">‹</text>
     <text class="settings-header__title">{{copy.title}}</text>
   </view>
 
@@ -82,4 +82,6 @@
       <text class="brand__meta">{{copy.brandMeta}}</text>
     </view>
   </scroll-view>
+
+  <tab-bar wx:if="{{isTabRoot}}" current="settings" pendingCount="{{pendingTotal}}" />
 </view>

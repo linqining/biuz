@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,8 +78,10 @@ import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.protocol.CommandAck
+import cn.biuz.android.protocol.Conversation
 import cn.biuz.android.protocol.JSONValue
 import cn.biuz.android.protocol.RemotePendingInteraction
+import cn.biuz.android.store.ConversationEvent
 import cn.biuz.android.store.ConversationStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,6 +120,56 @@ private const val APPROVALS_INLINE_LIMIT = 8
 /// 慢加载看门狗（订阅超时/失败的兜底出口——iOS start() :54-59 6s 同值）
 private const val APPROVALS_SLOW_LOAD_MS = 6_000L
 
+/**
+ * U-05：进入待批页时的自动展开与后台预热规划（最多并发订阅 2 个会话：默认展开第 1 条 + 后台预热第 2 条）。
+ */
+fun planPendingApprovalSubscriptions(
+    inlineIds: List<String>,
+    currentExpandedId: String?,
+    userCollapsedAll: Boolean = false,
+): Pair<String?, String?> {
+    if (inlineIds.isEmpty()) return null to null
+    val activeExpanded = when {
+        currentExpandedId != null && currentExpandedId in inlineIds -> currentExpandedId
+        userCollapsedAll -> null
+        else -> inlineIds.first()
+    }
+    val activeIdx = if (activeExpanded != null) inlineIds.indexOf(activeExpanded) else -1
+    val prewarm = when {
+        inlineIds.size < 2 -> null
+        activeIdx >= 0 -> inlineIds.getOrNull(activeIdx + 1)
+            ?: inlineIds.firstOrNull { it != activeExpanded }
+        else -> null
+    }
+    return activeExpanded to prewarm
+}
+
+/**
+ * U-05：当前展开会话盖章并完成 700ms 停驻后，自动流转到下一条剩余待批会话 ID。
+ */
+fun resolveNextPendingSessionId(
+    inlineIds: List<String>,
+    completedSessionId: String,
+): String? {
+    if (inlineIds.isEmpty()) return null
+    val idx = inlineIds.indexOf(completedSessionId)
+    val remaining = inlineIds.filter { it != completedSessionId }
+    if (remaining.isEmpty()) return null
+    return if (idx >= 0 && idx < inlineIds.lastIndex) {
+        inlineIds[idx + 1]
+    } else {
+        remaining.first()
+    }
+}
+
+private fun filterPendingConversations(
+    source: List<Conversation>,
+    completedLocallyIds: Set<String> = emptySet(),
+): List<Conversation> =
+    source
+        .filter { it.pendingApprovalCount > 0 && !it.isArchived && it.id !in completedLocallyIds }
+        .sortedByDescending { it.updatedAt }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PendingApprovalsScreen(
@@ -126,13 +181,15 @@ fun PendingApprovalsScreen(
     val mode by session.mode.collectAsStateWithLifecycle()
     val connected = mode is AppSession.Mode.Connected
 
-    var rows by remember(surface.epoch, connected) {
-        val seed = if (connected) {
-            ConversationListCache.forEpoch(surface.epoch)
-                .filter { it.pendingApprovalCount > 0 && !it.isArchived }
-                .sortedByDescending { it.updatedAt }
-        } else emptyList()
+    var completedLocallyIds by remember(surface.epoch, connected) {
+        mutableStateOf(emptySet<String>())
+    }
+    var rawConversations by remember(surface.epoch, connected) {
+        val seed = if (connected) ConversationListCache.forEpoch(surface.epoch) else emptyList()
         mutableStateOf(seed)
+    }
+    val rows = remember(rawConversations, completedLocallyIds) {
+        filterPendingConversations(rawConversations, completedLocallyIds)
     }
     // 首屏同步态：ConversationListCache 已有同 epoch 快照时零加载闪烁
     var isSyncing by remember(surface.epoch, connected) {
@@ -140,44 +197,131 @@ fun PendingApprovalsScreen(
     }
     var isRefreshing by remember { mutableStateOf(false) }
 
+    // U-05：响应式观察会话列表事件流（彻底移除 3s 轮询）
     LaunchedEffect(connected, surface.epoch) {
         if (!connected) {
-            rows = emptyList()
+            rawConversations = emptyList()
+            completedLocallyIds = emptySet()
             isSyncing = false
             return@LaunchedEffect
         }
-        while (true) {
-            val snapshot = runCatching {
-                surface.sessionsIndex?.currentConversations().orEmpty()
-            }.getOrDefault(emptyList())
-            rows = snapshot.filter { it.pendingApprovalCount > 0 && !it.isArchived }
-                .sortedByDescending { it.updatedAt }
+        fun applyIncomingSnapshot(incoming: List<Conversation>) {
+            rawConversations = incoming
+            // 若某已完成会话在服务端产生了新的待批项或已归零，释放本地临时遮罩由权威快照接管
+            completedLocallyIds = completedLocallyIds.filterTo(HashSet()) { id ->
+                incoming.any { it.id == id && it.pendingApprovalCount > 0 }
+            }
             isSyncing = false
-            delay(3000)
+        }
+
+        val initial = runCatching {
+            val fromIdx = surface.sessionsIndex?.currentConversations().orEmpty()
+            fromIdx.ifEmpty { surface.conversation.conversations() }
+        }.getOrDefault(emptyList())
+        applyIncomingSnapshot(initial)
+
+        launch {
+            surface.conversation.observeConversations().collect { event ->
+                when (event) {
+                    is ConversationEvent.ConversationsReplaced -> applyIncomingSnapshot(event.conversations)
+                    is ConversationEvent.ConversationUpdated -> {
+                        val updated = event.conversation
+                        val next = rawConversations.toMutableList()
+                        val existingIdx = next.indexOfFirst { it.id == updated.id }
+                        if (existingIdx >= 0) next[existingIdx] = updated else next.add(updated)
+                        if (updated.pendingApprovalCount <= 0) {
+                            completedLocallyIds = completedLocallyIds - updated.id
+                        }
+                        rawConversations = next
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        surface.sessionsIndex?.let { indexStore ->
+            launch {
+                runCatching { indexStore.ensureSubscribed() }
+                indexStore.observeConversations().collect { event ->
+                    when (event) {
+                        is ConversationEvent.ConversationsReplaced -> applyIncomingSnapshot(event.conversations)
+                        is ConversationEvent.ConversationUpdated -> {
+                            val updated = event.conversation
+                            val next = rawConversations.toMutableList()
+                            val existingIdx = next.indexOfFirst { it.id == updated.id }
+                            if (existingIdx >= 0) next[existingIdx] = updated else next.add(updated)
+                            rawConversations = next
+                        }
+                        else -> Unit
+                    }
+                }
+            }
         }
     }
 
-    // 手风琴状态（单开；holder 按展开差量启停——iOS models/modelsTask :259-260 同构）
-    var expandedId by remember { mutableStateOf<String?>(null) }
+    // 手风琴状态 + 最多 2 路并发订阅（展开第 1 条 + 后台预热第 2 条）
+    var expandedId by remember(surface.epoch) { mutableStateOf<String?>(null) }
+    var userCollapsedAll by remember(surface.epoch) { mutableStateOf(false) }
     val holders = remember { mutableStateMapOf<String, ApprovalSessionHolder>() }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
-    fun collapse(id: String) {
-        if (expandedId == id) expandedId = null
-        holders.remove(id)?.stop()
-    }
-
-    /** 摘要刷新后差量对齐：掉出列表/超上限的展开态收起（订阅不悬挂——iOS :520-528）。 */
-    LaunchedEffect(rows) {
-        if (rows.isEmpty() && holders.isEmpty()) return@LaunchedEffect
-        val wanted = rows.take(APPROVALS_INLINE_LIMIT).map { it.id }.toSet()
-        for (id in holders.keys.toList()) {
-            if (id !in wanted) collapse(id)
+    fun ensureHolderStarted(id: String) {
+        val existing = holders[id]
+        if (existing != null) {
+            existing.start()
+            return
         }
-        expandedId?.takeIf { it !in wanted }?.let { collapse(it) }
+        val holder = ApprovalSessionHolder(
+            scope = scope,
+            store = surface.conversation,
+            conversationId = id,
+            onAllResolved = { resolvedSessionId ->
+                val currentInlineIds = rows.take(APPROVALS_INLINE_LIMIT).map { it.id }
+                val nextId = resolveNextPendingSessionId(currentInlineIds, resolvedSessionId)
+                completedLocallyIds = completedLocallyIds + resolvedSessionId
+                holders.remove(resolvedSessionId)?.stop()
+                userCollapsedAll = false
+                expandedId = nextId
+                if (nextId != null) {
+                    val remainingIds = currentInlineIds.filter { it != resolvedSessionId }
+                    val nextIdx = remainingIds.indexOf(nextId)
+                    if (nextIdx >= 0) {
+                        scope.launch {
+                            runCatching { listState.animateScrollToItem(nextIdx) }
+                        }
+                    }
+                }
+            },
+        )
+        holders[id] = holder
+        holder.start()
     }
 
-    // 离页 teardown（iOS onDisappear :315 teardownModels 同构：订阅全退、展开全收）
+    fun syncSubscriptions(inlineIds: List<String>, targetExpanded: String?, userCollapsed: Boolean) {
+        val (plannedExpanded, plannedPrewarm) = planPendingApprovalSubscriptions(
+            inlineIds = inlineIds,
+            currentExpandedId = targetExpanded,
+            userCollapsedAll = userCollapsed,
+        )
+        if (expandedId != plannedExpanded) {
+            expandedId = plannedExpanded
+        }
+        val wantedSubscribed = setOfNotNull(plannedExpanded, plannedPrewarm)
+        for (id in holders.keys.toList()) {
+            if (id !in wantedSubscribed) {
+                holders.remove(id)?.stop()
+            }
+        }
+        wantedSubscribed.forEach { ensureHolderStarted(it) }
+    }
+
+    LaunchedEffect(rows, expandedId, userCollapsedAll) {
+        val inlineIds = rows.take(APPROVALS_INLINE_LIMIT).map { it.id }
+        if (inlineIds.isEmpty()) userCollapsedAll = false
+        syncSubscriptions(inlineIds, expandedId, userCollapsedAll)
+    }
+
+    // 离页 teardown（订阅全退、展开全收）
     DisposableEffect(Unit) {
         onDispose {
             for (holder in holders.values.toList()) holder.stop()
@@ -265,8 +409,8 @@ fun PendingApprovalsScreen(
                         isRefreshing = true
                         val fresh = runCatching { surface.conversation.conversations() }
                             .getOrElse { surface.sessionsIndex?.currentConversations().orEmpty() }
-                        rows = fresh.filter { it.pendingApprovalCount > 0 && !it.isArchived }
-                            .sortedByDescending { it.updatedAt }
+                        rawConversations = fresh
+                        completedLocallyIds = emptySet()
                         isRefreshing = false
                     }
                 },
@@ -290,14 +434,14 @@ fun PendingApprovalsScreen(
                         )
                     }
                 } else {
-                    Column(
+                    LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
                             .padding(horizontal = BiuZSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                     ) {
-                        rows.forEachIndexed { index, conversation ->
+                        itemsIndexed(rows, key = { _, item -> item.id }) { index, conversation ->
                             if (index < APPROVALS_INLINE_LIMIT) {
                                 ApprovalAccordionSection(
                                     conversation = conversation,
@@ -305,31 +449,27 @@ fun PendingApprovalsScreen(
                                     holder = holders[conversation.id],
                                     onToggle = {
                                         val id = conversation.id
+                                        val inlineIds = rows.take(APPROVALS_INLINE_LIMIT).map { it.id }
                                         if (expandedId == id) {
-                                            collapse(id)
+                                            userCollapsedAll = true
+                                            syncSubscriptions(inlineIds, null, userCollapsed = true)
                                         } else {
-                                            // 单开：展开新的收起旧的（iOS :499-502 同构）
-                                            expandedId?.let { collapse(it) }
-                                            expandedId = id
-                                            val holder = ApprovalSessionHolder(
-                                                scope = scope,
-                                                store = surface.conversation,
-                                                conversationId = id,
-                                            )
-                                            holders[id] = holder
-                                            holder.start()
+                                            userCollapsedAll = false
+                                            syncSubscriptions(inlineIds, id, userCollapsed = false)
+                                            scope.launch {
+                                                runCatching { listState.animateScrollToItem(index) }
+                                            }
                                         }
                                     },
                                     onOpenChat = onOpenChat,
                                 )
                             } else {
-                                // 摘要行（>8 名次：无卡不做假按钮——直接跳会话处理，
-                                // iOS summaryRow :448-475 同构）
                                 PendingSummaryRow(conversation = conversation, onOpenChat = onOpenChat)
                             }
                         }
-                        // 底部缓冲（收起明细/键盘避让下的滚动余量）
-                        Spacer(Modifier.height(BiuZSpacing.lg))
+                        item {
+                            Spacer(Modifier.height(BiuZSpacing.lg))
+                        }
                     }
                 }
             }
@@ -448,14 +588,10 @@ private fun ExpandedCards(
             onHookTrust = { interaction, itemIds ->
                 holder.respondHookReview(interaction, itemIds)
             },
-            // D13a「稍后处理」（权限卡第三动作；与 ChatScreen 装配同构——holder 同款链路）
             onSnooze = { interaction ->
                 holder.snoozeInteraction(interaction)
             },
             isSnoozeUnsupported = { holder.snoozeUnsupported },
-            onDismissInteractionLocally = { interaction ->
-                holder.dismissInteractionLocally(interaction)
-            },
         )
     }
     Column(
@@ -632,6 +768,7 @@ internal class ApprovalSessionHolder(
     private val scope: kotlinx.coroutines.CoroutineScope,
     private val store: ConversationStore,
     val conversationId: String,
+    private val onAllResolved: ((String) -> Unit)? = null,
 ) {
     var isLoading by mutableStateOf(true)
         private set
@@ -655,16 +792,11 @@ internal class ApprovalSessionHolder(
      */
     private val resolvedLocally = HashSet<String>()
 
-    // MARK: D13a「稍后处理」（ChatViewModel snooze 族同构；iOS ApprovalSessionModel :35-41 同源）
-
-    /** 本地遮罩（回流 >1s 未至兜底 + 降级「关闭」纯本地收起共用；仅过滤投影）。 */
-    private var snoozedIds by mutableStateOf(emptySet<String>())
-
-    /** 旧桌面无 snooze 命令（回执 unknown 宽容判定）→ 卡上按钮降级纯关闭。 */
+    /** 旧桌面无 snooze 命令（回执 unknown 宽容判定）→ 卡上暂停倒计时降级禁用。 */
     var snoozeUnsupported by mutableStateOf(false)
         private set
 
-    /** 「稍后处理」反馈（展开区间一行 hint；成功 3s 自动清除，失败常驻 §5-12）。 */
+    /** 提问卡暂停倒计时反馈（成功 3s 自动清除，失败常驻 §5-12）。 */
     var snoozeHint by mutableStateOf<ChatViewModel.SnoozeHint?>(null)
         private set
 
@@ -713,18 +845,14 @@ internal class ApprovalSessionHolder(
         scope.launch { runCatching { store.closeConversation(conversationId) } }
     }
 
-    /** 待处理交互投影刷新（停驻顶住 + snooze 遮罩过滤——iOS :98-107 同构）。 */
+    /** 待处理交互投影刷新（停驻顶住——iOS :98-107 同构）。 */
     private suspend fun refreshInteractions() {
         val all = runCatching { store.pendingInteractionList(conversationId) }
             .getOrDefault(emptyList())
             .filter { it.id !in resolvedLocally }
-        // 停驻中的卡由本地副本顶住（投影已撤但落印未满——ChatViewModel 同构）；
-        // D13a「稍后处理」遮罩过滤投影（store 原始投影不动），桌面已移除的 id 出账
-        val masked = all.filter { it.id !in snoozedIds }
-        snoozedIds = snoozedIds.filterTo(HashSet()) { id -> all.any { it.id == id } }
         val held = stampHolds.values.map { it.interaction }
-            .filter { hold -> masked.none { it.id == hold.id } }
-        val merged = masked + held
+            .filter { hold -> all.none { it.id == hold.id } }
+        val merged = all + held
         if (merged != interactions) interactions = merged
     }
 
@@ -796,6 +924,10 @@ internal class ApprovalSessionHolder(
             delay(700)
             stampHolds = stampHolds - interaction.id
             refreshInteractions()
+            // U-05：本会话所有待批项均已盖章并完成 700ms 停驻后，自动流转展开下一条待批会话
+            if (stampHolds.isEmpty() && interactions.isEmpty()) {
+                onAllResolved?.invoke(conversationId)
+            }
         }
     }
 
@@ -830,12 +962,6 @@ internal class ApprovalSessionHolder(
         )
         refreshInteractions()
         return failure
-    }
-
-    /** 纯本地收起（降级路径「关闭」：仅 UI 遮罩，不下发命令、不改桌面挂起态）。 */
-    fun dismissInteractionLocally(interaction: RemotePendingInteraction) {
-        snoozedIds = snoozedIds + interaction.id
-        scope.launch { refreshInteractions() }
     }
 
     private fun showSnoozeHint(hint: ChatViewModel.SnoozeHint) {

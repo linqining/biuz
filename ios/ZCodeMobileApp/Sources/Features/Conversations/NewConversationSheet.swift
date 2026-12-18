@@ -64,6 +64,9 @@ struct NewConversationSheet: View {
     // slash 建议菜单（/goal /plan /workflow /compact + workspace-config 合并；
     // sheet 只做发现与预填——三客户端意图由会话页 send() 既有拦截执行，零重复语义）
     @State private var slashCommands: [WorkspaceConfigInfo.SlashCommand] = []
+    /// P-10：已保存工作流清单（listSavedWorkflows），支持新建会话一键 `createSession → startSavedWorkflow`
+    @State private var savedWorkflows: [SavedWorkflowSummary] = []
+    @State private var launchingWorkflowName: String? = nil
     // 模型/思考自绘面板（ComposerOptionSheet 统一语言，用户 2026-10-07「样式一致」）
     @State private var composerSheet: ComposerSheetKind?
     /// 二级模型选择器（2026-11-25 批4）
@@ -83,6 +86,18 @@ struct NewConversationSheet: View {
         let prefix = trimmed.dropFirst().split(separator: " ", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
         guard !prefix.contains("\n") else { return [] }
         return slashCommands.filter { $0.name.lowercased().hasPrefix(prefix) }
+    }
+
+    /// P-10：输入 "/" 时同步匹配已保存工作流，一键启动
+    private var slashSavedWorkflowMatches: [SavedWorkflowSummary] {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/"), inputFocused else { return [] }
+        let prefix = trimmed.dropFirst().split(separator: " ", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
+        guard !prefix.contains("\n") else { return [] }
+        if prefix.isEmpty { return savedWorkflows }
+        return savedWorkflows.filter {
+            $0.name.lowercased().contains(prefix) || $0.description.lowercased().contains(prefix)
+        }
     }
 
     private var suggestions: [(String, String)] {
@@ -125,6 +140,9 @@ struct NewConversationSheet: View {
                         executorSection
                     }
                     settingsSection
+                    if !inputFocused, !savedWorkflows.isEmpty {
+                        savedWorkflowsSection
+                    }
                     if !inputFocused {
                         suggestionSection
                     }
@@ -133,14 +151,14 @@ struct NewConversationSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
 
-            // 防御兜底：未连接态 Empty store 的 createConversation 返回空 id（写面
-            // 如实失败）——如实提示，不产生 onCreated → openChat 假成功导航
+            // U-11：新建失败经 HumanErrorBanner 人话化呈现，同时保留技术详情折叠
             if let createFailure {
-                Text(createFailure)
-                    .font(T.font(11))
-                    .foregroundColor(T.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("03-create-fail")
+                HumanErrorBanner(
+                    rawError: createFailure,
+                    identifier: "03-create-fail",
+                    onDismiss: { self.createFailure = nil })
+                .padding(.horizontal, T.sp4)
+                .padding(.top, T.sp1)
             }
             PrimaryButton(title: "开始任务", identifier: "03-submit-start") {
                 Task { await submit() }
@@ -202,11 +220,12 @@ struct NewConversationSheet: View {
             case .clipboard: pasteClipboardIntoStaging()
             case .mentionFiles: showFilePicker = true
             case .lastInput: cycleLastInputIntoTitle()
+            case .whiteboard: break
             case nil: break
             }
             pendingAttachmentSource = nil
         }) {
-            AttachmentSourceSheet { source in
+            AttachmentSourceSheet(supportsWhiteboard: false) { source in
                 pendingAttachmentSource = source
                 showAttachmentSource = false
             }
@@ -698,6 +717,8 @@ struct NewConversationSheet: View {
             // slash 建议数据源（内建 + workspace-config 合并，与会话页 slashMenuCommands 同构）
             let config = await conversationStore.workspaceConfig()
             slashCommands = ChatViewModel.mergedSlashCommands(config: config)
+            // P-10：拉取已保存工作流供新建会话一键启动
+            savedWorkflows = await conversationStore.listSavedWorkflows()
         }
         let last = NewSessionContextStore.loadLast()
         // 机器层恢复（用户报障 2026-10-07「连接态胶囊仍显示云端沙盒」根因：上次上下文
@@ -745,7 +766,7 @@ struct NewConversationSheet: View {
             stagedFilesRow
             // slash 建议（输入 "/" 触发，与会话页 composer 同构：选中插入 "/name "，
             // 发送侧三客户端意图由会话页既有拦截执行）
-            if !slashMatches.isEmpty {
+            if !slashMatches.isEmpty || !slashSavedWorkflowMatches.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(slashMatches) { command in
                         Button {
@@ -768,6 +789,42 @@ struct NewConversationSheet: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("03-slash-\(command.name)")
+                    }
+                    if !slashSavedWorkflowMatches.isEmpty {
+                        if !slashMatches.isEmpty {
+                            Divider().overlay(T.border)
+                        }
+                        ForEach(slashSavedWorkflowMatches) { workflow in
+                            Button {
+                                Task { await launchSavedWorkflow(workflow) }
+                            } label: {
+                                HStack(spacing: T.sp2) {
+                                    Image(systemName: "flowchart")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(T.seal)
+                                    Text(workflow.name)
+                                        .font(T.mono(13, .semibold))
+                                        .foregroundColor(T.text)
+                                        .lineLimit(1)
+                                    if !workflow.description.isEmpty {
+                                        Text(workflow.description)
+                                            .font(T.font(11))
+                                            .foregroundColor(T.text3)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Text(String(localized: "运行"))
+                                        .font(T.font(11, .semibold))
+                                        .foregroundColor(T.seal)
+                                }
+                                .padding(.horizontal, T.sp3)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isSubmitting)
+                            .accessibilityIdentifier("03-slash-saved-wf-\(workflow.name)")
+                        }
                     }
                 }
                 .background(T.bgCard)
@@ -1094,6 +1151,113 @@ struct NewConversationSheet: View {
               !provider.isEmpty else { return nil }
         let thought = selectedThought ?? modelInfo?.activeThoughtLevel ?? ""
         return NewSessionModelSelection(providerId: provider, modelId: model, reasoningLevel: thought)
+    }
+
+    /// P-10：已保存工作流一键启动区（`createSession → startSavedWorkflow`）
+    private var savedWorkflowsSection: some View {
+        VStack(alignment: .leading, spacing: T.sp2) {
+            Text(String(localized: "已保存工作流"))
+                .font(T.font(13, .semibold))
+                .foregroundColor(T.text3)
+            VStack(spacing: 0) {
+                ForEach(Array(savedWorkflows.enumerated()), id: \.element.id) { index, workflow in
+                    Button {
+                        Task { await launchSavedWorkflow(workflow) }
+                    } label: {
+                        HStack(spacing: T.sp2) {
+                            Image(systemName: "flowchart.fill")
+                                .font(.system(size: 13))
+                                .foregroundColor(T.seal)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(workflow.name)
+                                    .font(T.font(14, .semibold))
+                                    .foregroundColor(T.text)
+                                    .lineLimit(1)
+                                if !workflow.description.isEmpty {
+                                    Text(workflow.description)
+                                        .font(T.font(12))
+                                        .foregroundColor(T.text3)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            if launchingWorkflowName == workflow.name {
+                                SpinnerView(size: 13)
+                            } else {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(T.seal)
+                            }
+                        }
+                        .padding(.horizontal, T.sp3)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isSubmitting)
+                    .accessibilityIdentifier("03-saved-wf-\(workflow.name)")
+                    if index < savedWorkflows.count - 1 {
+                        Divider().overlay(T.border).padding(.leading, 44)
+                    }
+                }
+            }
+            .background(T.bgCard)
+            .clipShape(RoundedRectangle(cornerRadius: T.rL))
+        }
+    }
+
+    private func launchSavedWorkflow(_ workflow: SavedWorkflowSummary) async {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        launchingWorkflowName = workflow.name
+        createFailure = nil
+        defer {
+            isSubmitting = false
+            launchingWorkflowName = nil
+        }
+        let targetWorkspacePath = projectPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentWsPath = session.connection.workspace?.path.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !targetWorkspacePath.isEmpty && targetWorkspacePath != currentWsPath {
+            let draft = await conversationStore.createConversation(
+                title: "",
+                directory: targetWorkspacePath,
+                executor: executor,
+                modelSelection: pendingModelSelection())
+            guard guardCreated(draft) else { return }
+            let ackValue = await conversationStore.startSavedWorkflow(
+                draft.id, name: workflow.name, scope: workflow.scope, args: nil)
+            let ack = CommandAck(ackValue)
+            if ackValue == nil || ack.isFailure {
+                _ = await conversationStore.deleteTask(draft.id)
+                createFailure = ack.failureText ?? String(localized: "启动工作流失败，请稍后重试。")
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                return
+            }
+            finishCreated(draft)
+            return
+        }
+
+        let ackValue = await conversationStore.startSavedWorkflow(
+            nil, name: workflow.name, scope: workflow.scope, args: nil)
+        let ack = CommandAck(ackValue)
+        let createdId = ackValue?["sessionId"]?.stringValue
+            ?? ackValue?["result"]?.objectValue?["sessionId"]?.stringValue
+            ?? ackValue?["result"]?.objectValue?["session"]?.objectValue?["sessionId"]?.stringValue
+        guard ackValue != nil, !ack.isFailure, let createdId, !createdId.isEmpty else {
+            createFailure = ack.failureText ?? String(localized: "启动工作流失败，请稍后重试。")
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
+        let all = await conversationStore.conversations()
+        let created = all.first(where: { $0.id == createdId }) ?? Conversation(
+            id: createdId,
+            title: workflow.name,
+            summary: workflow.description,
+            directory: targetWorkspacePath.isEmpty ? currentWsPath : targetWorkspacePath,
+            updatedAt: Date(),
+            isRunning: true)
+        finishCreated(created)
     }
 
     private var suggestionSection: some View {

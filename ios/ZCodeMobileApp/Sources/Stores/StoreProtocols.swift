@@ -297,6 +297,8 @@ protocol ConversationStore: AnyObject, Sendable {
     func startSavedWorkflow(
         _ conversationID: String?, name: String, scope: String?,
         args: [String: JSONValue]?) async -> JSONValue?
+    /// P-10：拉取当前工作区已保存工作流清单（`zcode-agent.listSavedWorkflows`）
+    func listSavedWorkflows() async -> [SavedWorkflowSummary]
     // MARK: workspace hook 信任审核（web 对齐：respond/request/toggle/revoke 四命令，
     // 均非 CAS 普通信封；payload 基座 M8e 字段族由远端实现从挂起交互透传）
     /// 应答信任审核（decision:{action:'trust_selected', reviewItemIds}，web 实证唯一
@@ -611,6 +613,7 @@ extension ConversationStore {
     func startSavedWorkflow(
         _ conversationID: String?, name: String, scope: String?,
         args: [String: JSONValue]?) async -> JSONValue? { nil }
+    func listSavedWorkflows() async -> [SavedWorkflowSummary] { [] }
     // MARK: workspace hook 信任审核（演示态无 hook 审核面，默认空实现；远端实现覆写）
     func respondWorkspaceHookReview(
         _ conversationID: String, reviewItemIds: [String]) async -> JSONValue? { nil }

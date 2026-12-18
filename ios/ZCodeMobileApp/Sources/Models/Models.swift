@@ -733,6 +733,20 @@ struct RemotePendingInteraction: Identifiable, Equatable {
         let remaining = deadline.timeIntervalSinceNow
         return min(1, max(0, remaining / span))
     }
+
+    /// U-06：提问卡头部精确读秒（剩余秒数 > 0 且未暂停时返回；支持单测）
+    func remainingCountdownSeconds(at now: Date) -> Int? {
+        guard isUserInput,
+              autoResolutionState != "snoozed",
+              let deadline = autoResolutionDeadline else { return nil }
+        let remaining = Int(ceil(deadline.timeIntervalSince(now)))
+        return remaining > 0 ? remaining : nil
+    }
+
+    static func formatCountdownMMSS(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
 }
 
 /// 会话消息：用户气泡 / Agent 正文 / 内嵌思考折叠块、工具卡、todo 卡、提问卡
@@ -1207,4 +1221,13 @@ extension Conversation {
         }
         return result
     }
+}
+
+/// P-10：已保存工作流摘要（`zcode-agent.listSavedWorkflows` 投影；供新建会话与 `/` 快捷面板一键启动）
+struct SavedWorkflowSummary: Identifiable, Equatable, Sendable {
+    var name: String
+    var description: String
+    var scope: String?
+
+    var id: String { "\(scope ?? "project"):\(name)" }
 }

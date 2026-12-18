@@ -1,0 +1,110 @@
+.tabbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  min-height: 104rpx;
+  padding-top: 8rpx;
+  background-color: var(--color-card);
+  border-top: 2rpx solid var(--color-border);
+}
+
+.tabbar__item {
+  flex: 1;
+  min-height: 88rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4rpx;
+  color: var(--color-muted);
+}
+
+.tabbar__item--on {
+  color: var(--color-foreground);
+}
+
+.tabbar__icon-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tabbar__glyph {
+  font-size: 26rpx;
+  font-weight: 500;
+}
+
+.tabbar__item--on .tabbar__glyph {
+  font-weight: 600;
+}
+
+/* V-08：未选中且无待批时用单色墨灰线框印章（不给红印叠半透明变肉粉），选中或有待批才亮朱磦 */
+.tabbar__seal {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 10rpx;
+  border: 2rpx solid var(--color-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: transparent;
+}
+
+.tabbar__seal-ch {
+  font-size: 24rpx;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+
+.tabbar__seal--lit {
+  background-color: var(--color-seal);
+  border-color: var(--color-seal);
+}
+
+.tabbar__seal--lit .tabbar__seal-ch {
+  color: var(--color-on-seal);
+}
+
+.tabbar__sub {
+  font-size: 22rpx;
+  color: var(--color-muted);
+}
+
+.tabbar__sub--seal {
+  color: var(--color-seal);
+  font-weight: 600;
+}
+
+/* V-08：角标加纸色描边环（cutout ring），防止红角标叠红印糊成一团 */
+.tabbar__badge {
+  position: absolute;
+  top: -10rpx;
+  right: -22rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background-color: var(--color-seal);
+  border: 3rpx solid var(--color-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tabbar__badge-text {
+  font-size: 20rpx;
+  font-weight: 700;
+  color: var(--color-on-seal);
+}
+
+.tabbar__dot {
+  position: absolute;
+  top: -4rpx;
+  right: -14rpx;
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background-color: var(--color-seal);
+}

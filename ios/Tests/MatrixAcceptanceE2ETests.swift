@@ -1478,12 +1478,15 @@ final class MatrixAcceptanceE2ETests: XCTestCase {
         let composer = element(application, "05-composer-input")
         XCTAssertTrue(composer.waitForExistence(timeout: 12), "应进入会话详情")
 
-        // 打开白板浮层
+        // 打开白板浮层（P-07：白板迁入 ⋯ 菜单 / `+` 附件菜单，释放顶栏给高频「更改」）
         snap(application, "matrix-036-debug-chat-header")
-        // 头部容器 05-header 的 identifier 级联覆盖直接子元素 identifier（树探针实证）
-        // ——按钮带显式 a11y label「白板」（ChatView），按 label 查
         let whiteboardButton = application.buttons["白板"]
-        XCTAssertTrue(whiteboardButton.waitForExistence(timeout: 8), "头部应有白板入口")
+        if !whiteboardButton.exists {
+            let moreButton = element(application, "05-act-more")
+            XCTAssertTrue(moreButton.waitForExistence(timeout: 8), "顶栏应有更多菜单入口")
+            moreButton.tap()
+        }
+        XCTAssertTrue(whiteboardButton.waitForExistence(timeout: 8), "应能定位白板入口")
         whiteboardButton.tap()
         XCTAssertTrue(element(application, "36-act-add-to-chat").waitForExistence(timeout: 8),
                       "白板浮层应呈现（添加到聊天入口在场）")

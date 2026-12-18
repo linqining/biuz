@@ -158,6 +158,8 @@ struct ApprovalInteractionCard: View {
     // 观察依赖经 @Observable 属性读取照常生效（卡内无 binding，@Bindable 已不需要）
     var viewModel: any InteractionDeciding
     let interaction: RemotePendingInteraction
+    /// U-01：卡内输入框焦点变化回调（聚焦时宿主自动隐藏底部 ComposerBar 与 QueueBar，保住审批动作钮）
+    var onInputFocusChange: ((Bool) -> Void)? = nil
 
     /// 授权范围两档（A-3：原 task 档在 wire 四族值域无对应，删除；
     /// 服务端携带等效自定义 id 时经 customOptions 直选呈现，不进两步矩阵）
@@ -192,6 +194,8 @@ struct ApprovalInteractionCard: View {
     @State private var decisionError: String?
     // G21（2026-11-25）：拒绝反馈原文（freeText=true 才显示输入行；仅拒绝时携带）
     @State private var feedbackText = ""
+    @FocusState private var feedbackFocused: Bool
+    @Environment(AppSettingsModel.self) private var appSettings
 
     /// G21 / U6：反馈行在场判定（web PermissionDialog.tsx:631 hasFeedbackInput 同构——
     /// request.freeText === true 或存在工作流 refine 选项时展示）
@@ -259,6 +263,7 @@ struct ApprovalInteractionCard: View {
                         String(localized: "告诉模型接下来应该怎么做..."),
                         text: $feedbackText,
                         axis: .vertical)
+                        .focused($feedbackFocused)
                         .font(T.font(13))
                         .lineLimit(1...3)
                         .padding(T.sp2)
@@ -302,6 +307,7 @@ struct ApprovalInteractionCard: View {
                         String(localized: "告诉模型接下来应该怎么做..."),
                         text: $feedbackText,
                         axis: .vertical)
+                        .focused($feedbackFocused)
                         .font(T.font(13))
                         .lineLimit(1...3)
                         .padding(T.sp2)
@@ -341,8 +347,7 @@ struct ApprovalInteractionCard: View {
                 }
             }
             if let decisionError {
-                // U-5：失败态错误行（controlFeedback 口径，reasonCode 透出）
-                Text(decisionError)
+                Text(ChatErrorFormatter.displaySummary(decisionError, developerMode: appSettings.effectiveDeveloperMode))
                     .font(T.font(11))
                     .foregroundColor(T.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,6 +360,12 @@ struct ApprovalInteractionCard: View {
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .onChange(of: feedbackFocused) { _, focused in
+            onInputFocusChange?(focused)
+        }
+        .onDisappear {
+            if feedbackFocused { onInputFocusChange?(false) }
+        }
         // 首帧按服务端 options 组合定默认档（首个两方向齐全的档）
         .onAppear {
             scope = matrix.defaultScopeAlways() ? .always : .once
@@ -603,11 +614,15 @@ struct PlanApprovalCard: View {
     // 2026-11-25 待批 tab 批2：协议化（InteractionDeciding）——与 ApprovalInteractionCard 同口径
     var viewModel: any InteractionDeciding
     let interaction: RemotePendingInteraction
+    /// U-01：卡内输入框焦点变化回调（聚焦时宿主自动隐藏底部 ComposerBar 与 QueueBar）
+    var onInputFocusChange: ((Bool) -> Void)? = nil
     @State private var deciding = false
     @State private var feedbackText = ""
+    @FocusState private var feedbackFocused: Bool
     @State private var showFullscreenReview = false
     // A-3/U-5：计划决议失败如实回显（回执拒绝/未送达），卡片不撤、按钮恢复
     @State private var decisionError: String?
+    @Environment(AppSettingsModel.self) private var appSettings
 
     private var trimmedFeedback: String {
         feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -685,6 +700,7 @@ struct PlanApprovalCard: View {
                 .accessibilityIdentifier("05-plan-body")
             }
             TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText, axis: .vertical)
+                .focused($feedbackFocused)
                 .lineLimit(1...4)
                 .textFieldStyle(.plain)
                 .font(T.font(13))
@@ -723,8 +739,7 @@ struct PlanApprovalCard: View {
                 .accessibilityIdentifier("05-act-plan-approve")
             }
             if let decisionError {
-                // U-5：失败态错误行（「计划决议」语境，controlFeedback 口径）
-                Text(decisionError)
+                Text(ChatErrorFormatter.displaySummary(decisionError, developerMode: appSettings.effectiveDeveloperMode))
                     .font(T.font(11))
                     .foregroundColor(T.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -735,6 +750,12 @@ struct PlanApprovalCard: View {
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .onChange(of: feedbackFocused) { _, focused in
+            onInputFocusChange?(focused)
+        }
+        .onDisappear {
+            if feedbackFocused { onInputFocusChange?(false) }
+        }
         .sheet(isPresented: $showFullscreenReview) {
             PlanFullscreenReviewSheet(
                 title: interaction.title,
@@ -1039,22 +1060,24 @@ struct WorkspaceHookReviewCard: View {
             }
             .foregroundColor(T.accentText)
             .padding(.horizontal, T.sp3)
-            .frame(minHeight: 30)
+            .frame(minHeight: 32)
             .background(T.accentDim)
             .clipShape(Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .disabled(requesting || deciding)
         .accessibilityIdentifier("05-hook-act-request")
     }
 
-    /// 单项行：选择圈（待信任项）+ 标题/说明 + 状态胶囊；已信任项呈撤销入口
+    /// 单项行：选择圈（待信任项）+ 标题/说明 + 状态胶囊；已信任项呈撤销入口（U-07 热区 ≥44pt）
     private func itemRow(_ item: WorkspaceHookReviewItem) -> some View {
-        HStack(alignment: .top, spacing: T.sp2) {
+        HStack(alignment: .center, spacing: T.sp2) {
             if item.isTrusted {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 14))
                     .foregroundColor(T.accentText)
-                    .frame(width: 24)
+                    .frame(width: 32, height: 32)
             } else {
                 Button {
                     if selectedIds.contains(item.id) {
@@ -1067,9 +1090,10 @@ struct WorkspaceHookReviewCard: View {
                           ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 16))
                         .foregroundColor(selectedIds.contains(item.id) ? T.accentText : T.text3)
-                        .frame(width: 24)
-                        .frame(minHeight: 30)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(deciding)
                 .accessibilityIdentifier("05-hook-select-\(item.id)")
             }
@@ -1088,7 +1112,7 @@ struct WorkspaceHookReviewCard: View {
             Spacer(minLength: 0)
             if let trustState = item.trustState, !trustState.isEmpty {
                 Text(trustState == "trusted_persistent" ? String(localized: "已信任") : trustState)
-                    .font(T.font(10))
+                    .font(T.font(11))
                     .foregroundColor(item.isTrusted ? T.accentText : T.text3)
             }
             if item.isTrusted, onRevoke != nil {
@@ -1096,9 +1120,13 @@ struct WorkspaceHookReviewCard: View {
                     pendingRevokeItem = item
                 } label: {
                     Text("撤销")
-                        .font(T.font(11, .medium))
+                        .font(T.font(12, .medium))
                         .foregroundColor(T.red)
+                        .padding(.horizontal, T.sp2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(deciding)
                 .accessibilityIdentifier("05-hook-revoke-\(item.id)")
             }
@@ -1185,6 +1213,8 @@ struct UserInputInteractionCard: View {
     // 2026-11-25 待批 tab 批2：协议化（InteractionDeciding）——与 ApprovalInteractionCard 同口径
     var viewModel: any InteractionDeciding
     let interaction: RemotePendingInteraction
+    /// U-01：卡内输入框焦点变化回调（聚焦时宿主自动隐藏底部 ComposerBar 与 QueueBar）
+    var onInputFocusChange: ((Bool) -> Void)? = nil
 
     /// qid → 已选 option value（多选集合；单选只保留一个）
     @State private var selections: [String: Set<String>] = [:]
@@ -1193,6 +1223,8 @@ struct UserInputInteractionCard: View {
     /// 单题（无 questions）选项
     @State private var simpleSelection: String?
     @State private var simpleText = ""
+    @FocusState private var inputFocused: Bool
+    @Environment(AppSettingsModel.self) private var appSettings
     @State private var submitting = false
     @State private var snoozing = false
     @State private var snoozeUnsupported = false
@@ -1276,6 +1308,49 @@ struct UserInputInteractionCard: View {
                 }
                 .disabled(submitting)
                 .accessibilityIdentifier("05-userinput-cancel")
+            }
+            // U-06：提问卡头部精确读秒倒计时条（⏱ mm:ss 后自动提交 + [暂停]，触控热区 ≥44×36pt）
+            if interaction.autoResolutionDeadline != nil,
+               interaction.autoResolutionState != "snoozed",
+               !autoSnoozeSent,
+               !snoozeUnsupported {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if let remaining = interaction.remainingCountdownSeconds(at: context.date) {
+                        HStack(spacing: T.sp2) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(T.orange)
+                            Text(String(localized: "\(RemotePendingInteraction.formatCountdownMMSS(remaining)) 后自动提交"))
+                                .font(T.mono(12, .semibold))
+                                .monospacedDigit()
+                                .foregroundColor(T.text)
+                            Spacer(minLength: 4)
+                            Button {
+                                snooze()
+                            } label: {
+                                Text(snoozing ? String(localized: "暂停中…") : String(localized: "暂停"))
+                                    .font(T.font(12, .semibold))
+                                    .foregroundColor(T.accentText)
+                                    .padding(.horizontal, T.sp3)
+                                    .frame(minHeight: 32)
+                                    .background(T.bgElevated)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(T.borderStrong, lineWidth: 1))
+                                    .frame(minWidth: 52, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(snoozing || submitting)
+                            .accessibilityIdentifier("05-userinput-act-later")
+                        }
+                        .padding(.horizontal, T.sp3)
+                        .padding(.vertical, 2)
+                        .background(T.orangeDim)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("05-userinput-countdown-bar")
+                    }
+                }
             }
             if interaction.questions.isEmpty {
                 simpleQuestion
@@ -1367,25 +1442,22 @@ struct UserInputInteractionCard: View {
                 }
             }
             if let errorText {
-                Text(errorText)
+                Text(ChatErrorFormatter.displaySummary(errorText, developerMode: appSettings.effectiveDeveloperMode))
                     .font(T.font(11))
                     .foregroundColor(T.red)
                     .accessibilityIdentifier("05-userinput-error")
-            }
-            // P4 纠偏：仅在提问处于自动提交倒计时且未暂停时呈现「暂停倒计时」，绝不隐藏卡片
-            if interaction.autoResolutionState == "visibleCountdown", !autoSnoozeSent, !snoozeUnsupported {
-                TextActionButton(
-                    title: snoozing ? LocalizedStringKey("暂停中…") : LocalizedStringKey("暂停倒计时"),
-                    tint: T.text3,
-                    action: { snooze() },
-                    identifier: "05-userinput-act-later")
-                    .disabled(snoozing || submitting)
             }
         }
         .padding(T.sp3)
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .onChange(of: inputFocused) { _, focused in
+            onInputFocusChange?(focused)
+        }
+        .onDisappear {
+            if inputFocused { onInputFocusChange?(false) }
+        }
         .confirmationDialog(
             "放弃已填写的回答并取消提问？",
             isPresented: $showCancelConfirm,
@@ -1449,8 +1521,10 @@ struct UserInputInteractionCard: View {
                     Group {
                         if interaction.sensitive {
                             SecureField(String(localized: "请输入（敏感内容）"), text: $simpleText)
+                                .focused($inputFocused)
                         } else {
                             TextField(String(localized: "输入回答"), text: $simpleText)
+                                .focused($inputFocused)
                         }
                     }
                     .textFieldStyle(.plain)
@@ -1529,14 +1603,16 @@ struct UserInputInteractionCard: View {
                 Group {
                     if interaction.sensitive {
                         SecureField(String(localized: "补充回答（敏感内容，可选）"), text: binding(for: question.id))
+                            .focused($inputFocused)
                     } else {
                         TextField(String(localized: "补充回答（可选）"), text: binding(for: question.id))
+                            .focused($inputFocused)
                     }
                 }
                 .textFieldStyle(.plain)
                 .font(T.font(13))
                 .padding(.horizontal, T.sp3)
-                .frame(minHeight: 42)
+                .frame(minHeight: 44)
                 .background(T.bgElevated)
                 .clipShape(RoundedRectangle(cornerRadius: T.rM))
                 .accessibilityIdentifier("05-userinput-text-\(question.id)")

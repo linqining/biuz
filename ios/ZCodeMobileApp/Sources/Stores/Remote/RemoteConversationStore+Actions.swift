@@ -407,6 +407,49 @@ extension RemoteConversationStore {
         return startAck
     }
 
+    /// P-10：拉取已保存工作流清单（`zcode-agent.listSavedWorkflows`）
+    func listSavedWorkflows() async -> [SavedWorkflowSummary] {
+        guard let connection else { return [] }
+        var builder = JSONObjectBuilder()
+        builder.set("workspacePath", workspace.path)
+        if let identity = workspace.workspaceIdentity, !identity.isEmpty {
+            builder.set("workspaceIdentity", identity)
+        }
+        guard let result = try? await connection.call(
+            "zcode-agent", "listSavedWorkflows", .json(.object(builder.fields))) else {
+            return []
+        }
+        let items = result.jsonValue?["workflows"]?.arrayValue
+            ?? result.jsonValue?["savedWorkflows"]?.arrayValue
+            ?? result.jsonValue?["items"]?.arrayValue
+            ?? result.jsonValue?.arrayValue
+            ?? []
+        return Self.parseSavedWorkflows(items)
+    }
+
+    static func parseSavedWorkflows(_ items: [JSONValue]) -> [SavedWorkflowSummary] {
+        var seen = Set<String>()
+        var output: [SavedWorkflowSummary] = []
+        for item in items {
+            guard let dict = item.objectValue,
+                  let rawName = dict["name"]?.stringValue
+                      ?? dict["workflowName"]?.stringValue
+                      ?? dict["id"]?.stringValue else { continue }
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { continue }
+            let scope = dict["scope"]?.stringValue
+            let desc = (dict["description"]?.stringValue
+                ?? dict["meta"]?.objectValue?["description"]?.stringValue
+                ?? dict["path"]?.stringValue
+                ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let summary = SavedWorkflowSummary(name: name, description: desc, scope: scope)
+            if seen.insert(summary.id).inserted {
+                output.append(summary)
+            }
+        }
+        return output
+    }
+
     // MARK: 工作流 run 保存（G25，2026-11-25）
     //
     // web 完成卡「保存/再次运行」读写面【实证·上游仓 zcodeAgentWorkflowParams.ts:53-74 +

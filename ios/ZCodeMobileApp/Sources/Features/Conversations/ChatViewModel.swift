@@ -106,6 +106,9 @@ final class ChatViewModel: InteractionDeciding {
     /// 内联失败横幅（读面三态纪律 §5-12 的补全：有 last-good 消息时同步失败不再
     /// 被折叠成正常态，与内容共存呈现；控制面拒因〔如 retryTurn〕也走此通道）
     var inlineFailureText: String?
+    /// U-11：最近一次可重放的控制命令（点「同步并重试」时先 triggerResync 再自动重放）
+    var lastRetryableCommand: (() async -> Void)?
+    var isRecoveringInlineFailure = false
 
     /// 会话投影错误（`state.control.lastError`；web `ChatErrorBanner` 同源）。
     ///
@@ -418,6 +421,9 @@ final class ChatViewModel: InteractionDeciding {
         recordControlDiag("switchModel=\(model) thought=\(thought)", workId: nil, ack: ack)
         if let failure = Self.controlFeedback(ack, verb: "model") {
             modelSwitchFailureText = failure
+            lastRetryableCommand = { [weak self] in
+                _ = await self?.switchModel(model, thoughtLevel: thoughtLevel)
+            }
             return failure
         }
         guard let ack, CommandAck(ack).isAuthoritativeSuccess else {
@@ -488,6 +494,9 @@ final class ChatViewModel: InteractionDeciding {
         recordControlDiag("collabMode=\(mode)", workId: nil, ack: ack)
         if let failure = Self.controlFeedback(ack, verb: "collaborationMode") {
             collaborationModeFailureText = failure
+            lastRetryableCommand = { [weak self] in
+                _ = await self?.switchCollaborationMode(mode)
+            }
             return failure
         }
         guard let ack, CommandAck(ack).isAuthoritativeSuccess else {
@@ -1042,19 +1051,71 @@ final class ChatViewModel: InteractionDeciding {
         }
     }
 
-    /// 会话内消息搜索（P2-3）：对已加载 messages 本地检索 + 命中计数
+    /// U-08 会话内消息搜索：保留完整时间线上下文不过滤，仅计算有序命中消息 ID 与高亮关键词
     var searchQuery: String = ""
     var isSearchActive = false
+
+    nonisolated static func messageMatchesSearch(_ message: ChatMessage, query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return message.text.localizedCaseInsensitiveContains(trimmed)
+            || (message.toolCall?.kind.rawValue.localizedCaseInsensitiveContains(trimmed) ?? false)
+            || (message.toolCall?.target.localizedCaseInsensitiveContains(trimmed) ?? false)
+            || (message.toolCall?.output?.localizedCaseInsensitiveContains(trimmed) ?? false)
+    }
+
+    nonisolated static func matchedMessageIDs(in messages: [ChatMessage], query: String) -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return messages.compactMap { Self.messageMatchesSearch($0, query: trimmed) ? $0.id : nil }
+    }
+
+    var matchedMessageIDs: [String] {
+        Self.matchedMessageIDs(in: messages, query: searchQuery)
+    }
+
     var filteredMessages: [ChatMessage] {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return messages }
-        return messages.filter {
-            $0.text.localizedCaseInsensitiveContains(query)
-                || ($0.toolCall?.target.localizedCaseInsensitiveContains(query) ?? false)
-                || ($0.toolCall?.output?.localizedCaseInsensitiveContains(query) ?? false)
+        return messages.filter { Self.messageMatchesSearch($0, query: query) }
+    }
+    var searchHitCount: Int { matchedMessageIDs.count }
+
+    /// U-11：CAS 水位失步或瞬态失败一键自愈（先向桌面请求会话快照 resync，再重放挂起命令或刷新会话）
+    func recoverFromError(kind: HumanErrorRecoveryKind, retrySendIfNeeded: Bool = false) async {
+        guard !isRecoveringInlineFailure else { return }
+        isRecoveringInlineFailure = true
+        defer { isRecoveringInlineFailure = false }
+        if kind == .resyncAndRetry {
+            await store.triggerResync(conversationID)
+        }
+        inlineFailureText = nil
+        if retrySendIfNeeded {
+            _ = await send()
+            return
+        }
+        if let retryAction = lastRetryableCommand {
+            lastRetryableCommand = nil
+            await retryAction()
+        } else {
+            await load()
         }
     }
-    var searchHitCount: Int { filteredMessages.count }
+
+    /// U-11：查询派生新会话的人类可读标题（禁止向普通用户直打 sess_xxx UUID）
+    func resolveForkDisplayTitle(for childSessionID: String) async -> String? {
+        if let cached = await store.cachedConversation(childSessionID) {
+            let clean = cached.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty, clean != childSessionID { return clean }
+        }
+        let all = await store.conversations()
+        if let found = all.first(where: { $0.id == childSessionID }) {
+            let clean = found.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty, clean != childSessionID { return clean }
+        }
+        let parentClean = conversation?.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return parentClean.isEmpty ? nil : parentClean
+    }
 
     init(store: ConversationStore, conversationID: String) {
         self.store = store
@@ -1929,6 +1990,28 @@ final class ChatViewModel: InteractionDeciding {
     /// `#` 会话命中（query 防抖服务端检索；空 query 空 = 提示输入）
     var triggerSessions: [Conversation] = []
     var triggerSessionsLoading = false
+    /// P-10：`/` 已保存工作流候选（懒加载一次；一键执行 createSession → startSavedWorkflow）
+    var triggerSavedWorkflows: [SavedWorkflowSummary] = []
+    var triggerSavedWorkflowsLoaded = false
+
+    func loadTriggerSavedWorkflowsIfNeeded() async {
+        guard !triggerSavedWorkflowsLoaded else { return }
+        triggerSavedWorkflowsLoaded = true
+        triggerSavedWorkflows = await store.listSavedWorkflows()
+    }
+
+    /// P-10：一键启动已保存工作流（走 store.startSavedWorkflow 两步式 createSession → startSavedWorkflow）
+    func launchSavedWorkflow(_ workflow: SavedWorkflowSummary) async -> (sessionId: String?, failure: String?) {
+        let ack = await store.startSavedWorkflow(nil, name: workflow.name, scope: workflow.scope, args: nil)
+        recordControlDiag("startSavedWorkflow=\(workflow.name)", workId: workflow.name, ack: ack)
+        if let failure = Self.controlFeedback(ack, verb: "startSavedWorkflow") {
+            return (nil, failure)
+        }
+        let sid = ack?["sessionId"]?.stringValue
+            ?? ack?["result"]?.objectValue?["sessionId"]?.stringValue
+            ?? ack?["result"]?.objectValue?["session"]?.objectValue?["sessionId"]?.stringValue
+        return (sid, nil)
+    }
 
     func loadTriggerSkillsIfNeeded() async {
         guard !triggerSkillsLoaded else { return }
@@ -2196,6 +2279,9 @@ final class ChatViewModel: InteractionDeciding {
         recordControlDiag("retry", workId: nil, ack: ack)
         if let failure = Self.controlFeedback(ack, verb: "重试") {
             inlineFailureText = failure
+            lastRetryableCommand = { [weak self] in
+                await self?.retryTurn(rowId: rowId)
+            }
         }
     }
 

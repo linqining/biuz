@@ -7,6 +7,7 @@
 // 未接：RPC 数据源（连接层接入后 setSource 即亮）、行级动作（复制/赞踩）、审批卡。
 const layout = require('../../utils/layout.js');
 const model = require('../../utils/chat-model.js');
+const humanError = require('../../utils/human-error.js');
 const store = require('../../utils/chat-store.js');
 
 /** G49 滚动记忆键（web workspace::pane::session 的单 pane 简化）。 */
@@ -30,7 +31,10 @@ Page({
     mentionResults: [],
     mentionSessions: [],
     mentionSkills: [],
+    mentionWorkflows: [],
     workflowRuns: [],
+    runsExpanded: false,
+    workflowSummaryText: '',
     savedByRun: {}, // G25 收口：runId → {name,scope}（forRun 判定）
     workflowSaved: null, // {name, scope}
     promptHistoryPointer: null, // G18：null=未开始；0=走到头回空
@@ -60,6 +64,7 @@ Page({
     });
     this.unsubscribe = store.subscribe((state) => this.render(state));
     this.render(store.getState());
+    this._countdownTick = setInterval(() => this.tickCardCountdowns(), 1000);
     // G49 滚动位置记忆恢复（进程内 LRU——模块级 Map；web chatSessionScrollMemory
     // 同构：进程死即清，键 ws::session:<id>）
     const scrollMemory = require('../../utils/scroll-memory.js');
@@ -121,19 +126,41 @@ Page({
         Promise.all(probes.length ? probes : []).then((pairs) => {
           const savedByRun = {};
           pairs.forEach(function (p) { if (p.saved) savedByRun[p.id] = p.saved; });
-          this.setData({ workflowRuns: runs, savedByRun: savedByRun });
+          this.setData({
+            workflowRuns: runs,
+            savedByRun: savedByRun,
+            workflowSummaryText: this.summarizeWorkflowRuns(runs),
+          });
         });
-        this.setData({ workflowRuns: runs });
+        this.setData({
+          workflowRuns: runs,
+          workflowSummaryText: this.summarizeWorkflowRuns(runs),
+        });
       });
     }
   },
 
   onUnload() {
     if (this.unsubscribe) this.unsubscribe();
+    if (this._countdownTick) clearInterval(this._countdownTick);
     // G49 离开补终值
     if (this._lastScrollTop != null) {
       require('../../utils/scroll-memory.js').save(ChatScrollKey(this.data.sessionId), this._lastScrollTop);
     }
+  },
+
+  summarizeWorkflowRuns(runs) {
+    const list = Array.isArray(runs) ? runs : [];
+    if (!list.length) return '';
+    const live = list.filter(function (r) { return r.isLive; });
+    if (live.length) {
+      return '工作流运行中 · ' + live[0].name + (list.length > 1 ? '（共 ' + list.length + ' 项）' : '');
+    }
+    return '工作流记录 · ' + list[0].name + '（' + list.length + ' 项）';
+  },
+
+  onToggleRunsExpanded() {
+    this.setData({ runsExpanded: !this.data.runsExpanded });
   },
 
   render(state) {
@@ -144,7 +171,7 @@ Page({
     this.setData({
       status: state.status,
       rows: rows,
-      error: state.error || '',
+      error: state.error ? humanError.translateError(state.error).summary : '',
       title: model.headerTitle({ title: state.title }),
     });
     this.renderCards(state);
@@ -172,7 +199,8 @@ Page({
         questions: c.questions,
         plan: c.plan,
         scope: prev.scope || c.scope || 'once',
-        error: prev.error || c.error || '',
+        error: prev.error || (c.error ? humanError.translateError(c.error).summary : ''),
+        errorAction: prev.errorAction || (c.error ? humanError.translateError(c.error).action : ''),
         permissionFreeText: c.permissionFreeText === true,
         freeTextEnabled: c.freeTextEnabled === true,
         feedbackDraft: prev.feedbackDraft || '',
@@ -187,11 +215,66 @@ Page({
         pluginReason: c.pluginReason,
         pluginScope: c.pluginScope,
         pluginAction: c.pluginAction,
+        autoResolveDeadlineAt: c.autoResolveDeadlineAt || null,
+        autoResolveVisibleAt: c.autoResolveVisibleAt || null,
+        autoResolveSnoozedAt: prev.autoResolveSnoozedAt || c.autoResolveSnoozedAt || null,
+        countdownText: model.formatAutoResolveCountdown(Object.assign({}, c, {
+          autoResolveSnoozedAt: prev.autoResolveSnoozedAt || c.autoResolveSnoozedAt || null,
+        })),
       };
     });
     const self = this;
     cards.forEach(function (c) { c.qnow = self.wizardView(c); });
     this.setData({ cards: cards });
+  },
+
+  tickCardCountdowns() {
+    const cards = this.data.cards || [];
+    if (!cards.length) return;
+    let changed = false;
+    const next = cards.map(function (c) {
+      const text = model.formatAutoResolveCountdown(c);
+      if (text !== c.countdownText) {
+        changed = true;
+        return Object.assign({}, c, { countdownText: text });
+      }
+      return c;
+    });
+    if (changed) this.setData({ cards: next });
+  },
+
+  /** U-06 提问卡头部点击「暂停」自动提交倒计时。 */
+  onSnoozeCard(event) {
+    const id = event.currentTarget.dataset.id;
+    if (!id || !this.data.sessionId) return;
+    const conn = require('../../utils/connection.js');
+    conn.snoozeInteractionAutoResolution(this.data.sessionId, id).then((res) => {
+      if (res && res.ok) {
+        const now = Date.now();
+        this.setData({
+          cards: (this.data.cards || []).map(function (c) {
+            return c.id === id
+              ? Object.assign({}, c, { autoResolveSnoozedAt: now, countdownText: null })
+              : c;
+          }),
+        });
+      } else {
+        wx.showToast({ title: humanError.translateError((res && res.failure && res.failure.text) || '暂停失败').summary, icon: 'none' });
+      }
+    });
+  },
+
+  /** U-11 卡片 CAS/水位失步一键同步自愈。 */
+  onResyncCardError(event) {
+    const id = event.currentTarget.dataset.id;
+    if (this.data.sessionId) {
+      require('../../utils/connection.js').resyncSession(this.data.sessionId);
+    }
+    this.setData({
+      cards: (this.data.cards || []).map(function (c) {
+        return c.id === id ? Object.assign({}, c, { error: '', errorAction: '' }) : c;
+      }),
+    });
   },
 
   /**
@@ -399,8 +482,11 @@ Page({
     const conn = require('../../utils/connection.js');
     conn.resolveInteraction(this.data.sessionId, id, answer).then(function (res) {
       if (!res.ok) {
+        const translated = humanError.translateError(res.failure && res.failure.text);
         const cards = that.data.cards.map(function (c) {
-          return c.id === id ? Object.assign({}, c, { error: res.failure.text }) : c;
+          return c.id === id
+            ? Object.assign({}, c, { error: translated.summary, errorAction: translated.action })
+            : c;
         });
         that.setData({ cards: cards });
         return;
@@ -654,6 +740,20 @@ Page({
     });
   },
 
+  /** P-10 输入栏一键打开已保存工作流面板并启动工作流。 */
+  onWorkflowPickerOpen() {
+    this.setData({
+      mentionOpen: true,
+      mentionScope: 'workflows',
+      mentionQuery: '',
+      mentionWorkflows: [],
+    });
+    const conn = require('../../utils/connection.js');
+    conn.listSavedWorkflows().then((wfs) => {
+      this.setData({ mentionWorkflows: wfs });
+    });
+  },
+
   onMentionScope(event) {
     const scope = event.currentTarget.dataset.scope;
     this.setData({
@@ -662,6 +762,7 @@ Page({
       mentionResults: [],
       mentionSessions: [],
       mentionSkills: [],
+      mentionWorkflows: [],
     });
     if (scope === 'skills') {
       // $ 技能：拉全量技能清单（本地词表过滤；数据源 = skills.list）
@@ -669,7 +770,27 @@ Page({
       conn.listSkills().then((skills) => {
         this.setData({ mentionSkills: skills });
       });
+    } else if (scope === 'workflows') {
+      const conn = require('../../utils/connection.js');
+      conn.listSavedWorkflows().then((wfs) => {
+        this.setData({ mentionWorkflows: wfs });
+      });
     }
+  },
+
+  onLaunchSavedWorkflow(event) {
+    const name = event.currentTarget.dataset.name;
+    const scope = event.currentTarget.dataset.scope || 'project';
+    if (!name) return;
+    this.setData({ mentionOpen: false });
+    const conn = require('../../utils/connection.js');
+    conn.rerunWorkflow(name, scope).then((res) => {
+      if (!res || !res.ok) {
+        wx.showToast({ title: humanError.translateError((res && res.text) || '启动工作流失败').summary, icon: 'none' });
+        return;
+      }
+      wx.navigateTo({ url: '/pages/chat/chat?sessionId=' + encodeURIComponent(res.sessionId) });
+    });
   },
 
   /** G15 #会话候选检索（commandCenterSearch sessions 通道复用）。 */

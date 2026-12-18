@@ -369,6 +369,24 @@ fun SettingsScreen(
                     onClick = onOpenLanguage,
                 )
                 SettingsRowDivider()
+                // P-09：统一「显示思考过程」与「显示待办」，连接态与桌面端 setting 双向同步不脑裂
+                val surfaceForPrefs by session.storeSurface.collectAsStateWithLifecycle()
+                val modeForPrefs by session.mode.collectAsStateWithLifecycle()
+                val isConnectedForPrefs = modeForPrefs is AppSession.Mode.Connected
+                LaunchedEffect(isConnectedForPrefs, surfaceForPrefs.epoch) {
+                    if (!isConnectedForPrefs) return@LaunchedEffect
+                    val remote = runCatching {
+                        surfaceForPrefs.conversation.behaviorSettings()
+                    }.getOrNull() ?: return@LaunchedEffect
+                    remote["messageStreamShowReasoning"]?.boolValue?.let { remoteReasoning ->
+                        settings.setShowThinkingProcess(remoteReasoning)
+                        (surfaceForPrefs.conversation as? cn.biuz.android.store.RemoteConversationStore)
+                            ?.setShowThinkingProcessInPlace(remoteReasoning)
+                    }
+                    remote["messageStreamShowTodos"]?.boolValue?.let { remoteTodos ->
+                        settings.setShowTodosInStream(remoteTodos)
+                    }
+                }
                 val showThinkingProcess by settings.showThinkingProcess.collectAsStateWithLifecycle()
                 SettingsToggleRow(
                     title = stringResource(R.string.settings_row_thinking),
@@ -379,6 +397,16 @@ fun SettingsScreen(
                         (session.storeSurface.value.conversation as?
                             cn.biuz.android.store.RemoteConversationStore)
                             ?.setShowThinkingProcessInPlace(enabled)
+                        if (session.mode.value is AppSession.Mode.Connected) {
+                            scope.launch {
+                                runCatching {
+                                    session.storeSurface.value.conversation.setBehaviorSetting(
+                                        "messageStreamShowReasoning",
+                                        cn.biuz.android.protocol.JSONValue.Bool(enabled),
+                                    )
+                                }
+                            }
+                        }
                     },
                     testTagId = "12-row-thinking",
                 )
@@ -505,15 +533,6 @@ fun SettingsScreen(
                     onClick = { onOpenCapability("offPeak") },
                 )
                 SettingsRowDivider()
-                // 024 钩子（web Agent 能力组同位；hooks.loadHooks 只读清单）
-                SettingsNavRow(
-                    title = stringResource(R.string.hooks_title),
-                    icon = Icons.Outlined.Anchor,
-                    subtitle = stringResource(R.string.settings_row_hooks_sub),
-                    testTagId = "13-row-hooks",
-                    onClick = onOpenHooks,
-                )
-                SettingsRowDivider()
                 // G43 自动归档（iOS 12-row-auto-archive 同位；two keys 写入桌面侧）
                 SettingsNavRow(
                     title = "自动归档",
@@ -570,7 +589,7 @@ fun SettingsScreen(
             // :store bots 频道清单/运行态读面移植）。
             Spacer(Modifier.height(BiuZSpacing.md))
 
-            // 开发者分组（仅开启态出现；总开关与诊断日志同收于此）
+            // 开发者分组（P-09：Hooks、诊断与日志、存储清理/代理等运维向入口统一收纳于开发者模式，保留原 testTag）
             if (effectiveDeveloperMode) {
                 SettingsGroup(title = stringResource(R.string.settings_dev_group_title)) {
                     SettingsToggleRow(
@@ -582,6 +601,14 @@ fun SettingsScreen(
                             developerModeAnnouncement = enabled
                         },
                         testTagId = "12-row-dev-mode",
+                    )
+                    SettingsRowDivider()
+                    SettingsNavRow(
+                        title = stringResource(R.string.hooks_title),
+                        icon = Icons.Outlined.Anchor,
+                        subtitle = stringResource(R.string.settings_row_hooks_sub),
+                        testTagId = "13-row-hooks",
+                        onClick = onOpenHooks,
                     )
                     SettingsRowDivider()
                     SettingsNavRow(

@@ -761,6 +761,9 @@ interface ConversationStore {
     /** G25：这次 run 对应的已保存工作流（null = 未保存/未连接/查询失败——失败不挡保存） */
     suspend fun savedWorkflowForRun(conversationId: String, runId: String): WorkflowRunSavedRef? = null
 
+    /** P-10：读取当前工作区/全局已保存工作流列表（zcode-agent.listSavedWorkflows，只读）。 */
+    suspend fun savedWorkflows(conversationId: String? = null): List<SavedWorkflowSummary> = emptyList()
+
     /** G25：从 run 保存工作流（TargetExists 返回后由 UI 确认覆盖再重发 overwrite=true） */
     suspend fun saveWorkflowRun(
         conversationId: String,
@@ -1284,3 +1287,10 @@ class EmptyFileStore : FileStore {
 
     override suspend fun content(path: String): String = ""
 }
+
+/** 已保存工作流摘要（P-10 新建会话弹层与 `/` 斜杠菜单一键启动）。 */
+data class SavedWorkflowSummary(
+    val name: String,
+    val scope: String = "project",
+    val description: String = "",
+)

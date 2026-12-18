@@ -77,6 +77,9 @@ fun BehaviorSettingsScreen(
         showTodos = settings["messageStreamShowTodos"]?.boolValue ?: false
         appSettings.setShowTodosInStream(showTodos)
         showReasoning = settings["messageStreamShowReasoning"]?.boolValue ?: true
+        appSettings.setShowThinkingProcess(showReasoning)
+        (store as? cn.biuz.android.store.RemoteConversationStore)
+            ?.setShowThinkingProcessInPlace(showReasoning)
     }
 
     LaunchedEffect(connected, surface.epoch) {
@@ -210,34 +213,7 @@ fun BehaviorSettingsScreen(
                             enabled = busyKey == null,
                         )
                     }
-                    SettingsGroup(title = "消息流") {
-                        SettingsToggleRow(
-                            title = "显示思考过程",
-                            subtitle = null,
-                            isOn = showReasoning,
-                            onToggle = { newValue ->
-                                write("messageStreamShowReasoning", JSONValue.Bool(newValue)) {
-                                    showReasoning = newValue
-                                }
-                            },
-                            testTagId = "12-behavior-reasoning",
-                            enabled = busyKey == null,
-                        )
-                        HorizontalDivider(color = BiuZBorder)
-                        SettingsToggleRow(
-                            title = "显示待办列表",
-                            subtitle = null,
-                            isOn = showTodos,
-                            onToggle = { newValue ->
-                                write("messageStreamShowTodos", JSONValue.Bool(newValue)) {
-                                    showTodos = newValue
-                                    appSettings.setShowTodosInStream(newValue)
-                                }
-                            },
-                            testTagId = "12-behavior-todos",
-                            enabled = busyKey == null,
-                        )
-                    }
+                    // P-09：「显示思考过程」与「显示待办」已在设置主页统一承载并双向同步，此处不再重复罗列防多处脑裂
                     SettingsGroup(title = "数据") {
                         SettingsToggleRow(
                             title = "完整保留模型输入输出",

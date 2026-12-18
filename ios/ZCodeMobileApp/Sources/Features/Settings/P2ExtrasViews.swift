@@ -2690,17 +2690,37 @@ struct DesktopSettingsPage: View {
     private static let keyOrderIndex: [String: Int] = Dictionary(
         uniqueKeysWithValues: keyOrder.enumerated().map { ($0.element, $0.offset) })
 
-    /// 是否展示该设置项：**白名单制**。
-    ///
-    /// 上游 `setting.get` 回的是整份 `AppSettings`（validationAppSettings.ts:533+
-    /// appSettingsObjectSchema），含大量 renderer 内部状态（`recentProjects`、
-    /// `lastWorkspaceSession`、`sourceServers`、`connectionProfiles`、各类
-    /// `*MigrationInitialized` 迁移标记与 `*Version`/`*UpdatedAt` 时间戳）。这些既不是
-    /// 可调设置，也没有中文名——原样上屏就是一列英文 camelCase 键（2026-11-25 用户报
-    /// 「桌面设置还有些英文没有对应的中文」的根因）。改成白名单：只展示有中文名、
-    /// 移动端改得动的设置；未知键（含桌面后续新增项）不展示，等收录后再开。
-    private static func isDisplayable(_ key: String) -> Bool {
-        keyNames[key] != nil
+    /// P-09：移动端有意义的远程 Agent 行为与主机保活设置白名单。
+    /// 纯 Electron 窗口/托盘/缩放/硬件加速/本机终端字体/代理证书路径等纯桌面 UI 键已剔除，
+    /// 流内思考/待办（已合一至基础设置）与自动归档（独立页）亦不再在此二次重复。
+    private static let mobileCuratedKeys: Set<String> = [
+        "keepAwakeWhileRunning",
+        "zcodeInteractionBehavior",
+        "askUserQuestionAutoResolutionEnabled",
+        "pluginAutoRecommendationEnabled",
+        "nativeSearchEnhancementsEnabled",
+        "toolSearchMode",
+        "agentAlwaysBackgroundEnabled",
+        "totalTokensReminderEnabled",
+        "replyLanguage",
+        "memoryEnabled",
+        "proactiveSuggestionsEnabled",
+        "dynamicWorkflowMode",
+        "providerFamilyDomain",
+    ]
+
+    /// P-09：仅在开发者模式开启时额外展示的桌面网络代理与存储保留项
+    private static let developerOnlyDesktopKeys: Set<String> = [
+        "httpProxy",
+        "httpProxyNoProxy",
+        "modelIoFullRetentionEnabled",
+    ]
+
+    /// 是否展示该设置项：**白名单制**（常规态仅 `mobileCuratedKeys`，开发者模式追加代理与存储项）。
+    static func isDisplayable(_ key: String, developerMode: Bool = false) -> Bool {
+        if mobileCuratedKeys.contains(key) { return true }
+        if developerMode && developerOnlyDesktopKeys.contains(key) { return true }
+        return false
     }
 
     /// 显示值枚举对照（常见枚举的本地化渲染；未命中回退原值——上游枚举值词表之外
@@ -2741,6 +2761,7 @@ struct DesktopSettingsPage: View {
     }
 
     @Environment(AppSession.self) private var session
+    @Environment(AppSettingsModel.self) private var settings
     @State private var entries: [Entry] = []
     @State private var phase: Phase = .loading
     @State private var errorText: String?
@@ -2963,11 +2984,11 @@ struct DesktopSettingsPage: View {
         errorText = nil
         do {
             let result = try await settingCall("get", [:])
-            entries = Self.parseEntries(result.jsonValue)
+            entries = Self.parseEntries(result.jsonValue, developerMode: settings.effectiveDeveloperMode)
             phase = .loaded
         } catch {
             entries = []
-            errorText = String(String(describing: error).prefix(200))
+            errorText = HumanErrorTranslator.translate(String(describing: error)).userSummary
             phase = .failed
         }
     }
@@ -3065,7 +3086,7 @@ struct DesktopSettingsPage: View {
     /// A 顶层数组 [{key|name|id, value…}]；B 包裹对象 {settings|values|data|config|
     /// items|entries: object 或 array}；C 整对象视为 {key: value} 映射。
     /// 只收 bool/string/int/double 标量（对象/数组/空值不臆造渲染，直接跳过）。
-    static func parseEntries(_ json: JSONValue?) -> [Entry] {
+    static func parseEntries(_ json: JSONValue?, developerMode: Bool = false) -> [Entry] {
         var raw: [(key: String, value: JSONValue, readonly: Bool)] = []
         if let array = json?.arrayValue {
             raw = array.compactMap { item in
@@ -3109,8 +3130,8 @@ struct DesktopSettingsPage: View {
             // locale 为解析后实际语言，localePreference 为用户偏好（IntlProvider.tsx）；
             // 同屏存在 localePreference 时隐藏派生 locale，避免重复展示两条语言设置。
             if item.key == "locale", hasLocalePreference { return nil }
-            // 白名单过滤：只保留有中文名、移动端可调的设置（其余是桌面内部状态）
-            guard isDisplayable(item.key) else { return nil }
+            // 白名单过滤：只保留移动端有意义的远程 Agent 行为设置（代理/存储项受 developerMode 门控）
+            guard isDisplayable(item.key, developerMode: developerMode) else { return nil }
             // F7：托管桌面端 setting.update({dataBaseDir}) 必抛异常（settingService.ts:461-464），强置只读
             let forcedReadonly = item.readonly || item.key == "dataBaseDir"
             switch item.value {
@@ -3625,43 +3646,22 @@ struct BehaviorSettingsPage: View {
                             disabled: busyKey != nil,
                             identifier: "12-behavior-ask-auto")
                     }
-                    settingsCard(title: "消息流") {
-                        settingsToggleRow(
-                            title: "显示思考过程",
-                            subtitle: nil,
-                            isOn: Binding(
-                                get: { showReasoning },
-                                set: { newValue in
-                                    showReasoning = newValue
-                                    Task { await write("messageStreamShowReasoning", .bool(newValue)) }
-                                }),
-                            disabled: busyKey != nil,
-                            identifier: "12-behavior-reasoning")
-                        settingsRowDivider()
-                        settingsToggleRow(
-                            title: "显示待办列表",
-                            subtitle: nil,
-                            isOn: Binding(
-                                get: { showTodos },
-                                set: { newValue in
-                                    showTodos = newValue
-                                    Task { await write("messageStreamShowTodos", .bool(newValue)) }
-                                }),
-                            disabled: busyKey != nil,
-                            identifier: "12-behavior-todos")
-                    }
-                    settingsCard(title: "数据") {
-                        settingsToggleRow(
-                            title: "完整保留模型输入输出",
-                            subtitle: "关闭时只保留近期轮次，节省磁盘",
-                            isOn: Binding(
-                                get: { modelIoRetention },
-                                set: { newValue in
-                                    modelIoRetention = newValue
-                                    Task { await write("modelIoFullRetentionEnabled", .bool(newValue)) }
-                                }),
-                            disabled: busyKey != nil,
-                            identifier: "12-behavior-modelio")
+                    // P-09：「显示思考过程」与「显示待办」已合一至设置首页「基础设置」（本地+远端双写），此处不再三处重复；
+                    // 存储保留项（完整保留模型 IO）收归开发者模式。
+                    if appSettings.effectiveDeveloperMode {
+                        settingsCard(title: "数据") {
+                            settingsToggleRow(
+                                title: "完整保留模型输入输出",
+                                subtitle: "关闭时只保留近期轮次，节省磁盘",
+                                isOn: Binding(
+                                    get: { modelIoRetention },
+                                    set: { newValue in
+                                        modelIoRetention = newValue
+                                        Task { await write("modelIoFullRetentionEnabled", .bool(newValue)) }
+                                    }),
+                                disabled: busyKey != nil,
+                                identifier: "12-behavior-modelio")
+                        }
                     }
                     if let errorText {
                         Text(errorText)
@@ -3706,8 +3706,11 @@ struct BehaviorSettingsPage: View {
             askAutoResolution = dict["askUserQuestionAutoResolutionEnabled"]?.boolValue ?? true
             modelIoRetention = dict["modelIoFullRetentionEnabled"]?.boolValue ?? false
             showTodos = dict["messageStreamShowTodos"]?.boolValue ?? false
-            appSettings.update { $0.showTodosInStream = showTodos }
             showReasoning = dict["messageStreamShowReasoning"]?.boolValue ?? true
+            appSettings.update {
+                $0.showTodosInStream = showTodos
+                $0.showThinkingProcess = showReasoning
+            }
             phase = .loaded
             errorText = nil
         } catch {

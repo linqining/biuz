@@ -13,9 +13,12 @@
   </view>
 
   <view class="toolbar">
-    <text class="toolbar__title">任务列表</text>
-    <text class="toolbar__view">{{viewLabel}}</text>
-    <view class="toolbar__action" bind:tap="onOpenViewMenu">≣</view>
+    <view class="toolbar__search" bind:tap="onOpenCommandCenter" data-testid="04-act-command-center">
+      <text class="toolbar__search-placeholder">搜索会话与工作区文件…</text>
+    </view>
+    <view class="toolbar__pill" bind:tap="onOpenFiles" data-testid="04-act-files">文件</view>
+    <view class="toolbar__pill" bind:tap="onOpenGit" data-testid="04-act-git">更改</view>
+    <view class="toolbar__action" bind:tap="onOpenViewMenu" title="{{viewLabel}}">≣</view>
   </view>
 
   <scroll-view class="list" scroll-y>
@@ -91,13 +94,5 @@
     </view>
   </view>
 
-  <view class="footer safe-bottom">
-    <view class="footer__account" bind:tap="onAccount">
-      <view class="footer__avatar">{{accountInitial || '·'}}</view>
-      <text class="footer__name">{{accountName || '未登录'}}</text>
-    </view>
-    <!-- G38 统一搜索入口（web ⌘K CommandCenter 移动对位） -->
-    <view class="footer__settings" bind:tap="onOpenCommandCenter" data-testid="04-act-command-center">🔍</view>
-    <view class="footer__settings" bind:tap="onSettings">⚙</view>
-  </view>
+  <tab-bar current="sessions" pendingCount="{{pendingTotal}}" unreadCount="{{unreadTotal}}" />
 </view>

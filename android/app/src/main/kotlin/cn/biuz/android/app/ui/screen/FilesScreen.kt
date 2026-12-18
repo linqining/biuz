@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Commit
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FilterList
@@ -93,8 +95,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.LocalAppSettings
+import cn.biuz.android.app.ui.chat.ChatViewModel
 import cn.biuz.android.app.ui.chat.MarkdownText
 import cn.biuz.android.app.ui.chat.byteText
+import cn.biuz.android.app.ui.common.HumanErrorBanner
+import cn.biuz.android.app.ui.common.HumanErrorTranslator
 import cn.biuz.android.app.ui.components.BiuzSearchField
 import cn.biuz.android.app.ui.components.BiuzSegmentedPicker
 import cn.biuz.android.app.ui.theme.BiuZAlpha
@@ -181,11 +187,17 @@ fun FilesScreen(
     modifier: Modifier = Modifier,
     initialSource: DiffSource? = null,
     initialSessionId: String? = null,
+    /** P-08：从会话进入时点「@」把文件引用直接填入当前聊天输入框并返回会话 */
+    onMentionToChat: ((String) -> Unit)? = null,
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
     val conversationStore = surface.conversation
     val scope = rememberCoroutineScope()
+    val isDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
+    val isEnglishLocale = remember {
+        java.util.Locale.getDefault().language.startsWith("en", ignoreCase = true)
+    }
 
     var source by remember { mutableStateOf(initialSource ?: DiffSource.WorkspaceUnstaged) }
     var files by remember { mutableStateOf<List<DiffFile>>(emptyList()) }
@@ -390,40 +402,41 @@ fun FilesScreen(
                 textAlign = TextAlign.Center,
             )
 
-            files.isEmpty() && loadError != null -> Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(BiuZSpacing.xl)
-                    .testTag("08-load-error-state"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                Text(
-                    text = stringResource(R.string.files_load_failed_title),
-                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = BiuZText,
-                )
-                Text(
-                    text = loadError ?: "",
-                    style = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
-                    color = BiuZText3,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = stringResource(R.string.files_action_retry),
-                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = BiuZAccent,
+            files.isEmpty() && loadError != null -> {
+                val errPres = remember(loadError, isDeveloperMode, isEnglishLocale) {
+                    HumanErrorTranslator.translate(
+                        raw = loadError,
+                        developerMode = isDeveloperMode,
+                        isEnglish = isEnglishLocale,
+                        domainHint = "git",
+                    )
+                }
+                Column(
                     modifier = Modifier
-                        .clickable {
+                        .fillMaxWidth()
+                        .padding(BiuZSpacing.xl)
+                        .testTag("08-load-error-state"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                ) {
+                    Text(
+                        text = stringResource(R.string.files_load_failed_title),
+                        style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                        color = BiuZText,
+                    )
+                    HumanErrorBanner(
+                        presentation = errPres,
+                        onAction = {
                             scope.launch {
                                 isLoading = true
                                 applyFetch(fileStore, source, replacesExisting = false)
                                 isLoading = false
                             }
-                        }
-                        .padding(BiuZSpacing.sm)
-                        .testTag("08-act-retry-load"),
-                )
+                        },
+                        isWarning = true,
+                        actionTag = "08-act-retry-load",
+                    )
+                }
             }
 
             files.isEmpty() -> Column(
@@ -524,66 +537,43 @@ fun FilesScreen(
                         }
                     }
                 }
-                // 读面失败但旧列表仍在展示（last-good 兜底）：横幅如实声明数据可能过期
+                // 读面失败但旧列表仍在展示（U-11 人话翻译 + 一键重试）
                 loadError?.let { failure ->
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(BiuZRadius.small)
-                                .background(BiuZBgCard)
-                                .border(1.dp, BiuZOrange.copy(alpha = BiuZAlpha.half), BiuZRadius.small)
-                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                                .testTag("08-load-error-banner"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                        ) {
-                            Text(text = "⚠", fontSize = 12.sp, color = BiuZOrange)
-                            Text(
-                                text = failure,
-                                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                color = BiuZOrange,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = stringResource(R.string.files_action_retry),
-                                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                color = BiuZAccent,
-                                modifier = Modifier
-                                    .clickable {
-                                        scope.launch { applyFetch(fileStore, source, replacesExisting = false) }
-                                    }
-                                    .padding(BiuZSpacing.xs),
+                        val loadPres = remember(failure, isDeveloperMode, isEnglishLocale) {
+                            HumanErrorTranslator.translate(
+                                raw = failure,
+                                developerMode = isDeveloperMode,
+                                isEnglish = isEnglishLocale,
+                                domainHint = "git",
                             )
                         }
+                        HumanErrorBanner(
+                            presentation = loadPres,
+                            onAction = {
+                                scope.launch { applyFetch(fileStore, source, replacesExisting = false) }
+                            },
+                            isWarning = true,
+                            bannerTag = "08-load-error-banner",
+                        )
                     }
                 }
-                // 写面失败如实上屏（服务端 reason；点按清除，下次动作亦自动清除）
+                // 写面失败如实上屏（U-11 人话翻译 + 可展开详情）
                 actionError?.let { error ->
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(BiuZRadius.small)
-                                .background(BiuZBgCard)
-                                .border(1.dp, BiuZDel.copy(alpha = BiuZAlpha.half), BiuZRadius.small)
-                                .clickable { actionError = null }
-                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                                .testTag("08-action-error"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                        ) {
-                            Text(text = "⚠", fontSize = 12.sp, color = BiuZDel)
-                            Text(
-                                text = error,
-                                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                                color = BiuZDel,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
+                        val actPres = remember(error, isDeveloperMode, isEnglishLocale) {
+                            HumanErrorTranslator.translate(
+                                raw = error,
+                                developerMode = isDeveloperMode,
+                                isEnglish = isEnglishLocale,
+                                domainHint = "git",
                             )
                         }
+                        HumanErrorBanner(
+                            presentation = actPres,
+                            onDismiss = { actionError = null },
+                            bannerTag = "08-action-error",
+                        )
                     }
                 }
                 if (hasMore) {
@@ -643,6 +633,18 @@ fun FilesScreen(
                                 if (actionError == null) {
                                     applyFetch(fileStore, source, replacesExisting = false)
                                 }
+                            }
+                        },
+                        onMention = onMentionToChat?.let { handoff ->
+                            {
+                                val fileName = file.path.substringAfterLast('/').substringAfterLast('\\')
+                                val mention = ChatViewModel.buildFileMentionMarkdown(
+                                    path = file.stagePath ?: file.path,
+                                    label = fileName.ifEmpty { file.path },
+                                    isDirectory = false,
+                                    workspaceRoot = surface.workspace?.path,
+                                )
+                                handoff(mention)
                             }
                         },
                     )
@@ -762,6 +764,7 @@ private fun DiffFileCard(
     onToggle: () -> Unit,
     onStage: () -> Unit,
     onUnstage: () -> Unit,
+    onMention: (() -> Unit)? = null,
 ) {
     val stageInteraction = remember {
         androidx.compose.foundation.interaction.MutableInteractionSource()
@@ -819,6 +822,23 @@ private fun DiffFileCard(
                 style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
                 color = BiuZDel,
             )
+            if (onMention != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable(onClick = onMention)
+                        .testTag("08-act-mention-${file.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AlternateEmail,
+                        contentDescription = stringResource(R.string.files_mention_to_chat),
+                        tint = BiuZAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             Icon(
                 imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
@@ -1014,6 +1034,8 @@ fun FileTreeScreen(
     onBack: () -> Unit,
     onOpenPreview: (FileNode) -> Unit,
     modifier: Modifier = Modifier,
+    /** P-08：从活跃对话进入时点「引用到对话 (@)」直接回填聊天输入框并弹回会话 */
+    onMentionToChat: ((String) -> Unit)? = null,
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
@@ -1338,16 +1360,21 @@ fun FileTreeScreen(
                         },
                         onCopyReference = if (!node.isDirectory) {
                             {
-                                val mention = cn.biuz.android.app.ui.chat.ChatViewModel.buildFileMentionMarkdown(
+                                val mention = ChatViewModel.buildFileMentionMarkdown(
                                     path = node.path,
                                     label = node.name,
                                     isDirectory = node.isDirectory,
                                     workspaceRoot = surface.workspace?.path,
                                 )
-                                clipboard.setText(AnnotatedString("$mention "))
-                                copyHint = "已复制引用 ${node.name}，可粘贴到会话"
+                                if (onMentionToChat != null) {
+                                    onMentionToChat(mention)
+                                } else {
+                                    clipboard.setText(AnnotatedString("$mention "))
+                                    copyHint = "已复制引用 ${node.name}，可粘贴到会话"
+                                }
                             }
                         } else null,
+                        showQuickMention = !node.isDirectory && onMentionToChat != null,
                         onCopyPath = {
                             clipboard.setText(AnnotatedString(node.path))
                             copyHint = "已复制路径 ${node.path}"
@@ -1385,6 +1412,7 @@ private fun TreeRow(
     onClick: () -> Unit,
     onCopyReference: (() -> Unit)? = null,
     onCopyPath: (() -> Unit)? = null,
+    showQuickMention: Boolean = false,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
@@ -1447,19 +1475,38 @@ private fun TreeRow(
                     color = BiuZText3,
                 )
             }
+            if (showQuickMention && onCopyReference != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable(onClick = onCopyReference)
+                        .testTag("09-act-mention-${node.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AlternateEmail,
+                        contentDescription = stringResource(R.string.files_mention_to_chat),
+                        tint = BiuZAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
         onCopyReference?.let { act ->
             DropdownMenuItem(
-                text = { Text("引用到对话 (@)") },
+                text = { Text(stringResource(R.string.files_mention_to_chat)) },
                 onClick = { menuOpen = false; act() },
+                modifier = Modifier.sizeIn(minHeight = 44.dp),
             )
         }
         onCopyPath?.let { act ->
             DropdownMenuItem(
                 text = { Text("复制路径") },
                 onClick = { menuOpen = false; act() },
+                modifier = Modifier.sizeIn(minHeight = 44.dp),
             )
         }
     }
@@ -1680,11 +1727,14 @@ fun FilePreviewScreen(
     size: Long?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** P-08：一键将当前预览文件作为 @"path" 引用回活跃对话输入框并返回 */
+    onMentionToChat: ((String) -> Unit)? = null,
 ) {
     val surface by session.storeSurface.collectAsStateWithLifecycle()
     val fileStore = surface.file
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     var segment by remember(path) { mutableStateOf(0) } // 0=预览 1=源码
     // G42 / F9：代码预览偏好统一走全局 CodePreviewScale（默认 12px，与外观页/Diff/Markdown 实时同步）
@@ -1784,6 +1834,39 @@ fun FilePreviewScreen(
                         ?: (totalBytes.takeIf { it > 0 }?.let { byteText(it) } ?: "—"),
                     style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
                     color = BiuZText3,
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(BiuZRadius.small)
+                    .clickable {
+                        val mention = ChatViewModel.buildFileMentionMarkdown(
+                            path = path,
+                            label = name,
+                            isDirectory = false,
+                            workspaceRoot = surface.workspace?.path,
+                        )
+                        if (onMentionToChat != null) {
+                            onMentionToChat(mention)
+                        } else {
+                            clipboard.setText(AnnotatedString("$mention "))
+                            android.widget.Toast.makeText(
+                                context,
+                                "已复制引用 $name",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                    .padding(BiuZSpacing.sm)
+                    .testTag("09-act-mention"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AlternateEmail,
+                    contentDescription = stringResource(R.string.files_mention_to_chat),
+                    tint = BiuZAccent,
+                    modifier = Modifier.size(18.dp),
                 )
             }
             if (!isImage && content.isNotEmpty()) {

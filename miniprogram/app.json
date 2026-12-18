@@ -1,6 +1,7 @@
 {
   "pages": [
     "pages/sessions/sessions",
+    "pages/approvals/approvals",
     "pages/chat/chat",
     "pages/settings/settings",
     "pages/login/login",

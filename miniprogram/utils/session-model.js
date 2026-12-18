@@ -83,8 +83,8 @@ function normalizeRow(raw) {
     groupId: raw.groupId || null,
     groupName: raw.groupName || raw.groupTitle || raw.groupId || null,
     track: normalizeTrack(raw),
-    // G33 行内待批徽标（轻量投影透传；行未携带 = null 不渲染——宽容读，
-    // listTaskList 行携带面未取证）
+    // G33 行内待批徽标 + P-06 待批计数透传
+    pendingApprovalCount: Number(raw.pendingApprovalCount) || (raw.pendingInteractionId ? 1 : 0),
     pendingInteractionId: raw.pendingInteractionId || null,
     pendingInteractionKind: raw.pendingInteractionKind || null,
     pendingInteractionDeadline: raw.pendingInteractionDeadline || null,
@@ -304,6 +304,47 @@ function viewLabel(view) {
   return hit ? hit.label : VIEWS[0].label;
 }
 
+/** P-06 / U-05：筛选所有存在待批/待提问的会话行（按更新时间降序）。 */
+function pendingRows(rawRows) {
+  return (Array.isArray(rawRows) ? rawRows : [])
+    .map(normalizeRow)
+    .filter(function (r) {
+      return r.pendingApprovalCount > 0 || !!r.pendingInteractionId || !!r.pendingInteractionKind;
+    })
+    .sort(byUpdatedDesc);
+}
+
+/** P-06：待批总徽标数（底栏「待批」Tab 角标源）。 */
+function totalPendingCount(rawRows) {
+  return pendingRows(rawRows).reduce(function (sum, r) {
+    return sum + Math.max(1, Number(r.pendingApprovalCount) || 0);
+  }, 0);
+}
+
+/**
+ * U-05 奏折连批自动流转：
+ * - 若刚完成某会话盖章（justResolvedSessionId），优先流转到其在列表中的下一条未批会话（若已在末尾则回到首条未批）；
+ * - 若当前 currentExpandedId 仍在待批列表且未被手动收起（currentExpandedId !== ''），保持当前展开；
+ * - 否则默认展开第 1 条待批会话（列表为空返回 ''）。
+ */
+function computeNextExpandedId(list, currentExpandedId, justResolvedSessionId) {
+  const items = Array.isArray(list) ? list : [];
+  if (!items.length) return '';
+  if (justResolvedSessionId) {
+    const prevIdx = items.findIndex(function (r) { return String(r.id) === String(justResolvedSessionId); });
+    const remaining = items.filter(function (r) { return String(r.id) !== String(justResolvedSessionId); });
+    if (!remaining.length) return '';
+    if (prevIdx >= 0 && prevIdx < remaining.length) {
+      return String(remaining[prevIdx].id);
+    }
+    return String(remaining[0].id);
+  }
+  if (currentExpandedId && items.some(function (r) { return String(r.id) === String(currentExpandedId); })) {
+    return String(currentExpandedId);
+  }
+  return String(items[0].id);
+}
+
 module.exports = {
   VIEWS: VIEWS,
   PINNED_SECTION_KEY: PINNED_SECTION_KEY,
@@ -316,4 +357,7 @@ module.exports = {
   countdownProgress: countdownProgress,
   worktreeLabel: worktreeLabel,
   pinnedOverflowCount: pinnedOverflowCount,
+  pendingRows: pendingRows,
+  totalPendingCount: totalPendingCount,
+  computeNextExpandedId: computeNextExpandedId,
 };

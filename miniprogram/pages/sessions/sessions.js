@@ -11,6 +11,7 @@
 // 数据：来自 utils/store.js 的会话快照。未连接时如实给空态，不填假数据（AGENTS.md §5-13）。
 const layout = require('../../utils/layout.js');
 const model = require('../../utils/session-model.js');
+const humanError = require('../../utils/human-error.js');
 const store = require('../../utils/store.js');
 const nav = require('../../utils/nav.js');
 
@@ -31,6 +32,8 @@ Page({
     statusBarHeight: 0,
     capsuleRightPad: 96,
     versionNotice: '',
+    pendingTotal: 0,
+    unreadTotal: 0,
   },
 
   /** G33 徽标点按 = 暂停本次自动决议（snoozeInteractionAutoResolution；幂等 noop）。 */
@@ -174,12 +177,16 @@ Page({
     if (this.data.view === 'grouped' && state.status === 'connected') {
       this.refreshTaskGroups();
     }
+    const rows = state.rows || [];
+    const unreadTotal = rows.filter(function (r) { return !!r.unread; }).length;
     this.setData({
       status: state.status,
-      error: state.error || '',
+      error: state.error ? humanError.translateError(state.error).summary : '',
       versionNotice: state.versionNotice || '',
       sections: model.decorateSections(sections),
       pinnedOverflow: pinnedOverflow,
+      pendingTotal: model.totalPendingCount(rows),
+      unreadTotal: unreadTotal,
       deviceName: state.deviceName || '未连接设备',
       accountName: state.accountName || '',
       accountInitial: (state.accountName || '').slice(0, 1),
@@ -253,9 +260,17 @@ Page({
     this.render(store.getState());
   },
 
-  /** G38 统一搜索入口。 */
+  /** G38 / P-06 统一搜索与首页直达工作区文件/更改。 */
   onOpenCommandCenter() {
     wx.navigateTo({ url: '/pages/command-center/command-center' });
+  },
+
+  onOpenFiles() {
+    nav.push('/pages/files/files');
+  },
+
+  onOpenGit() {
+    nav.push('/pages/git/git');
   },
 
   onOpenViewMenu() {
@@ -300,27 +315,57 @@ Page({
     const doCreate = function (firstText) {
       conn.createSession(firstText).then(function (res) {
         if (!res || !res.ok) {
-          wx.showToast({ title: (res && res.text) || '创建会话失败', icon: 'none' });
+          wx.showToast({ title: humanError.translateError((res && res.text) || '创建会话失败').summary, icon: 'none' });
           return;
         }
         store.refresh();
         nav.push('/pages/chat/chat?sessionId=' + encodeURIComponent(res.sessionId));
       });
     };
-    if (wx.showModal) {
-      wx.showModal({
-        title: '新建会话',
-        editable: true,
-        placeholderText: '输入首条指令（可留空创建空会话）',
-        confirmText: '开始',
-        success: function (res) {
-          if (!res || !res.confirm) return;
-          doCreate(res.content || '');
+    const promptNewChat = function () {
+      if (wx.showModal) {
+        wx.showModal({
+          title: '新建会话',
+          editable: true,
+          placeholderText: '输入首条指令（可留空创建空会话）',
+          confirmText: '开始',
+          success: function (res) {
+            if (!res || !res.confirm) return;
+            doCreate(res.content || '');
+          },
+        });
+      } else {
+        doCreate('');
+      }
+    };
+    // P-10：若存在已保存工作流，允许一键选择并启动工作流（两步 createSession → startSavedWorkflow）
+    conn.listSavedWorkflows().then(function (workflows) {
+      if (!workflows || !workflows.length || !wx.showActionSheet) {
+        promptNewChat();
+        return;
+      }
+      const topWfs = workflows.slice(0, 5);
+      const labels = ['新建普通对话'].concat(topWfs.map(function (w) { return '工作流：' + w.name; }));
+      wx.showActionSheet({
+        itemList: labels,
+        success: function (sheetRes) {
+          if (sheetRes.tapIndex === 0) {
+            promptNewChat();
+            return;
+          }
+          const picked = topWfs[sheetRes.tapIndex - 1];
+          if (!picked) return;
+          conn.rerunWorkflow(picked.name, picked.scope).then(function (wfRes) {
+            if (!wfRes || !wfRes.ok) {
+              wx.showToast({ title: humanError.translateError((wfRes && wfRes.text) || '启动工作流失败').summary, icon: 'none' });
+              return;
+            }
+            store.refresh();
+            nav.push('/pages/chat/chat?sessionId=' + encodeURIComponent(wfRes.sessionId));
+          });
         },
       });
-    } else {
-      doCreate('');
-    }
+    });
   },
 
   onSwitchDevice() {

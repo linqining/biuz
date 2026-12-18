@@ -19,6 +19,8 @@ struct ComposerBar: View {
     var inputFocused: FocusState<Bool>.Binding
     /// G15 @ 提及面板唤起（宿主持有 showMentionPicker 状态——面板 sheet 挂宿主根）
     var onMention: () -> Void = {}
+    /// P-07 白板面板唤起（由 `+` 附件菜单接力呈现）
+    var onOpenWhiteboard: () -> Void = {}
     /// U-6 发送失败持久错误行（非 3s 自动消失）：失败时置位 + 草稿已由 viewModel
     /// 回填；清除时机 = 发送成功 / 用户手动编辑 draft / 离开会话（数据安全提示
     /// 必须显式关闭）
@@ -61,63 +63,57 @@ struct ComposerBar: View {
         composerOverlays(
         VStack(spacing: T.sp2) {
             toolbarRow
-            // 协作模式切换失败/未知态持久错误行（2026-10-09「计划模式丢失」修复：
-            // 此前仅 3s 轻提示，错过即「点了没反应」；拒因原文常驻直至下次成功切换）
+            // U-11：协作模式切换失败/未知态人话报错横幅（支持详情折叠与一键同步重试）
             if let modeFailure = viewModel.collaborationModeFailureText {
-                HStack(spacing: T.sp2) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(T.red)
-                    Text(modeFailure)
-                        .font(T.font(12))
-                        .foregroundColor(T.red)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("05-composer-mode-fail")
+                HumanErrorBanner(
+                    rawError: modeFailure,
+                    identifier: "05-composer-mode-fail",
+                    isRecovering: viewModel.isRecoveringInlineFailure,
+                    onRecover: { kind in
+                        if kind == .reconnect {
+                            Task { await session.reconnect() }
+                        } else {
+                            Task { await viewModel.recoverFromError(kind: kind) }
+                        }
+                    },
+                    onDismiss: { viewModel.collaborationModeFailureText = nil })
             }
-            // 模型/思考切换失败/未知态持久错误行（2026-10-09「选了没有变化」修复另一面：
-            // 拒因 3s 闪过即「点了没反应」——拒因原文常驻直至下次权威成功切换）
+            // U-11：模型/思考切换失败/未知态人话报错横幅
             if let modelFailure = viewModel.modelSwitchFailureText {
-                HStack(spacing: T.sp2) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(T.red)
-                    Text(modelFailure)
-                        .font(T.font(12))
-                        .foregroundColor(T.red)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("05-composer-model-fail")
+                HumanErrorBanner(
+                    rawError: modelFailure,
+                    identifier: "05-composer-model-fail",
+                    isRecovering: viewModel.isRecoveringInlineFailure,
+                    onRecover: { kind in
+                        if kind == .reconnect {
+                            Task { await session.reconnect() }
+                        } else {
+                            Task { await viewModel.recoverFromError(kind: kind) }
+                        }
+                    },
+                    onDismiss: { viewModel.modelSwitchFailureText = nil })
             }
-            // U-6 发送失败持久错误行（优先级高于 3s 轻提示——数据安全提示不自动消失）
+            // U-6 + U-11：发送失败持久人话错误横幅（草稿保留，提供重试/同步并重试 CTA）
             if let sendFailure {
-                HStack(spacing: T.sp2) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(T.red)
-                    Text(sendFailure)
-                        .font(T.font(12))
-                        .foregroundColor(T.red)
-                    Spacer(minLength: 0)
-                    Button {
-                        Task { await retrySend() }
-                    } label: {
-                        Text(retryingSend ? String(localized: "重试中…") : String(localized: "重试"))
-                            .font(T.font(12, .semibold))
-                            .foregroundColor(T.red)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(retryingSend)
-                    .accessibilityIdentifier("05-composer-send-retry")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("05-composer-send-fail")
+                HumanErrorBanner(
+                    rawError: sendFailure,
+                    identifier: "05-composer-send-fail",
+                    retryIdentifier: "05-composer-send-retry",
+                    isRecovering: retryingSend,
+                    onRecover: { kind in
+                        Task {
+                            if kind == .resyncAndRetry {
+                                retryingSend = true
+                                defer { retryingSend = false }
+                                await viewModel.recoverFromError(kind: .resyncAndRetry, retrySendIfNeeded: false)
+                                await sendAndHintDelivery()
+                            } else if kind == .reconnect {
+                                await session.reconnect()
+                            } else {
+                                await retrySend()
+                            }
+                        }
+                    })
             } else if viewModel.isCompacting {
                 // P2-7 压缩进行中（提示不自动消失，覆盖 3s 清除口径；switchHint 同通道）
                 Text(String(localized: "压缩中…"))
@@ -233,10 +229,11 @@ struct ComposerBar: View {
             case .camera: showCamera = true
             case .photos: showPhotoPicker = true
             case .files: showFileImporter = true
-            // 2026-11-26 三新通道（Android AttachSourceSheet 对齐）
+            // 2026-11-26 三新通道（Android AttachSourceSheet 对齐）+ P-07 白板通道
             case .clipboard: pasteAttachment()
             case .mentionFiles: presentMentionPickerAfterSheet()
             case .lastInput: cycleLastInputIntoDraft()
+            case .whiteboard: presentWhiteboardAfterSheet()
             case nil: break
             }
             pendingAttachmentSource = nil
@@ -245,7 +242,7 @@ struct ComposerBar: View {
                 pendingAttachmentSource = source
                 showAttachmentSource = false
             }
-            .presentationDetents([.height(560), .large])
+            .presentationDetents([.height(620), .large])
             .presentationDragIndicator(.hidden)
             .presentationBackground(T.bgElevated)
         }
@@ -474,7 +471,7 @@ struct ComposerBar: View {
         .accessibilityIdentifier("05-chip-delivery")
     }
 
-    /// 模式胶囊 label（统一单行精简工具栏口径：30pt 紧凑胶囊）
+    /// 模式胶囊 label（U-07：视觉 30pt 紧凑胶囊 + 外包 44×44pt 触控热区）
     private func modePill(icon: String, text: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
@@ -491,6 +488,8 @@ struct ComposerBar: View {
         .frame(minHeight: 30)
         .background(T.bgInput)
         .clipShape(Capsule())
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     static func deliveryLabel(_ mode: String) -> String {
@@ -670,6 +669,8 @@ struct ComposerBar: View {
                         .frame(minWidth: 30, minHeight: 30)
                         .background(T.bgInput)
                         .clipShape(Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-chip-mention")
@@ -681,7 +682,7 @@ struct ComposerBar: View {
                             showCompactConfirm = true
                         } label: {
                             contextMeter(usage, demo: false)
-                                .frame(minHeight: 30)
+                                .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -689,6 +690,7 @@ struct ComposerBar: View {
                         .accessibilityIdentifier("05-compact-entry")
                     } else {
                         contextMeter(usage, demo: !viewModel.isReadOnly)
+                            .frame(minHeight: 44)
                     }
                 }
             }
@@ -734,6 +736,7 @@ struct ComposerBar: View {
                         Text(modelText)
                             .font(T.font(11, .medium))
                             .lineLimit(1)
+                            .frame(maxWidth: 136)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .semibold))
                             .foregroundColor(T.text3)
@@ -742,6 +745,7 @@ struct ComposerBar: View {
                     .padding(.leading, T.sp2)
                     .padding(.trailing, 7)
                     .frame(minHeight: 30)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -765,6 +769,7 @@ struct ComposerBar: View {
                     .padding(.leading, 7)
                     .padding(.trailing, T.sp2)
                     .frame(minHeight: 30)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -792,8 +797,11 @@ struct ComposerBar: View {
                 .frame(minHeight: 30)
             }
         }
-        .background(T.bgInput)
-        .clipShape(Capsule())
+        .background(
+            Capsule()
+                .fill(T.bgInput)
+                .frame(height: 30)
+        )
         .accessibilityElement(children: .contain)
     }
 
@@ -884,6 +892,13 @@ struct ComposerBar: View {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 120_000_000)
             onMention()
+        }
+    }
+
+    private func presentWhiteboardAfterSheet() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            onOpenWhiteboard()
         }
     }
 
@@ -1091,6 +1106,30 @@ struct ComposerBar: View {
                             inputFocused.wrappedValue = true
                         }
                     }
+                    let workflowMatches = savedWorkflowMatches
+                    if !workflowMatches.isEmpty {
+                        triggerSectionHeader(String(localized: "已保存工作流"))
+                        ForEach(workflowMatches) { wf in
+                            triggerRow(
+                                title: wf.name,
+                                titleFont: T.font(12, .semibold),
+                                titleColor: T.seal,
+                                description: wf.description.isEmpty ? String(localized: "一键创建会话并运行") : wf.description,
+                                id: "05-saved-wf-row-\(wf.name)"
+                            ) {
+                                replaceTrailingTrigger(with: "")
+                                inputFocused.wrappedValue = false
+                                Task {
+                                    let outcome = await viewModel.launchSavedWorkflow(wf)
+                                    if let sid = outcome.sessionId, !sid.isEmpty {
+                                        router.pushChat(conversationID: sid)
+                                    } else if let failure = outcome.failure {
+                                        viewModel.showSlashHint(HumanErrorTranslator.translate(failure).summary)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1113,6 +1152,7 @@ struct ComposerBar: View {
             switch trigger?.symbol {
             case "$": await viewModel.loadTriggerSkillsIfNeeded()
             case "@": await viewModel.loadTriggerPluginsIfNeeded()
+            case "/": await viewModel.loadTriggerSavedWorkflowsIfNeeded()
             default: break
             }
         }
@@ -1160,6 +1200,17 @@ struct ComposerBar: View {
         return viewModel.slashMenuCommands.filter { $0.name.lowercased().hasPrefix(prefix) }
     }
 
+    /// P-10：`/` 已保存工作流匹配（前缀空显全部，否则按名称/描述不区分大小写匹配）
+    private var savedWorkflowMatches: [SavedWorkflowSummary] {
+        guard composerTrigger?.symbol == "/" else { return [] }
+        let prefix = composerTrigger?.query ?? ""
+        if prefix.isEmpty { return viewModel.triggerSavedWorkflows }
+        return viewModel.triggerSavedWorkflows.filter {
+            $0.name.lowercased().contains(prefix)
+                || $0.description.lowercased().contains(prefix)
+        }
+    }
+
     private func triggerSectionHeader(_ title: String) -> some View {
         Text(title)
             .font(T.font(11, .semibold))
@@ -1199,7 +1250,7 @@ struct ComposerBar: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, T.sp3)
-            .frame(minHeight: 38)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
