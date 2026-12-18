@@ -348,16 +348,19 @@ struct AttachmentSourceSheet: View {
                 Spacer()
             }
             .padding(.horizontal, T.sp4)
-            VStack(spacing: T.sp2) {
-                ForEach(uploadOptions, id: \.0.id) { source, icon, title, subtitle in
-                    sheetRow(source: source, icon: icon, title: title, subtitle: subtitle)
+            ScrollView {
+                VStack(spacing: T.sp2) {
+                    ForEach(uploadOptions, id: \.0.id) { source, icon, title, subtitle in
+                        sheetRow(source: source, icon: icon, title: title, subtitle: subtitle)
+                    }
+                    Divider()
+                    ForEach(inputOptions, id: \.0.id) { source, icon, title, subtitle in
+                        sheetRow(source: source, icon: icon, title: title, subtitle: subtitle)
+                    }
                 }
-                Divider()
-                ForEach(inputOptions, id: \.0.id) { source, icon, title, subtitle in
-                    sheetRow(source: source, icon: icon, title: title, subtitle: subtitle)
-                }
+                .padding(.horizontal, T.sp4)
             }
-            .padding(.horizontal, T.sp4)
+            .scrollIndicators(.hidden)
             Button {
                 dismiss()
             } label: {

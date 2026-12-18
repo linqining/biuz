@@ -1039,6 +1039,8 @@ struct WorkflowPanelContent: View {
                             Task {
                                 if let message = await onRerun(savedRef.name, savedRef.scope) {
                                     showSaveNotice(message, isError: true)
+                                } else {
+                                    showSaveNotice(String(localized: "已在新会话中启动"), isError: false)
                                 }
                                 sendingControl = false
                             }

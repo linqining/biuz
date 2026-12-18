@@ -162,12 +162,13 @@ class ConversationDeltaSmokeTest {
                 "zcode-agent",
                 eventName,
                 RPCValue.json(stubObj("workspacePath" to JSONValue.Str(workspacePath))),
-            ) { payload ->
-                val json = payload.jsonValue
-                val env = json?.let { TopicWireFrame.parse(it) }
-                val logical = env?.completeFrame?.let { V4TopicFrame.parse(it) }
-                received.add(ReceivedEvent(env, logical))
-            }
+                handler = { payload ->
+                    val json = payload.jsonValue
+                    val env = json?.let { TopicWireFrame.parse(it) }
+                    val logical = env?.completeFrame?.let { V4TopicFrame.parse(it) }
+                    received.add(ReceivedEvent(env, logical))
+                },
+            )
         }
 
         fun allOf(): List<ReceivedEvent> = received.toList()

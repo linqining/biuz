@@ -43,9 +43,26 @@ enum ConnectURLParser {
         return parseRelayLinkToken(trimmed)
     }
 
+    /// 受信任云中继域名白名单（防恶意二维码/链接窃取 ZCode JWT）：
+    /// 官方 zcode.z.ai、当前 OAuthConfig.tokenOrigin 宿主、以及本地回环地址（E2E/自建开发）。
+    static func isTrustedRelayHost(_ host: String) -> Bool {
+        let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        if lower == "zcode.z.ai" || lower == "127.0.0.1" || lower == "localhost" || lower == "::1" {
+            return true
+        }
+        if let configuredHost = URL(string: OAuthConfig.resolve().tokenOrigin)?.host?.lowercased(),
+           !configuredHost.isEmpty,
+           lower == configuredHost {
+            return true
+        }
+        return false
+    }
+
     private static func parseRelayLinkToken(_ piece: String) -> RelayLinkConfig? {
         guard let components = URLComponents(string: piece),
               components.scheme?.lowercased() == "https",
+              let host = components.host, isTrustedRelayHost(host),
               components.path.lowercased().hasPrefix("/remote/"),
               !piece.lowercased().contains("token=") else {
             return nil

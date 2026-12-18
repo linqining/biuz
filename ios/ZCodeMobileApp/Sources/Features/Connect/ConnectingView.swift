@@ -567,56 +567,52 @@ struct ConfirmSheet: View {
     var onConfirmAction: () -> Void
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.black.opacity(0.55)
-                .ignoresSafeArea()
-                .onTapGesture { } // 遮罩点击不关闭（不可逆操作）
-            VStack(spacing: T.sp3) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(T.borderStrong)
-                    .frame(width: 36, height: 4)
-                    .padding(.top, T.sp2)
-                HStack(alignment: .top, spacing: T.sp3) {
-                    Image(systemName: confirmIcon)
-                        .font(.system(size: 17))
-                        .foregroundColor(T.red)
-                        .frame(width: 44, height: 44)
-                        .background(T.redDim)
-                        .clipShape(RoundedRectangle(cornerRadius: 13))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title)
-                            .font(T.font(16, .heavy))
-                            .foregroundColor(T.text)
-                        Text(message)
-                            .font(T.font(12))
-                            .foregroundColor(T.text2)
-                            .lineSpacing(3)
-                    }
-                }
-                Button(action: onConfirmAction) {
-                    Label(confirmTitle, systemImage: confirmIcon)
-                        .font(T.font(15, .semibold))
-                        .foregroundColor(T.red)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.redLine, lineWidth: 1))
-                }
-                .accessibilityIdentifier("\(identifierPrefix)-act-confirm")
-                Button(action: onCancel) {
-                    Text(String(localized: "取消"))
-                        .font(T.font(15, .semibold))
+        VStack(spacing: T.sp3) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(T.borderStrong)
+                .frame(width: 36, height: 4)
+                .padding(.top, T.sp2)
+            HStack(alignment: .top, spacing: T.sp3) {
+                Image(systemName: confirmIcon)
+                    .font(.system(size: 17))
+                    .foregroundColor(T.red)
+                    .frame(width: 44, height: 44)
+                    .background(T.redDim)
+                    .clipShape(RoundedRectangle(cornerRadius: 13))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(T.font(16, .heavy))
                         .foregroundColor(T.text)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+                    Text(message)
+                        .font(T.font(12))
+                        .foregroundColor(T.text2)
+                        .lineSpacing(3)
                 }
-                .accessibilityIdentifier("\(identifierPrefix)-act-cancel")
             }
-            .padding(.horizontal, T.sp4)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity)
-            .background(T.bgElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .presentationDetentsCompat()
+            Spacer(minLength: 0)
+            Button(action: onConfirmAction) {
+                Label(confirmTitle, systemImage: confirmIcon)
+                    .font(T.font(15, .semibold))
+                    .foregroundColor(T.red)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.redLine, lineWidth: 1))
+            }
+            .accessibilityIdentifier("\(identifierPrefix)-act-confirm")
+            Button(action: onCancel) {
+                Text(String(localized: "取消"))
+                    .font(T.font(15, .semibold))
+                    .foregroundColor(T.text)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+            }
+            .accessibilityIdentifier("\(identifierPrefix)-act-cancel")
         }
+        .padding(.horizontal, T.sp4)
+        .padding(.bottom, T.sp4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(T.bgElevated)
+        .presentationBackground(T.bgElevated)
+        .presentationDetentsCompat()
     }
 }
 

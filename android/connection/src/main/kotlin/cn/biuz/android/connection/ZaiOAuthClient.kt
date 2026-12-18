@@ -67,16 +67,22 @@ class ZaiOAuthClient(
      */
     fun isCallbackUrl(url: String): Boolean {
         val target = runCatching { URI(url) }.getOrNull() ?: return false
-        if (target.scheme?.lowercase() != "https" && target.scheme?.lowercase() != "http") return false
-        val query = queryParams(url)
-        val looksLikeOAuthResult = !query["state"].isNullOrEmpty() &&
-            (!query["code"].isNullOrEmpty() || !query["authCode"].isNullOrEmpty() || !query["error"].isNullOrEmpty())
-        if (looksLikeOAuthResult) return true
+        val redirect = runCatching { URI(config.redirectUri) }.getOrNull() ?: return false
+        val targetScheme = target.scheme?.lowercase() ?: return false
+        val redirectScheme = redirect.scheme?.lowercase() ?: return false
+        if (targetScheme != redirectScheme) return false
+        if (target.host?.lowercase() != redirect.host?.lowercase()) return false
 
         val path = (target.path ?: "").lowercase()
-        val redirect = runCatching { URI(config.redirectUri) }.getOrNull() ?: return false
+        val redirectPath = (redirect.path ?: "").lowercase()
+        if (path == "/remote/v4") {
+            val query = queryParams(url)
+            val looksLikeOAuthResult = !query["state"].isNullOrEmpty() &&
+                (!query["code"].isNullOrEmpty() || !query["authCode"].isNullOrEmpty() || !query["error"].isNullOrEmpty())
+            return looksLikeOAuthResult
+        }
         return path == "/cn/share/callback" || path == "/share/callback" ||
-            path == ((redirect.path ?: "")).lowercase()
+            (redirectPath.isNotEmpty() && path == redirectPath)
     }
 
     /**

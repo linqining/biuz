@@ -1305,7 +1305,76 @@ internal suspend fun RemoteConversationStore.startSavedWorkflowImpl(
     payload["name"] = JSONValue.Str(name)
     if (!scope.isNullOrEmpty()) payload["scope"] = JSONValue.Str(scope)
     if (!args.isNullOrEmpty()) payload["args"] = JSONValue.Obj(args)
-    return sendCommand("startSavedWorkflow", sessionId = conversationId, payload = JSONValue.Obj(payload))
+    if (!conversationId.isNullOrEmpty()) {
+        return sendCommand("startSavedWorkflow", sessionId = conversationId, payload = JSONValue.Obj(payload))
+    }
+    // 【实证·上游仓 useSavedWorkflowLauncher.ts:159-214】先 createSession 建空会话，再向该
+    // sessionId 发 startSavedWorkflow；启动被拒或未送达时尽力 deleteSession 回收空会话。
+    val wsPath = workspace.path.trim()
+    if (wsPath.isEmpty()) {
+        return JSONValue.Obj(
+            mapOf(
+                "status" to JSONValue.Str("rejected"),
+                "reasonCode" to JSONValue.Str("client.missingWorkspace"),
+                "message" to JSONValue.Str("当前工作区路径为空，无法创建工作流会话"),
+            ),
+        )
+    }
+    val createAck = sendCommand(
+        type = "createSession",
+        sessionId = null,
+        payload = JSONValue.Obj(mapOf("workspaceId" to JSONValue.Str(wsPath))),
+        timeout = RemoteConversationStore.CREATE_SESSION_TIMEOUT,
+    ) ?: return null
+    if (CommandAck(createAck).isFailure) return createAck
+    val createdSessionId = createAck["result"]?.objectValue?.get("sessionId")?.stringValue
+        ?: createAck["result"]?.objectValue?.get("session")?.objectValue?.get("sessionId")?.stringValue
+        ?: createAck["sessionId"]?.stringValue
+    if (createdSessionId.isNullOrEmpty()) {
+        return JSONValue.Obj(
+            mapOf(
+                "status" to JSONValue.Str("rejected"),
+                "reasonCode" to JSONValue.Str("client.missingSessionId"),
+                "message" to JSONValue.Str("createSession 回执缺少 sessionId"),
+            ),
+        )
+    }
+    val startAck = sendCommand(
+        type = "startSavedWorkflow",
+        sessionId = createdSessionId,
+        payload = JSONValue.Obj(payload),
+    )
+    if (startAck == null || CommandAck(startAck).isFailure) {
+        sendCommand(
+            type = "deleteSession",
+            sessionId = createdSessionId,
+            payload = JSONValue.Obj(emptyMap()),
+        )
+        return startAck
+    }
+    sessionsIndex?.upsertLocalSession(
+        SessionSummary(
+            sessionId = createdSessionId,
+            title = name,
+            phase = "running",
+            lastActivityAt = System.currentTimeMillis(),
+            workspacePath = wsPath,
+        ),
+    )
+    yieldConversationsReplaced()
+    val ackObj = startAck.objectValue
+    if (ackObj != null) {
+        val enriched = LinkedHashMap(ackObj)
+        enriched["sessionId"] = JSONValue.Str(createdSessionId)
+        val resultObj = enriched["result"]?.objectValue
+        if (resultObj != null && !resultObj.containsKey("sessionId")) {
+            val enrichedResult = LinkedHashMap(resultObj)
+            enrichedResult["sessionId"] = JSONValue.Str(createdSessionId)
+            enriched["result"] = JSONValue.Obj(enrichedResult)
+        }
+        return JSONValue.Obj(enriched)
+    }
+    return startAck
 }
 
 internal suspend fun RemoteConversationStore.forkConversationImpl(

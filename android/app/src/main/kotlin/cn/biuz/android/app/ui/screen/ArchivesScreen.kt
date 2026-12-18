@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import cn.biuz.android.app.ui.components.BiuzSearchField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,77 +108,64 @@ fun ArchivesScreen(
         else items.filter { it.title.contains(key, ignoreCase = true) }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = stringResource(R.string.archives_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-                modifier = Modifier.weight(1f),
-            )
-            if (items.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.archives_unarchive_all),
-                    fontSize = 12.sp,
-                    color = BiuZText3,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable {
-                            scope.launch {
-                                actionError = null
-                                var failed = 0
-                                var lastFailure = ""
-                                items.forEach { item ->
-                                    runCatching { store.setArchived(false, item.id) }
-                                    val failure = store.lastArchiveFailureText()
-                                    if (failure.isNotEmpty()) {
-                                        failed += 1
-                                        lastFailure = failure
+    SettingsPageScaffold(
+        title = stringResource(R.string.archives_title),
+        onBack = onBack,
+        trailing = if (items.isNotEmpty()) {
+            {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.archives_unarchive_all),
+                        fontSize = 12.sp,
+                        color = BiuZText3,
+                        modifier = Modifier
+                            .clip(BiuZRadius.small)
+                            .clickable {
+                                scope.launch {
+                                    actionError = null
+                                    var failed = 0
+                                    var lastFailure = ""
+                                    items.forEach { item ->
+                                        runCatching { store.setArchived(false, item.id) }
+                                        val failure = store.lastArchiveFailureText()
+                                        if (failure.isNotEmpty()) {
+                                            failed += 1
+                                            lastFailure = failure
+                                        }
                                     }
+                                    if (failed > 0) actionError = "取消归档失败 $failed 项 · $lastFailure"
+                                    reload()
                                 }
-                                if (failed > 0) actionError = "取消归档失败 $failed 项 · $lastFailure"
-                                reload()
                             }
-                        }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                        .testTag("19-unarchive-all"),
-                )
-                Text(
-                    text = stringResource(R.string.archives_delete_all),
-                    fontSize = 12.sp,
-                    color = BiuZRed,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable { deleteAllConfirm = true }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                        .testTag("19-delete-all"),
-                )
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                            .testTag("19-unarchive-all"),
+                    )
+                    Text(
+                        text = stringResource(R.string.archives_delete_all),
+                        fontSize = 12.sp,
+                        color = BiuZRed,
+                        modifier = Modifier
+                            .clip(BiuZRadius.small)
+                            .clickable { deleteAllConfirm = true }
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                            .testTag("19-delete-all"),
+                    )
+                }
             }
-        }
+        } else {
+            null
+        },
+    ) {
         androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
 
-        OutlinedTextField(
+        BiuzSearchField(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.archives_search), fontSize = 13.sp) },
+            placeholder = stringResource(R.string.archives_search),
+            inputTag = "19-search",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                .testTag("19-search"),
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
         )
 
         actionError?.let {

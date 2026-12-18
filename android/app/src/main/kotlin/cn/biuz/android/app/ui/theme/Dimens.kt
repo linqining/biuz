@@ -29,10 +29,10 @@ object BiuZSpacing {
     val offsetXl = 64.dp
 }
 
-// 圆角：小 chips 8 / 卡片·按钮·输入框 12 / 大容器 16。
+// 圆角：小 chips 8 / 卡片·按钮·输入框 14 / 大容器 16（与 iOS Theme.swift rS=8/rM=14/rL=16 对齐）。
 object BiuZRadius {
     val small = RoundedCornerShape(8.dp) // --r-s 小 chips、行内标签
-    val medium = RoundedCornerShape(12.dp) // --r-m 卡片、按钮、输入框
+    val medium = RoundedCornerShape(14.dp) // --r-m 卡片、按钮、输入框
     val large = RoundedCornerShape(16.dp) // --r-l 大输入区、设置分组容器
 }
 

@@ -149,7 +149,8 @@ class IndexInjectionSmokeTest {
                 "zcode-agent",
                 E2EStubServer.EVENT_SESSIONS_INDEX_FRAME,
                 RPCValue.json(stubObj("workspacePath" to JSONValue.Str(server.workspacePath))),
-            ) { payload -> payload.jsonValue?.let { received.add(it) } }
+                handler = { payload -> payload.jsonValue?.let { received.add(it) } },
+            )
             awaitUntil("服务端登记 sessions-index 帧监听") {
                 server.hasEventListener(E2EStubServer.EVENT_SESSIONS_INDEX_FRAME)
             }

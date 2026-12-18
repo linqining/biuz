@@ -201,4 +201,36 @@ final class CredentialReadPolicyTests: XCTestCase {
             "st_abc••••wxyz"
         )
     }
+
+    // MARK: ⑦ S3 OAuth 回调严格 scheme+host 校验 & S4 诊断导出脱敏
+
+    func testOAuthCallbackURLStrictSchemeAndHostValidation() {
+        let provider = ZaiOAuthProvider()
+        XCTAssertTrue(provider.isCallbackURL(URL(string: "https://zcode.z.ai/remote/v4?state=abc&code=123")!))
+        XCTAssertTrue(provider.isCallbackURL(URL(string: "https://zcode.z.ai/cn/share/callback?state=abc&code=123")!))
+        XCTAssertFalse(
+            provider.isCallbackURL(URL(string: "http://zcode.z.ai/remote/v4?state=abc&code=123")!),
+            "禁止 https 回调降级为 http")
+        XCTAssertFalse(
+            provider.isCallbackURL(URL(string: "https://evil.example/cn/share/callback?state=abc&code=123")!),
+            "禁止任意外部域冒充回调")
+        XCTAssertFalse(
+            provider.isCallbackURL(URL(string: "https://zcode.z.ai/remote/v4")!),
+            "/remote/v4 缺少 state 与 code/authCode/error 不得误判为回调")
+    }
+
+    func testDiagnosticsSanitizeSensitiveTextMasksSecrets() {
+        let raw = "GET /ws?token=sec123&hash=h999&code=c777&jwt=eyJhbGciOiJIUzI1NiJ9 Authorization: Bearer topsecret-jwt"
+        let cleaned = DiagnosticsExportView.sanitizeSensitiveText(raw)
+        XCTAssertFalse(cleaned.contains("sec123"))
+        XCTAssertFalse(cleaned.contains("h999"))
+        XCTAssertFalse(cleaned.contains("c777"))
+        XCTAssertFalse(cleaned.contains("eyJhbGciOiJIUzI1NiJ9"))
+        XCTAssertFalse(cleaned.contains("topsecret-jwt"))
+        XCTAssertTrue(cleaned.contains("token=***"))
+        XCTAssertTrue(cleaned.contains("hash=***"))
+        XCTAssertTrue(cleaned.contains("code=***"))
+        XCTAssertTrue(cleaned.contains("jwt=***"))
+        XCTAssertTrue(cleaned.contains("Authorization: ***"))
+    }
 }

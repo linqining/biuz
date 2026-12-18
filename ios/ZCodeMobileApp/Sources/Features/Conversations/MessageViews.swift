@@ -102,8 +102,11 @@ struct MessageView: View {
                     ordinal: ordinal,
                     originalText: message.text,
                     onResend: { newText in
-                        await onEditResend?(newText)
-                            ?? String(localized: "命令未送达（连接中断或不在连接态）")
+                        // 显式解包闭包，避免 `String??` 经 `??` 展平把成功回执 `nil` 误判成失败文案
+                        guard let onEditResend else {
+                            return String(localized: "命令未送达（连接中断或不在连接态）")
+                        }
+                        return await onEditResend(newText)
                     },
                     onCancel: { showEditResend = false })
             }

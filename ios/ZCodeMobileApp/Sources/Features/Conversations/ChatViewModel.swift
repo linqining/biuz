@@ -95,6 +95,8 @@ final class ChatViewModel: InteractionDeciding {
     /// 预测请求号（自增；迟到回包 requestId 失配即丢弃）与防抖任务句柄
     private var predictionRequestId = 0
     private var predictionDebounce: Task<Void, Never>?
+    /// observe() 收到本会话实时消息事件时递增，用于区分「预填旧缓存」与「实时流已超前」
+    private var liveMessageMutationGeneration = 0
 
     /// 会话加载失败文本（连接态订阅/历史行拉取失败的 UI 透出面；nil = 无失败——
     /// 含「订阅/拉取都成功但行为空」的正常空会话，空/载/失败三态据此区分。
@@ -724,12 +726,12 @@ final class ChatViewModel: InteractionDeciding {
     /// 【未取证降级判定】）→ 审批卡按钮降级为纯关闭
     var snoozeUnsupported = false
 
-    /// 「稍后处理」下发（snoozeInteractionAutoResolution {interactionId}；命令本体/
-    /// 回执/桌面重提醒行为全部未取证，payload 键名照 resolveInteraction 实证先例）。
-    /// 成功：优先依赖桌面回流撤卡，>1s 未至本地遮罩兜底。返回失败文案（nil = 成功，
-    /// 成功/失败 hint 均由本方法经 snoozeFeedback 通道给出）。
+    /// 暂停提问卡自动提交倒计时（snoozeInteractionAutoResolution {interactionId}）。
+    /// 仅对 AskUserQuestion/userInput 生效，作用是暂停 5 分钟自动提交定时器——**绝不本地隐藏卡片**
+    /// （隐藏卡片会导致桌面端 Agent 永久阻塞且手机端无入口找回）。返回失败文案（nil = 成功）。
     @discardableResult
     func snoozeInteraction(_ interaction: RemotePendingInteraction) async -> String? {
+        guard interaction.isUserInput else { return nil }
         let ack = await store.snoozeInteractionAutoResolution(
             conversationID, interactionId: interaction.id)
         recordControlDiag("snooze", workId: interaction.id, ack: ack)
@@ -737,23 +739,12 @@ final class ChatViewModel: InteractionDeciding {
             let reason = (ack?["reasonCode"]?.stringValue ?? "")
                 + " " + (ack?["message"]?.stringValue ?? "")
             snoozeUnsupported = reason.lowercased().contains("unknown")
-            showSnoozeFeedback(String(localized: "稍后失败 · \(failure)"))
+            showSnoozeFeedback(String(localized: "暂停倒计时失败 · \(failure)"))
             return failure
         }
-        showSnoozeFeedback(String(localized: "已稍后 · 桌面端稍后会再次提醒"))
+        showSnoozeFeedback(String(localized: "已暂停自动提交倒计时"))
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        // 回流撤卡优先：立即刷新仍在场 → 1s 后再刷一次 → 仍未至本地遮罩兜底
         await refreshPendingInteractions()
-        if pendingInteractions.contains(where: { $0.id == interaction.id }) {
-            Task {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                await refreshPendingInteractions()
-                if pendingInteractions.contains(where: { $0.id == interaction.id }) {
-                    snoozedInteractionIds.insert(interaction.id)
-                    await refreshPendingInteractions()
-                }
-            }
-        }
         return nil
     }
 
@@ -1129,16 +1120,21 @@ final class ChatViewModel: InteractionDeciding {
             }
             UserDefaults.standard.set("1", forKey: "diag.wf.mode")
         }
-        // —— P0 首屏段：消息先行（本连接缓存命中=纯内存，立即渲染），不等跨区
-        // 任务索引聚合（26 区 listTaskList 串行）与已读上报 ——
+        // —— P0 首屏段：缓存先行（keep-warm 窗口内及 LRU 保留会话立即呈现零白屏/零转圈），
+        // 再按需订阅与增量对账 ——
+        let preCached = await store.cachedMessages(in: conversationID)
+        if liveMessageMutationGeneration == 0, !preCached.isEmpty, messages.isEmpty {
+            messages = preCached
+            syncFeedbackFromMessages()
+            conversation = await store.cachedConversation(conversationID)
+            isLoading = false
+        }
+        let genBeforeFetch = liveMessageMutationGeneration
         let snapshot = await store.messages(in: conversationID)
-        // 竞态守卫（2026-10-09 用户报障「发出的第一条消息不显示、刷新正常」——v1.32
-        // 修准差分基线后 replaced 变少，暴露本窗）：observe 流与本段并发，await 悬置
-        // 期间行增量可能已把更新的消息刷进本列表——快照只是读那一刻的点值，直接赋值
-        // 会把列表回卷到过去；此后该轮 append 型增量在残缺基线上续接，用户首行永久
-        // 缺失（刷新全量重载才恢复）。快照为空而当前列表非空 = 事件已超前，保留当前
-        // 列表；空会话两空相等、在途回显在 store raw 数组内不丢，其余场景快照照常采纳
-        if !(snapshot.isEmpty && !messages.isEmpty) {
+        // 竞态守卫：以 observe 实时事件世代（而非 `!messages.isEmpty`）判断实时流是否超前——
+        // 既允许权威空快照合法清空过期 preCached，又防止 await 期间抵达的实时流被旧快照回卷。
+        if liveMessageMutationGeneration == genBeforeFetch
+            || (messages.isEmpty && !snapshot.isEmpty) {
             messages = snapshot
         }
         // 服务端反馈态种子（点赞重载丢失修复：行 feedback 字段回读）
@@ -1185,14 +1181,17 @@ final class ChatViewModel: InteractionDeciding {
         }
         await refreshPendingInteractions()
         await refreshPanels()
-        // —— P0 后台段：重数据与写面不阻塞首屏——跨区任务索引聚合（取会话元数据
-        // 全量对账）+ 已读上报；完成后回填 conversation ----
+        // —— P0 后台段：仅元数据未命中时才全量拉 conversations() 对账，避免每次进会话
+        // 触发 26 区任务索引与跨区订阅风暴；已读上报照常后台执行 ——
         backgroundLoadTask?.cancel()
+        let needConversationLookup = conversation == nil
         backgroundLoadTask = Task { [weak self] in
             guard let self else { return }
-            let all = await self.store.conversations()
-            if let found = all.first(where: { $0.id == self.conversationID }) {
-                self.conversation = found
+            if needConversationLookup {
+                let all = await self.store.conversations()
+                if let found = all.first(where: { $0.id == self.conversationID }) {
+                    self.conversation = found
+                }
             }
             await self.store.markRead(conversationID: self.conversationID)
         }
@@ -1284,6 +1283,7 @@ final class ChatViewModel: InteractionDeciding {
             case .conversationUpdated(let updated) where updated.id == conversationID:
                 conversation = updated
             case .messagesReplaced(let id, let replaced) where id == conversationID:
+                liveMessageMutationGeneration &+= 1
                 messages = replaced
                 // 服务端反馈态种子（行增量回流含 feedback 时刷新点赞高亮）
                 syncFeedbackFromMessages()
@@ -1294,6 +1294,7 @@ final class ChatViewModel: InteractionDeciding {
                 }
                 contextUsage = await store.sessionContextUsage(in: conversationID)
             case .messageAppended(let id, let message) where id == conversationID:
+                liveMessageMutationGeneration &+= 1
                 if !messages.contains(where: { $0.id == message.id }) {
                     messages.append(message)
                 }
@@ -1302,6 +1303,7 @@ final class ChatViewModel: InteractionDeciding {
                 // 草稿快照双重校验（spec「不是最新的就丢弃」由这两道守卫承担）
                 clearInputHintDisplay()
             case .messageUpdated(let id, let message) where id == conversationID:
+                liveMessageMutationGeneration &+= 1
                 if let index = messages.firstIndex(where: { $0.id == message.id }) {
                     messages[index] = message
                     syncFeedbackFromMessages()
@@ -1438,21 +1440,60 @@ final class ChatViewModel: InteractionDeciding {
         return Self.controlFeedback(ack, verb: "审批")
     }
 
-    /// 计划决议（A-3：计划族 answer={action:"accept"|"decline"}；cancel 语义由
-    /// 「稍后处理」snooze 独立命令承担，不设按钮）。返回失败文案。
+    /// 计划审批载荷构造（对齐上游 CLI interaction-broker.ts:457-476, 551-598 与
+    /// Web ElicitationDialog.tsx:272-303）：
+    /// - 批准：{ action: "accept", content: { answers: { [q]: "approve" }, answer_0: "approve", answer: "approve" } }
+    ///   （缺 content 时 CLI 会判 deny！）
+    /// - 带意见驳回：{ action: "accept", content: { answers: { [q]: feedback }, answer_0: feedback, answer: feedback } }
+    ///   （走 decline 会被 CLI 丢弃 freeText！）
+    /// - 无意见驳回：{ action: "decline" }
+    static func buildPlanApprovalAnswer(
+        action: String,
+        feedback: String? = nil,
+        question: String? = nil
+    ) -> JSONValue {
+        let promptKey: String = {
+            let trimmed = question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? "Review this implementation plan." : trimmed
+        }()
+        if action == "accept" {
+            let approve = JSONValue.string("approve")
+            return .object([
+                "action": .string("accept"),
+                "content": .object([
+                    "answers": .object([promptKey: approve]),
+                    "answer_0": approve,
+                    "answer": approve,
+                ]),
+            ])
+        }
+        if let trimmed = feedback?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            let val = JSONValue.string(trimmed)
+            return .object([
+                "action": .string("accept"),
+                "content": .object([
+                    "answers": .object([promptKey: val]),
+                    "answer_0": val,
+                    "answer": val,
+                ]),
+            ])
+        }
+        return .object(["action": .string("decline")])
+    }
+
+    /// 计划决议（ExitPlanMode）：走 buildPlanApprovalAnswer 构造权威载荷，返回失败文案。
     @discardableResult
     func decidePlan(
         _ interaction: RemotePendingInteraction, action: String, feedback: String? = nil
     ) async -> String? {
-        var answer: [String: JSONValue] = ["action": .string(action)]
-        if let feedback = feedback?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !feedback.isEmpty {
-            answer["freeText"] = .string(feedback)
-        }
+        let answer = Self.buildPlanApprovalAnswer(
+            action: action,
+            feedback: feedback,
+            question: interaction.questions.first?.question)
         let ack = await store.resolveInteractionRaw(
             conversationID,
             interactionId: interaction.id,
-            answer: .object(answer))
+            answer: answer)
         recordControlDiag("planResolve action=\(action)", workId: interaction.id, ack: ack)
         beginStampIfAuthoritative(interaction, ack: ack, approved: action == "accept")
         await refreshPendingInteractions()

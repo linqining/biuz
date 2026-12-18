@@ -301,8 +301,9 @@ actor RelayTransport {
             throw RPCError(message: String(localized: "中继 token 端点无效"), name: "RelayConfig")
         }
         let base = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
-        guard let url = URL(string: base + "/api/v1/remote/token") else {
-            throw RPCError(message: String(localized: "中继 token 端点无效"), name: "RelayConfig")
+        guard let url = URL(string: base + "/api/v1/remote/token"),
+              let host = url.host, ConnectURLParser.isTrustedRelayHost(host) else {
+            throw RPCError(message: String(localized: "中继 token 端点不受信任"), name: "RelayConfig")
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -313,7 +314,8 @@ actor RelayTransport {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await urlSession.data(for: request)
+            // 禁止跟随 3xx 重定向，防止 Authorization: Bearer JWT 外泄（对齐 web redirect:"error"）
+            (data, response) = try await urlSession.data(for: request, delegate: RelayNoRedirectDelegate.shared)
         } catch {
             throw RPCError(message: String(localized: "中继 token 请求失败：\(error.localizedDescription)"),
                            name: "RelayToken")
@@ -1016,8 +1018,11 @@ actor RelayTransport {
         case .duplicate(let ack):
             sendAck(ackMessageSeq: ack)
         case .fault(let reason):
-            log(.error, "下行帧丢弃 · \(reason)")
-            sendAck(ackMessageSeq: fragment.messageSeq) // 防桌面端无限重传
+            // 上游 webRemoteControlAcknowledgedRelayProtocol.ts:281-284：
+            // 校验失败绝不回 ACK，直接置桥降级触发上层重建
+            log(.error, "下行帧校验失败（\(reason)）· 通道 degraded")
+            frameDegraded = true
+            bridgeDegradedHandler?("rpcFrame.\(reason)")
         case .completed(let bytes, let messageSeq):
             sendAck(ackMessageSeq: messageSeq)
             rpcMessageHandler?(bytes)
@@ -1070,5 +1075,20 @@ actor RelayTransport {
 
     private func log(_ kind: ConnectLogLine.Kind, _ text: String) {
         onLog(kind, text)
+    }
+}
+
+/// 禁止 /api/v1/remote/token 跟随 3xx 重定向（防 Authorization: Bearer JWT 外泄，对齐 web redirect:"error"）
+private final class RelayNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = RelayNoRedirectDelegate()
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }

@@ -786,7 +786,6 @@
       }
     },
     "%lld 个文件": {
-      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -923,6 +922,7 @@
       }
     },
     "%lld 处命中": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1319,6 +1319,7 @@
         }
       }
     },
+    "/compact": {},
     "0 处命中": {
       "localizations": {
         "en": {
@@ -1564,6 +1565,7 @@
       }
     },
     "@%@ · Coding Plan · 剩余额度（演示）": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1967,6 +1969,7 @@
         }
       }
     },
+    "MCP 信任更新失败 · %@": {},
     "MCP 服务器": {
       "localizations": {
         "en": {
@@ -2967,6 +2970,7 @@
         }
       }
     },
+    "· ✕ %lld": {},
     "×%lld": {
       "localizations": {
         "en": {
@@ -3159,6 +3163,7 @@
       }
     },
     "上一条发送": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4097,6 +4102,7 @@
       }
     },
     "仅本地桌面端可设置": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4159,7 +4165,6 @@
       }
     },
     "今天": {
-      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -4842,6 +4847,7 @@
         }
       }
     },
+    "信任 MCP 服务 %@？": {},
     "信任中…": {
       "localizations": {
         "en": {
@@ -5764,6 +5770,7 @@
         }
       }
     },
+    "切换账号？": {},
     "刚刚": {
       "extractionState": "stale",
       "localizations": {
@@ -7756,6 +7763,7 @@
       }
     },
     "子智能体 test-runner 运行中（回归 46 用例）": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -8244,6 +8252,7 @@
         }
       }
     },
+    "将退出当前账号登录态，并打开授权页切换其他账号；已配对电脑记录保持不变。": {},
     "尚未从 server-info 获取工作区（连接后显示）": {
       "localizations": {
         "en": {
@@ -8275,6 +8284,7 @@
       }
     },
     "尚未连接桌面端": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -8394,7 +8404,9 @@
         }
       }
     },
+    "工作区 MCP 声明摘要：%@…": {},
     "工作区 ~/work/zcode": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -8819,6 +8831,7 @@
         }
       }
     },
+    "已信任 MCP 服务「%@」": {},
     "已信任所选 hook 项": {
       "extractionState": "stale",
       "localizations": {
@@ -8902,6 +8915,7 @@
       }
     },
     "已创建 fork 会话 · %@": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -8911,6 +8925,8 @@
         }
       }
     },
+    "已创建分组「%@」": {},
+    "已创建派生会话 · %@": {},
     "已删除 %@": {
       "localizations": {
         "en": {
@@ -9081,6 +9097,7 @@
         }
       }
     },
+    "已复制引用 @\"%@\"": {},
     "已复制路径": {
       "localizations": {
         "en": {
@@ -9388,6 +9405,7 @@
         }
       }
     },
+    "已推送到 %@": {},
     "已提交": {
       "localizations": {
         "en": {
@@ -9438,6 +9456,7 @@
         }
       }
     },
+    "已撤销 MCP 服务「%@」信任": {},
     "已撤销信任": {
       "extractionState": "stale",
       "localizations": {
@@ -10692,6 +10711,7 @@
       }
     },
     "思考·%@": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -11862,6 +11882,7 @@
         }
       }
     },
+    "撤销信任 %@？": {},
     "撤销该 hook 项的信任？": {
       "localizations": {
         "en": {
@@ -12197,6 +12218,7 @@
       }
     },
     "新建一个会话开始与桌面端协作": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -12480,7 +12502,6 @@
       }
     },
     "昨天": {
-      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -12616,6 +12637,7 @@
         }
       }
     },
+    "暂无会话": {},
     "暂无分组": {
       "localizations": {
         "en": {
@@ -12847,7 +12869,6 @@
       }
     },
     "更早": {
-      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -13241,6 +13262,7 @@
       }
     },
     "未登录 · 演示模式": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -13622,6 +13644,7 @@
       }
     },
     "朱批 for iOS · 演示数据由本地 Mock 提供": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -14618,6 +14641,16 @@
         }
       }
     },
+    "模型已切换 %@ → %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "模型已切换 %1$@ → %2$@"
+          }
+        }
+      }
+    },
     "模型提供商信息未就绪 · 点模型胶囊重新获取列表后再切换": {
       "localizations": {
         "en": {
@@ -14699,6 +14732,7 @@
         }
       }
     },
+    "正在使用 %@": {},
     "正在加载文件变更…": {
       "localizations": {
         "en": {
@@ -16632,6 +16666,16 @@
         }
       }
     },
+    "第 %lld 次迭代 · %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "new",
+            "value": "第 %1$lld 次迭代 · %2$@"
+          }
+        }
+      }
+    },
     "第 %lld/%lld 题": {
       "en": {
         "stringUnit": {
@@ -16829,6 +16873,7 @@
       }
     },
     "粘贴附件": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -16878,6 +16923,7 @@
         }
       }
     },
+    "组内会话将移出分组并保留在会话列表中": {},
     "终端字体": {
       "localizations": {
         "en": {
@@ -17590,6 +17636,7 @@
         }
       }
     },
+    "解散分组「%@」？": {},
     "解绑": {
       "localizations": {
         "en": {
@@ -18407,6 +18454,7 @@
         }
       }
     },
+    "输入新分组名称，创建后可长按会话移入该分组": {},
     "输入框显示电脑操作按钮": {
       "localizations": {
         "en": {
@@ -19009,6 +19057,7 @@
       }
     },
     "连接桌面端后将自动同步你的会话列表": {
+      "extractionState": "stale",
       "localizations": {
         "en": {
           "stringUnit": {
@@ -19134,6 +19183,7 @@
         }
       }
     },
+    "退出并重新登录": {},
     "退出登录": {
       "localizations": {
         "en": {

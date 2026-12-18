@@ -549,6 +549,8 @@ interface ConversationStore {
      */
     suspend fun conversationHasOlder(conversationId: String): Boolean? = null
 
+    suspend fun cachedMessages(conversationId: String): List<ChatMessage> = emptyList()
+
     /**
      * 纯内存会话摘要（P0 缓存先行：无 RPC——首屏标题等元数据即时投影；默认 null，
      * 远程实现=bootstrap/sessions-index/task 索引合并表的即时读取）。（:60-63/:351）

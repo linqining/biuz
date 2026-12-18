@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,12 +51,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.EntitlementUiModel
+import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgElevated
 import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZOrange
 import cn.biuz.android.app.ui.theme.BiuZRadius
-import cn.biuz.android.app.ui.theme.BiuZSeal
+import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
@@ -207,32 +213,64 @@ fun UsageStatsScreen(
             CodingPlanResetType.FIVE_HOUR -> stringResource(R.string.usage_window_5h)
             CodingPlanResetType.WEEK -> stringResource(R.string.usage_window_week)
         }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { pendingResetType = null },
-            title = { Text(stringResource(R.string.usage_reset_confirm_title)) },
-            text = {
-                Text(stringResource(R.string.usage_reset_confirm_msg, windowName, fiveHourCount, weekCount))
-            },
-            confirmButton = {
-                TextButton(
+            containerColor = BiuZBgElevated,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = BiuZSpacing.lg)
+                    .padding(bottom = BiuZSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+            ) {
+                Text(
+                    text = stringResource(R.string.usage_reset_confirm_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BiuZText,
+                )
+                Text(
+                    text = stringResource(R.string.usage_reset_confirm_msg, windowName, fiveHourCount, weekCount),
+                    fontSize = 13.sp,
+                    color = BiuZText2,
+                )
+                Button(
                     onClick = {
                         pendingResetType = null
                         performResetUse(type)
                     },
-                    modifier = Modifier.testTag("12-usage-confirm-use"),
+                    shape = BiuZRadius.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BiuZRed,
+                        contentColor = BiuZOnAccent,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("12-usage-confirm-use"),
                 ) {
                     Text(
-                        stringResource(R.string.usage_act_confirm_use),
-                        color = MaterialTheme.colorScheme.error,
+                        text = stringResource(R.string.usage_act_confirm_use),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingResetType = null }) {
-                    Text(stringResource(R.string.action_cancel))
+                OutlinedButton(
+                    onClick = { pendingResetType = null },
+                    shape = BiuZRadius.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_cancel),
+                        fontSize = 14.sp,
+                        color = BiuZText,
+                    )
                 }
-            },
-        )
+            }
+        }
     }
 }
 
@@ -690,7 +728,12 @@ private fun ResetOpportunityCard(
             .testTag("12-usage-reset-card"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = "⏱", style = MaterialTheme.typography.titleSmall)
+            Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = BiuZText2,
+                modifier = Modifier.size(16.dp),
+            )
             Spacer(Modifier.size(BiuZSpacing.sm))
             Text(
                 text = stringResource(R.string.usage_reset_opp_title),
@@ -892,7 +935,7 @@ private fun AppUsageSection(snapshot: AppUsageInfo) {
                     }
                     LinearProgressIndicator(
                         progress = { share },
-                        color = BiuZSeal,
+                        color = BiuZAccent,
                         trackColor = BiuZBorder,
                         modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
                     )

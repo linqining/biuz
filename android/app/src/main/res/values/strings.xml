@@ -1000,4 +1000,6 @@
     <string name="goal_edit">编辑</string>
     <string name="goal_edit_title">编辑目标</string>
     <string name="goal_edit_send">下发目标</string>
+    <string name="files_push">推送</string>
+    <string name="files_pushing">推送中…</string>
 </resources>

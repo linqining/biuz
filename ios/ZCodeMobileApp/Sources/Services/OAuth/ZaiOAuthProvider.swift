@@ -199,21 +199,32 @@ struct ZaiOAuthProvider {
     }
 
     /// 回调 URL 识别（拦截判定）：
-    /// - 注册的 web 回调路径（/cn/share/callback、/share/callback，host 须与 redirectURI 一致）；
+    /// - 严格校验 scheme 与 host 一致（禁止 https 回调降级为 http，禁止任意域劫持）；
+    /// - 路径白名单：/cn/share/callback、/share/callback、redirectURI 路径及 /remote/v4（/remote/v4 须携 state + code|authCode|error）；
     /// - 兼容旧自定义 scheme（zcode://oauth/callback）。
     func isCallbackURL(_ url: URL) -> Bool {
-        let path = url.path.lowercased()
-        let isWebCallbackPath = path == "/cn/share/callback" || path == "/share/callback"
-        if let redirect = URL(string: config.redirectURI),
-           redirect.scheme?.lowercased() == "https" {
-            return isWebCallbackPath
-                && url.host?.lowercased() == redirect.host?.lowercased()
-                && (url.scheme?.lowercased() == "https" || url.scheme?.lowercased() == "http")
+        guard let redirect = URL(string: config.redirectURI),
+              let redirectScheme = redirect.scheme?.lowercased(),
+              let targetScheme = url.scheme?.lowercased(),
+              targetScheme == redirectScheme,
+              url.host?.lowercased() == redirect.host?.lowercased() else {
+            return false
         }
-        guard let redirect = URL(string: config.redirectURI) else { return false }
-        return url.scheme?.lowercased() == redirect.scheme?.lowercased()
-            && url.host?.lowercased() == redirect.host?.lowercased()
-            && url.path.hasPrefix(redirect.path.isEmpty ? "/" : redirect.path)
+        let path = url.path.lowercased()
+        let redirectPath = redirect.path.lowercased()
+        if redirectScheme == "https" || redirectScheme == "http" {
+            if path == "/remote/v4" {
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let hasState = items.contains { $0.name == "state" && !($0.value ?? "").isEmpty }
+                let hasResult = items.contains {
+                    ($0.name == "code" || $0.name == "authCode" || $0.name == "error") && !($0.value ?? "").isEmpty
+                }
+                return hasState && hasResult
+            }
+            return path == "/cn/share/callback" || path == "/share/callback"
+                || (!redirectPath.isEmpty && path == redirectPath)
+        }
+        return url.path.hasPrefix(redirect.path.isEmpty ? "/" : redirect.path)
     }
 
     // MARK: ④ 交换令牌（exchangeToken + normalizeTokenResponse）

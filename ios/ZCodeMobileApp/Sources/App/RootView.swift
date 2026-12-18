@@ -15,6 +15,7 @@ struct RootView: View {
     @State private var scannerUpdateToken = false
     /// 未配对根页的设置入口（用户反馈「这一屏没有退出按钮」：设置 sheet 从根页可达）
     @State private var showConnectSettings = false
+    @State private var connectSettingsPath: [SettingsRoute] = []
     /// 连不上时越过闸门查看离线缓存（2026-11-25 用户裁决「连不上什么功能都没意义」——
     /// 默认整屏闸门，只留一个明确的「查看离线缓存」出口，连上后自动收起）
     @State private var allowOfflineBrowsing = false
@@ -134,10 +135,12 @@ struct RootView: View {
                     ConnectHelpView()
                 }
             }
-            .sheet(isPresented: $showConnectSettings) {
-                NavigationStack {
-                    // 模态呈现：底栏不在场，左上角给关闭钮（tab 根页不再有返回钮）
-                    SettingsView(onClose: { showConnectSettings = false })
+            .sheet(isPresented: $showConnectSettings, onDismiss: { connectSettingsPath = [] }) {
+                NavigationStack(path: $connectSettingsPath) {
+                    // 模态呈现：绑定独立路径并在内部导航，底栏不在场时左上角给关闭钮
+                    SettingsView(
+                        onClose: { showConnectSettings = false },
+                        onNavigate: { connectSettingsPath.append($0) })
                 }
             }
         }
@@ -597,6 +600,7 @@ struct ZCodeTabBar: View {
                             .resizable()
                             .scaledToFit()
                             .frame(width: 20, height: 20)
+                            .opacity(selected ? 1.0 : 0.45)
                             .frame(height: 24)
                     } else {
                         Image(systemName: selected ? item.selectedIcon : item.icon)
@@ -646,15 +650,17 @@ private struct VersionNoticeOverlay: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
-                    Text("重新加载")
-                        .font(T.font(14, .semibold))
-                        .foregroundColor(T.onAccent)
-                        .padding(.horizontal, T.sp4)
-                        .frame(minHeight: 44)
-                        .background(T.accent)
-                        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-                        .onTapGesture(perform: onReload)
-                        .accessibilityIdentifier("08-version-reload")
+                    Button(action: onReload) {
+                        Text("重新加载")
+                            .font(T.font(14, .semibold))
+                            .foregroundColor(T.onAccent)
+                            .padding(.horizontal, T.sp4)
+                            .frame(minHeight: 44)
+                            .background(T.accent)
+                            .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityIdentifier("08-version-reload")
                 }
             }
             .padding(T.sp6)

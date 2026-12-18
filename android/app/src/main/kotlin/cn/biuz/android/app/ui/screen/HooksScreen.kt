@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -122,27 +125,10 @@ fun HooksScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = stringResource(R.string.hooks_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-        }
+    SettingsPageScaffold(
+        title = stringResource(R.string.hooks_title),
+        onBack = onBack,
+    ) {
         HorizontalDivider(color = BiuZBorder)
 
         when {
@@ -335,16 +321,21 @@ private fun HookRowView(
                     androidx.compose.material3.Switch(
                         checked = hook.enabled,
                         onCheckedChange = { onToggle(it) },
-                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = BiuZAccent),
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedThumbColor = cn.biuz.android.app.ui.theme.BiuZOnAccent,
+                            checkedTrackColor = BiuZAccent,
+                        ),
                         modifier = Modifier.padding(start = BiuZSpacing.sm).testTag("24-toggle-${hook.id}"),
                     )
-                    Text(
-                        text = "🗑",
-                        fontSize = 13.sp,
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        tint = cn.biuz.android.app.ui.theme.BiuZRed,
                         modifier = Modifier
                             .clip(BiuZRadius.small)
                             .clickable { onDelete() }
                             .padding(horizontal = BiuZSpacing.tiny, vertical = BiuZSpacing.xs)
+                            .size(18.dp)
                             .testTag("24-delete-${hook.id}"),
                     )
                 }

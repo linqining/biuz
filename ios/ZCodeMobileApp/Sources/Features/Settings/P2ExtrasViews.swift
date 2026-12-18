@@ -765,6 +765,8 @@ struct DevicesPage: View {
                             Text("切换")
                                 .font(T.font(12))
                                 .foregroundColor(T.text3)
+                                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("07-switch-account")
                     }
@@ -861,6 +863,22 @@ struct DevicesPage: View {
             reloadServers()
         }
         .onAppear { reloadServers() }
+        .confirmationDialog(
+            String(localized: "切换账号？"),
+            isPresented: $showSwitchAccount,
+            titleVisibility: .visible) {
+            Button(String(localized: "退出并重新登录")) {
+                showSwitchAccount = false
+                session.logout()
+                session.requestLoginFlow()
+            }
+            .accessibilityIdentifier("07-switch-account-confirm")
+            Button(String(localized: "取消"), role: .cancel) {
+                showSwitchAccount = false
+            }
+        } message: {
+            Text(String(localized: "将退出当前账号登录态，并打开授权页切换其他账号；已配对电脑记录保持不变。"))
+        }
     }
 
     private func deviceRow(_ server: ServerConfig) -> some View {
@@ -1000,18 +1018,16 @@ struct DiagnosticsExportView: View {
         lines.append("")
         lines.append("--- connect.log ---")
         for log in session.connectLogs {
-            // 令牌不落盘：日志行已掩码（log 面不带 token 本体），双保险再滤 token= 段
-            let sanitized = log.text.replacingOccurrences(of: "token=[^\\s]*", with: "token=***", options: .regularExpression)
-            lines.append("[\(log.kind)] \(sanitized)")
+            lines.append("[\(log.kind)] \(Self.sanitizeSensitiveText(log.text))")
         }
         lines.append("")
         lines.append("--- diag ---")
         for key in ["diag.lastConnect", "diag.args", "diag.assemble", "diag.autoConnect"] {
             if let value = UserDefaults.standard.string(forKey: key) {
-                lines.append("\(key): \(value)")
+                lines.append("\(key): \(Self.sanitizeSensitiveText(value))")
             }
         }
-        let body = lines.joined(separator: "\n")
+        let body = Self.sanitizeSensitiveText(lines.joined(separator: "\n"))
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("zhupi-diagnostics-\(Int(Date().timeIntervalSince1970)).txt")
         do {
@@ -1021,6 +1037,20 @@ struct DiagnosticsExportView: View {
         } catch {
             errorText = String(localized: "导出失败 · \(error.localizedDescription)")
         }
+    }
+
+    /// 导出全文统一脱敏（token=/hash=/code=/jwt=/Bearer/Authorization），防凭据随诊断文件外泄
+    static func sanitizeSensitiveText(_ raw: String) -> String {
+        let patterns: [(String, String)] = [
+            ("(?i)(token|hash|code|jwt)=[^\\s&\"']*", "$1=***"),
+            ("(?i)Bearer\\s+[^\\s\"']+", "Bearer ***"),
+            ("(?i)Authorization:\\s*[^\\r\\n]+", "Authorization: ***"),
+        ]
+        var result = raw
+        for (pattern, replacement) in patterns {
+            result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        return result
     }
 }
 

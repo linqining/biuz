@@ -1,23 +1,33 @@
 package cn.biuz.android.app.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import cn.biuz.android.app.ui.components.BiuzSearchField
 import androidx.compose.runtime.rememberCoroutineScope
 import cn.biuz.android.connection.AppSession
 import androidx.compose.runtime.Composable
@@ -38,12 +48,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.ui.theme.BiuZAccent
-import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZRadius
-import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
@@ -169,15 +179,21 @@ fun CommandCenterScreen(
                 .padding(horizontal = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
                     .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md)
                     .testTag("38-act-back"),
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Text(
                 text = "统一搜索",
                 fontSize = 17.sp,
@@ -187,15 +203,14 @@ fun CommandCenterScreen(
             )
         }
 
-        OutlinedTextField(
+        BiuzSearchField(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text("统一搜索", fontSize = 13.sp) },
+            placeholder = "统一搜索",
+            inputTag = "38-search",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.md)
-                .testTag("38-search"),
+                .padding(horizontal = BiuZSpacing.md),
         )
 
         // scope chips（全部/会话/文件）
@@ -206,16 +221,17 @@ fun CommandCenterScreen(
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
             listOf("all" to "全部", "conversations" to "会话", "files" to "文件").forEach { (id, label) ->
+                val selected = activeScope == id
                 Text(
                     text = label,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (activeScope == id) BiuZAccent else BiuZText2,
+                    color = if (selected) BiuZOnAccent else BiuZText2,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (activeScope == id) BiuZAccent.copy(alpha = BiuZAlpha.faint) else BiuZBgInput)
+                        .background(if (selected) BiuZAccent else BiuZBgInput)
                         .clickable { activeScope = id }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
                         .testTag("38-scope-$id"),
                 )
             }
@@ -226,40 +242,51 @@ fun CommandCenterScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = BiuZSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 history.take(6).forEach { (scopeId, historyQuery) ->
-                    Text(
-                        text = (if (scopeId == "files") "@" else ":") + historyQuery,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = BiuZText2,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .defaultMinSize(minHeight = 36.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(BiuZBgInput)
                             .clickable {
                                 query = historyQuery
                                 if (scopeId != "all") activeScope = scopeId
                             }
-                            .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                             .testTag("38-history"),
-                    )
+                    ) {
+                        Text(
+                            text = (if (scopeId == "files") "@" else ":") + historyQuery,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = BiuZText2,
+                        )
+                    }
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "清空",
-                    fontSize = 11.sp,
-                    color = BiuZText3,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
                             cmdHistoryClear(context, wsPath)
                             history = emptyList()
                         }
-                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                         .testTag("38-history-clear"),
-                )
+                ) {
+                    Text(
+                        text = "清空",
+                        fontSize = 11.sp,
+                        color = BiuZText3,
+                    )
+                }
             }
         }
 
@@ -281,7 +308,12 @@ fun CommandCenterScreen(
             } else {
                 if (activeScope == "all" || activeScope == "conversations") {
                     item(key = "hdr-sessions") {
-                        Text("会话", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BiuZText3)
+                        Text(
+                            text = if (trimmed.isEmpty()) "最近会话" else "会话",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZText3,
+                        )
                     }
                     if (sessions.isEmpty()) {
                         item(key = "no-sessions") {
@@ -290,11 +322,14 @@ fun CommandCenterScreen(
                     } else {
                         items(sessions.size, key = { "s-${sessions[it].id}" }) { index ->
                             val hit = sessions[index]
-                            Column(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(BiuZRadius.small)
+                                    .clip(BiuZRadius.medium)
                                     .background(BiuZBgCard)
+                                    .border(1.dp, BiuZBorder, BiuZRadius.medium)
                                     .clickable {
                                         if (trimmed.isNotEmpty()) {
                                             cmdHistoryRecord(context, wsPath, activeScope, trimmed)
@@ -302,18 +337,31 @@ fun CommandCenterScreen(
                                         }
                                         onOpenChat(hit.id)
                                     }
-                                    .padding(BiuZSpacing.sm)
+                                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                                     .testTag("38-hit-session-${hit.id}"),
                             ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = BiuZText3,
+                                    modifier = Modifier.size(14.dp),
+                                )
                                 Text(
                                     text = hit.title,
                                     fontSize = 13.sp,
                                     color = BiuZText,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 hit.projectName?.let {
-                                    Text(text = it, fontSize = 10.sp, color = BiuZText3, maxLines = 1)
+                                    Text(
+                                        text = it,
+                                        fontSize = 11.sp,
+                                        color = BiuZText3,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
@@ -321,7 +369,12 @@ fun CommandCenterScreen(
                 }
                 if (activeScope == "all" || activeScope == "files") {
                     item(key = "hdr-files") {
-                        Text("文件", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BiuZText3)
+                        Text(
+                            text = if (trimmed.isEmpty()) "工作区文件" else "文件",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZText3,
+                        )
                     }
                     if (files.isEmpty()) {
                         item(key = "no-files") {
@@ -331,10 +384,13 @@ fun CommandCenterScreen(
                         items(files.size, key = { "f-${files[it].id}" }) { index ->
                             val hit = files[index]
                             Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(BiuZRadius.small)
+                                    .clip(BiuZRadius.medium)
                                     .background(BiuZBgCard)
+                                    .border(1.dp, BiuZBorder, BiuZRadius.medium)
                                     .clickable {
                                         if (trimmed.isNotEmpty()) {
                                             cmdHistoryRecord(context, wsPath, activeScope, trimmed)
@@ -342,28 +398,31 @@ fun CommandCenterScreen(
                                         }
                                         onOpenFile(hit)
                                     }
-                                    .padding(BiuZSpacing.sm)
+                                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                                     .testTag("38-hit-file-${hit.id}"),
-                                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                             ) {
-                                Text(text = "📄", fontSize = 12.sp)
-                                Column {
-                                    Text(
-                                        text = hit.name,
-                                        fontSize = 13.sp,
-                                        color = BiuZText,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = hit.path,
-                                        fontSize = 10.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = BiuZText3,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = BiuZText3,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = hit.name,
+                                    fontSize = 13.sp,
+                                    color = BiuZText,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = hit.path,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = BiuZText3,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }

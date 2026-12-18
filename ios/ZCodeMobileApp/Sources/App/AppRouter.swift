@@ -73,6 +73,16 @@ final class AppRouter {
         chatPath = [.chat(conversationID)]
     }
 
+    /// 栈感知打开会话：在「待批」Tab 内压入 `approvalsPath`，其余场景压入 `chatPath`，保留返回历史。
+    func pushChat(conversationID: String) {
+        if selectedTab == .approvals {
+            approvalsPath.append(.chat(conversationID))
+        } else {
+            selectedTab = .chat
+            chatPath.append(.chat(conversationID))
+        }
+    }
+
     /// 待批列表点行：在待批栈内打开会话（返回键回待批列表，不丢上下文）
     func openChatFromApprovals(conversationID: String) {
         selectedTab = .approvals

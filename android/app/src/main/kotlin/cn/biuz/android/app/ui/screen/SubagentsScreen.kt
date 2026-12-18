@@ -9,7 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -17,7 +20,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -122,42 +130,26 @@ fun SubagentsScreen(
     val connected = mode is AppSession.Mode.Connected
     LaunchedEffect(connected) { if (connected) reload() }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = stringResource(R.string.subagents_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-            Spacer(Modifier.weight(1f))
-            // 写面波次③：新建子智能体（user scope；web addNew 同位）
-            Text(
-                text = "＋",
-                fontSize = 20.sp,
-                color = BiuZAccent,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable {
-                        creatingNew = true
-                        editingAgent = null
-                    }
-                    .padding(horizontal = BiuZSpacing.md)
-                    .testTag("26-act-new"),
-            )
-        }
+    SettingsPageScaffold(
+        title = stringResource(R.string.subagents_title),
+        onBack = onBack,
+        trailing = {
+            IconButton(
+                onClick = {
+                    creatingNew = true
+                    editingAgent = null
+                },
+                modifier = Modifier.testTag("26-act-new"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = null,
+                    tint = BiuZAccent,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+    ) {
         HorizontalDivider(color = BiuZBorder)
 
         when {
@@ -283,7 +275,10 @@ fun SubagentsScreen(
             title = { Text(stringResource(R.string.subagents_model_override_title)) },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
                 ) {
                     Text(
@@ -457,7 +452,13 @@ fun SubagentsScreen(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                ) {
                     androidx.compose.material3.OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -504,10 +505,11 @@ fun SubagentsScreen(
                                     workspace?.path, workspace?.workspaceIdentity)
                             }
                             saving = false
+                            val wasCreating = creatingNew
                             editingAgent = null
                             creatingNew = false
                             actionNotice = error
-                                ?: (if (creatingNew) "已新建 $newName" else "已保存 $newName")
+                                ?: (if (wasCreating) "已新建 $newName" else "已保存 $newName")
                             actionNoticeIsError = error != null
                             reload()
                         }
@@ -640,10 +642,8 @@ private fun SubagentRowView(
             val interaction = remember {
                 androidx.compose.foundation.interaction.MutableInteractionSource()
             }
-            Text(
-                text = stringResource(R.string.subagents_model_override) + " ›",
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                color = BiuZText2,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .pressableScale(interaction)
                     .clip(RoundedCornerShape(999.dp))
@@ -651,7 +651,19 @@ private fun SubagentRowView(
                     .clickable(interactionSource = interaction, indication = null) { onModelOverride() }
                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                     .testTag("26-model-override-${agent.id}"),
-            )
+            ) {
+                Text(
+                    text = stringResource(R.string.subagents_model_override),
+                    style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = BiuZText2,
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
     }
 }

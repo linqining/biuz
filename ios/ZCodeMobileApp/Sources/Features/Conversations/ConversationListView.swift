@@ -37,8 +37,8 @@ struct ConversationListView: View {
     @State private var renameText = ""
     /// 来源过滤 chips（持久化；默认「全部」= 既有行为，e2e 不受影响）
     @State private var sourceFilter: SourceFilter = Self.loadSourceFilter()
-    /// 项目分组折叠态（组名键控）
-    @State private var collapsedGroups: Set<String> = []
+    /// 项目分组折叠态（组名键控，跨重建从 ListProjectionCache 恢复）
+    @State private var collapsedGroups: Set<String> = ListProjectionCache.shared.collapsedGroups
 
     /// 列表视图（web home「筛选视图」四档，`ProjectSidebarListHeader.tsx:87-102` 逐字同名）。
     /// `.grouped` 由 task-groups.read 驱动（P-013 iOS 同构已落；viewMode 切换即拉数据）。
@@ -64,12 +64,18 @@ struct ConversationListView: View {
         var identifier: String { "04-view-\(rawValue)" }
     }
 
-    @State private var viewMode: ListViewMode = .projects
+    static let viewModeKey = "list.viewMode.v1"
+
+    static func loadViewMode() -> ListViewMode {
+        ListViewMode(rawValue: UserDefaults.standard.string(forKey: viewModeKey) ?? "") ?? .projects
+    }
+
+    @State private var viewMode: ListViewMode = Self.loadViewMode()
     // P-013 按分组视图 task-groups 数据（viewMode 切 .grouped 时加载）
     @State private var taskGroups: RelayTaskGroupStructure?
     @State private var taskGroupsLoading = false
     @State private var taskGroupsError: String?
-    @State private var collapsedTaskGroupIds: Set<String> = []
+    @State private var collapsedTaskGroupIds: Set<String> = ListProjectionCache.shared.collapsedTaskGroupIds
     @State private var showCreateGroupAlert = false
     @State private var createGroupTitle = ""
     @State private var renameGroupTarget: (id: String, title: String)?
@@ -111,7 +117,12 @@ struct ConversationListView: View {
         return filter
     }
 
-    /// G34：置顶 20 上限（web ProjectTaskRows.tsx:112 slice(0,20)）；showAllPinned 翻页
+    /// 当前展示用数据源：仅在首帧尚未落地前直出同 store 缓存，杜绝闪现加载；落地后信任权威列表（空态不复活旧缓存）
+    private var activeConversations: [Conversation] {
+        if !isLoading || !conversations.isEmpty { return conversations }
+        return cacheMatchesCurrentStore ? ListProjectionCache.shared.conversations : []
+    }
+
     private var pinned: [Conversation] {
         let all = filtered.filter(\.isPinned)
         return showAllPinned ? all : Array(all.prefix(20))
@@ -168,7 +179,7 @@ struct ConversationListView: View {
     /// 注意 source 是 Optional（nil=未知/演示态）——直接 Set 会把 nil 与 "mac"
     /// 算作两类导致单源场景误显（Matrix test01 首跑实证），必须先 compactMap。
     private var hasMultipleSources: Bool {
-        let kinds = Set(conversations.compactMap { conversation -> String? in
+        let kinds = Set(activeConversations.compactMap { conversation -> String? in
             guard let kind = conversation.source, !kind.isEmpty else { return nil }
             return kind
         })
@@ -176,7 +187,7 @@ struct ConversationListView: View {
     }
 
     private var filtered: [Conversation] {
-        let bySource = conversations.filter { conversation in
+        let bySource = activeConversations.filter { conversation in
             switch sourceFilter {
             case .all: return true
             case .mac: return conversation.source == "mac"
@@ -237,33 +248,28 @@ struct ConversationListView: View {
 
     /// 来源过滤后为空（仅非「全部」档可能；给可行动提示而非静默空白）
     private var isSourceFilteredEmpty: Bool {
-        sourceFilter != .all && filtered.isEmpty && !conversations.isEmpty
+        sourceFilter != .all && filtered.isEmpty && !activeConversations.isEmpty
     }
 
     /// 连接态（远端 store）才提供已归档分区入口（演示态归档行即刻消失，行为不变）
     private var supportsArchiveSection: Bool { store.isReadOnly }
 
-    /// 本页是否已经成功读过一次（进程内，跨页面重建存活）。
-    /// 决定返场是「静默刷新」还是「首屏加载」。
-    private var hasLoadedOnce: Bool { ListProjectionCache.shared.hasLoadedOnce }
-
-    /// 初始加载态：进程内已有投影 = 不需要 spinner。
-    private var initialIsLoading: Bool { !ListProjectionCache.shared.hasLoadedOnce }
+    /// 初始加载态：仅当当前 store 尚未在进程内加载过时才呈现全屏同步态。
+    private var cacheMatchesCurrentStore: Bool {
+        ListProjectionCache.shared.matches(storeID: ObjectIdentifier(store))
+    }
 
     var body: some View {
+        let showingLoading = isLoading && !cacheMatchesCurrentStore
         Group {
-            if isLoading {
-                // 全屏铺满（用户 2026-11-29「这个正在同步会话改成全屏吧，一个白色色块
-                // 一个纸色色块很难看」）：`CenterLoadingView` 自带 `minHeight: 240` 且
-                // 无背景——直接放只会把纸色画中间一条、上下露出系统白底（截图实证）。
-                // 改为撑满可用区 + 纸底，与列表态同色。
+            if showingLoading {
                 ZStack {
                     T.bg
                     CenterLoadingView(text: "正在同步会话…", minHeight: nil)
                         .accessibilityIdentifier("04-loading-center")
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if conversations.isEmpty {
+            } else if activeConversations.isEmpty {
                 // 同步失败/超时优先于「空列表」呈现（2026-11-28：此前失败态与真空态
                 // 共用同一屏，用户无法区分「没会话」与「没同步上」）
                 if let failure = syncFailure {
@@ -318,16 +324,27 @@ struct ConversationListView: View {
                 .accessibilityIdentifier("04-act-new")
             }
         }
-        // P-013：切 GROUPED 视图时拉 task-groups.read
-        .task(id: viewMode) {
+        .onChange(of: viewMode) { _, newValue in
+            UserDefaults.standard.set(newValue.rawValue, forKey: Self.viewModeKey)
+        }
+        // P-013：切 GROUPED 视图或分组变更后重拉 task-groups.read（同 store 缓存命中免闪烁）
+        .task(id: "\(viewMode.rawValue)-\(taskGroups == nil)") {
             guard viewMode == .grouped, taskGroups == nil else { return }
+            let storeID = ObjectIdentifier(store)
+            if ListProjectionCache.shared.matches(storeID: storeID),
+               let cachedGroups = ListProjectionCache.shared.taskGroups {
+                taskGroups = cachedGroups
+                return
+            }
             taskGroupsLoading = true
             taskGroupsError = nil
             do {
                 let wsPath = session.connection.workspace?.path
                 let wsIdentity = session.connection.workspace?.workspaceIdentity
-                taskGroups = try await session.connection.readTaskGroups(
+                let loaded = try await session.connection.readTaskGroups(
                     workspacePath: wsPath, workspaceIdentity: wsIdentity)
+                taskGroups = loaded
+                ListProjectionCache.shared.recordTaskGroups(loaded, for: storeID)
             } catch {
                 taskGroupsError = (error as? RPCError)?.message ?? error.localizedDescription
             }
@@ -417,7 +434,10 @@ struct ConversationListView: View {
                 Task {
                     let failure = await store.createTaskGroup(title: name)
                     showGroupHint(failure ?? String(localized: "已创建分组「\(name)」"), isError: failure != nil)
-                    if failure == nil { taskGroups = nil }
+                    if failure == nil {
+                        ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
+                        taskGroups = nil
+                    }
                 }
             }
         } message: {
@@ -436,7 +456,10 @@ struct ConversationListView: View {
                 Task {
                     let failure = await store.renameTaskGroup(groupId: target.id, title: nextTitle)
                     showGroupHint(failure ?? String(localized: "已重命名分组"), isError: failure != nil)
-                    if failure == nil { taskGroups = nil }
+                    if failure == nil {
+                        ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
+                        taskGroups = nil
+                    }
                 }
             }
         }
@@ -452,56 +475,71 @@ struct ConversationListView: View {
                 Task {
                     let failure = await store.deleteTaskGroup(groupId: target.id)
                     showGroupHint(failure ?? String(localized: "已解散分组"), isError: failure != nil)
-                    if failure == nil { taskGroups = nil }
+                    if failure == nil {
+                        ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
+                        taskGroups = nil
+                    }
                 }
             }
             Button(String(localized: "取消"), role: .cancel) { ungroupTarget = nil }
         } message: {
             Text("组内会话将移出分组并保留在会话列表中")
         }
-        .task { await reload() }
-        .refreshable { await reload(showSpinner: true) }
-        // 返场/切 tab 刷新（用户 2026-11-29「左右切换 tab 不应该重新加载会话（返回也是，
-        // 不要出现重新加载会话），就算我切换 tab 也应该在后台更新」）。
-        //
-        // 历史：2026-10-08 加 `.onAppear { reload() }` 是为了返场补齐标题（列表常驻栈内
-        // 时 `.task` 不重跑）。但 `reload()` 语义是「首屏加载」——它摘 `isLoading`，
-        // 而页面被 tab 切换/返回**重建**时 `isLoading` 复位成 true，于是每次切回都会
-        // 闪一整屏「正在同步会话」。现在返场走 [refreshInBackground]：对齐投影但
-        // **不碰 isLoading**，已有数据时无任何加载态。
+        .refreshable { await reload(showSpinner: true, storeID: ObjectIdentifier(store)) }
+        // 返场/切 tab（参考 web windowControllerTaskListRegistry：同连接/同 store 返回列表页
+        // 直接复用进程内投影与 sessions-index 增量流，绝不清空列表、绝不闪「正在同步会话…」，
+        // 也不每次重复全量拉取）。
         .onAppear {
-            // 进程内上次投影直出（tab 切换/返回重建时 `@State` 复位，但缓存还在）——
-            // 有数据就绝不进 spinner 分支
-            if !hasLoadedOnce, !ListProjectionCache.shared.isEmpty {
-                conversations = ListProjectionCache.shared.conversations
-            }
-            if hasLoadedOnce {
-                Task { await refreshInBackground() }
+            let storeID = ObjectIdentifier(store)
+            if ListProjectionCache.shared.matches(storeID: storeID) {
+                if conversations.isEmpty {
+                    conversations = ListProjectionCache.shared.conversations
+                }
+                if taskGroups == nil {
+                    taskGroups = ListProjectionCache.shared.taskGroups
+                }
+                collapsedGroups = ListProjectionCache.shared.collapsedGroups
+                collapsedTaskGroupIds = ListProjectionCache.shared.collapsedTaskGroupIds
+                isLoading = false
             }
         }
-        // id 绑定 store 实例：连接成功后数据源 mock→远端 切换时重订阅（id 为常量会一直挂在旧流上）。
-        // 切换时必须主动 reload 一次：远端订阅（subscribeSessionsIndexV4）只在 conversations() 内建立，
-        // 而首个 .task { reload() } 仅在首次挂载（当时还是 mock）执行——若只 observe 不拉取，
-        // 用户停留在列表页时远端会话永不加载（e2e 门禁第 1 轮 test12 实证）。
+        // id 绑定 store 实例：仅当 store 实例真正变化（冷启装配/重连/切换工作区）时
+        // 清空旧投影并重新首拉；SwiftUI NavigationStack push/pop 返回同一 store 实例时
+        // 仅恢复缓存与事件观察流，避免每次返回首页重拉会话列表。
         .task(id: ObjectIdentifier(store)) {
-            // ⑥（2026-10-06）随 store 换绑复位归档行：归档行是 store 作用域（按工作区），
-            // 切换器跨工作区换 Store 后旧行不得残留——isEmpty 门只挡首展开，不覆盖换源
-            archivedConversations = []
-            // 换源（跨工作区/重连）= 上一条投影作废：清进程内缓存，避免把 A 工作区
-            // 的列表直出到 B（`isLoading` 也回到首屏口径）
-            ListProjectionCache.shared.clear()
-            conversations = []
-            isLoading = true
-            if showArchived {
-                archivedConversations = await store.archivedConversations()
+            let currentStoreID = ObjectIdentifier(store)
+            if ListProjectionCache.shared.matches(storeID: currentStoreID) {
+                conversations = ListProjectionCache.shared.conversations
+                if taskGroups == nil {
+                    taskGroups = ListProjectionCache.shared.taskGroups
+                }
+                collapsedGroups = ListProjectionCache.shared.collapsedGroups
+                collapsedTaskGroupIds = ListProjectionCache.shared.collapsedTaskGroupIds
+                isLoading = false
+                if ListProjectionCache.shared.isStale() || conversations.isEmpty {
+                    Task { await refreshInBackground(storeID: currentStoreID) }
+                }
+            } else {
+                archivedConversations = []
+                ListProjectionCache.shared.clear()
+                conversations = []
+                taskGroups = nil
+                isLoading = true
+                if showArchived {
+                    archivedConversations = await store.archivedConversations()
+                }
+                await reload(storeID: currentStoreID)
             }
-            await reload()
             for await event in store.observeConversations() {
-                if case .conversationsReplaced(let list) = event { conversations = list }
+                if case .conversationsReplaced(let list) = event {
+                    conversations = list
+                    ListProjectionCache.shared.record(list, for: currentStoreID)
+                }
                 if case .conversationUpdated(let updated) = event {
                     if let index = conversations.firstIndex(where: { $0.id == updated.id }) {
                         conversations[index] = updated
                     }
+                    ListProjectionCache.shared.record(conversations, for: currentStoreID)
                 }
             }
         }
@@ -877,7 +915,7 @@ struct ConversationListView: View {
                     sectionHeader("归档")
                 }
             }
-            Color.clear.frame(height: 80)
+            Color.clear.frame(height: T.sp4)
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
@@ -911,6 +949,7 @@ struct ConversationListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         }
     }
 
@@ -1114,6 +1153,10 @@ struct ConversationListView: View {
 
     private func moveConversationToGroup(_ target: Conversation, groupName: String) async {
         let failure = await store.moveConversationToGroup(target.id, groupName: groupName)
+        if failure == nil {
+            ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
+            taskGroups = nil
+        }
         showGroupHint(
             failure ?? String(localized: "已移入「\(groupName)」"),
             isError: failure != nil)
@@ -1146,6 +1189,7 @@ struct ConversationListView: View {
                 } else {
                     collapsedGroups.insert(group.name)
                 }
+                ListProjectionCache.shared.collapsedGroups = collapsedGroups
             }
         } label: {
             let hasRunning = group.items.contains(where: \.isRunning)
@@ -1201,6 +1245,7 @@ struct ConversationListView: View {
                     } else {
                         collapsedTaskGroupIds.insert(groupId)
                     }
+                    ListProjectionCache.shared.collapsedTaskGroupIds = collapsedTaskGroupIds
                 }
             } label: {
                 HStack(spacing: T.sp1) {
@@ -1252,7 +1297,8 @@ struct ConversationListView: View {
                             } else {
                                 groupHint = String(localized: "已更新组颜色")
                                 groupHintIsError = false
-                                taskGroups = nil // 触发重拉（.task(id:) 守卫按 viewMode，切视图来回即拉）
+                                ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
+                                taskGroups = nil // 触发重拉（.task(id:) 守卫按 viewMode）
                             }
                         }
                     } label: {
@@ -1276,6 +1322,7 @@ struct ConversationListView: View {
                         } else {
                             groupHint = String(localized: "已置顶")
                             groupHintIsError = false
+                            ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
                             taskGroups = nil
                         }
                     }
@@ -1297,6 +1344,7 @@ struct ConversationListView: View {
                             } else {
                                 groupHint = String(localized: "已上移")
                                 groupHintIsError = false
+                                ListProjectionCache.shared.recordTaskGroups(nil, for: ObjectIdentifier(store))
                                 taskGroups = nil
                             }
                         }
@@ -1307,14 +1355,15 @@ struct ConversationListView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 12))
+                    .font(.system(size: 13))
                     .foregroundColor(T.text3)
-                    .padding(6)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("04-group-color-menu")
             }
         }
-        .frame(minHeight: 32)
+        .frame(minHeight: 44)
     }
 
     /// G36 色词表（web TASK_GROUP_COLORS 逐字；渲染映射移动端简化为系统色近似）
@@ -1544,8 +1593,7 @@ struct ConversationListView: View {
     /// 列表同步失败文本（有界 deadline 超时或 store 读面失败；nil = 正常）
     @State private var syncFailure: String?
 
-    private func reload(showSpinner: Bool = false) async {
-        if showSpinner == false, (try? await Task.sleep(nanoseconds: 350_000_000)) != nil { }
+    private func reload(showSpinner: Bool = false, storeID: ObjectIdentifier? = nil) async {
         // 有界 deadline（2026-11-28 根修「后台回来卡正在同步会话」）：`conversations()`
         // 是一条**逐 workspace 串行、每环默认 30s 超时**的链（跨区订阅 26×30s ≈ 13
         // 分钟），而 `isLoading` 唯一摘除点就在它返回之后 → spinner 可长期驻留。
@@ -1555,7 +1603,7 @@ struct ConversationListView: View {
         let work = Task { await store.conversations() }
         let timeout = Task {
             try? await Task.sleep(nanoseconds: deadline)
-            return true
+            return false
         }
         let finished = await withTaskGroup(of: Bool.self) { group in
             group.addTask { _ = await work.value; return true }
@@ -1577,24 +1625,26 @@ struct ConversationListView: View {
             }
         }
         // 落进程内投影（tab 切换/返回重建时直出，不再走 spinner）
-        ListProjectionCache.shared.record(conversations)
+        ListProjectionCache.shared.record(conversations, for: storeID ?? ObjectIdentifier(store))
         isLoading = false
     }
 
     /// 返场/切 tab 的**静默**刷新（用户 2026-11-29「就算我切换 tab 也应该在后台更新」）。
     ///
-    /// 与 [reload] 的唯一区别：**不碰 `isLoading`**——页面重建时 `isLoading` 的初值由
-    /// `hasLoadedOnce` 决定（见 `init`/`onAppear`），已有数据时恒为 false，
+    /// 与 [reload] 的唯一区别：**不碰 `isLoading`**——已有数据时恒为 false，
     /// 于是返场只是后台把投影对齐，UI 上不出现「正在同步会话」。
-    private func refreshInBackground() async {
+    private func refreshInBackground(storeID: ObjectIdentifier? = nil) async {
         // 给 store 投影一个对齐机会（内部全部有 TTL 节流，命中即纯内存读）
         let list = await store.conversations()
-        if !list.isEmpty {
+        let failure = store.conversationsLoadFailure()
+        if !list.isEmpty || failure == nil {
             conversations = list
-            ListProjectionCache.shared.record(list)
+            ListProjectionCache.shared.record(list, for: storeID ?? ObjectIdentifier(store))
         }
-        if let failure = store.conversationsLoadFailure(), conversations.isEmpty {
+        if let failure, conversations.isEmpty {
             syncFailure = failure
+        } else if !conversations.isEmpty || failure == nil {
+            syncFailure = nil
         }
     }
 
@@ -1618,23 +1668,53 @@ struct ConversationListView: View {
 @MainActor
 final class ListProjectionCache {
     static let shared = ListProjectionCache()
+    private(set) var storeID: ObjectIdentifier?
     private(set) var conversations: [Conversation] = []
     /// 是否成功读过一次（决定返场是「静默刷新」还是「首屏加载」）
     private(set) var hasLoadedOnce = false
+    private(set) var lastSyncedAt: Date?
+    private(set) var taskGroups: RelayTaskGroupStructure?
+    var collapsedGroups: Set<String> = []
+    var collapsedTaskGroupIds: Set<String> = []
 
     private init() {}
 
     var isEmpty: Bool { conversations.isEmpty && !hasLoadedOnce }
 
-    func record(_ list: [Conversation]) {
+    func matches(storeID: ObjectIdentifier) -> Bool {
+        hasLoadedOnce && self.storeID == storeID
+    }
+
+    func isStale(maxAge: TimeInterval = 45) -> Bool {
+        guard let lastSyncedAt else { return true }
+        return Date().timeIntervalSince(lastSyncedAt) >= maxAge
+    }
+
+    func record(_ list: [Conversation], for storeID: ObjectIdentifier) {
+        if self.storeID != storeID {
+            taskGroups = nil
+        }
+        self.storeID = storeID
         conversations = list
         hasLoadedOnce = true
+        lastSyncedAt = Date()
+    }
+
+    func recordTaskGroups(_ groups: RelayTaskGroupStructure?, for storeID: ObjectIdentifier) {
+        guard self.storeID == nil || self.storeID == storeID else { return }
+        self.storeID = storeID
+        taskGroups = groups
     }
 
     /// 断连/换工作区时清空（旧工作区的列表不得跨区残留）
     func clear() {
+        storeID = nil
         conversations = []
         hasLoadedOnce = false
+        lastSyncedAt = nil
+        taskGroups = nil
+        collapsedGroups = []
+        collapsedTaskGroupIds = []
     }
 }
 

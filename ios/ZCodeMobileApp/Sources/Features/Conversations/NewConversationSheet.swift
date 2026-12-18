@@ -206,8 +206,9 @@ struct NewConversationSheet: View {
                 pendingAttachmentSource = source
                 showAttachmentSource = false
             }
-            .presentationDetents([.height(348)])
+            .presentationDetents([.height(560), .large])
             .presentationDragIndicator(.hidden)
+            .presentationBackground(T.bgElevated)
         }
         // 图库可选图片+视频（上游 web 同口径；视频受 20MB 通道上限约束，超限在会话内上传事务拦截）
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItems, matching: .any(of: [.images, .videos]))
@@ -433,23 +434,33 @@ struct NewConversationSheet: View {
 
     private func importFiles(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result else { return }
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                setStagingHint(String(localized: "《\(url.lastPathComponent)》读取失败，已跳过"))
-                continue
+        Task {
+            let loaded: [(name: String, mime: String, data: Data?)] = await Task.detached(priority: .userInitiated) {
+                urls.map { url in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let data = try? Data(contentsOf: url)
+                    let mime = AttachmentUploadService.mediaType(forFileExtension: url.pathExtension)
+                    return (url.lastPathComponent, mime, data)
+                }
+            }.value
+            await MainActor.run {
+                for item in loaded {
+                    guard let data = item.data else {
+                        setStagingHint(String(localized: "《\(item.name)》读取失败，已跳过"))
+                        continue
+                    }
+                    stagedFiles.append(StagedNewAttachment(
+                        name: item.name,
+                        mediaType: item.mime, data: data))
+                }
             }
-            stagedFiles.append(StagedNewAttachment(
-                name: url.lastPathComponent,
-                mediaType: AttachmentUploadService.mediaType(forFileExtension: url.pathExtension),
-                data: data))
         }
     }
 
-    /// 剪贴板→新建会话（ChatView.pasteAttachment :3156 同语义三段：图片/文件 URL
-    /// →stagedFiles 暂存、文本→追加标题草稿；新建会话无会话上传管线，暂存走
-    /// 交接箱——stagedFiles 同通道）
+    /// 剪贴板→新建会话（ChatView.pasteAttachment 同语义三段：图片/本地文件 URL
+    /// →stagedFiles 暂存、文本或网页链接→追加标题草稿；仅 `isFileURL` 走文件读取并
+    /// 切到后台线程，避免 https URL 触发主线程同步网络请求）。
     private func pasteClipboardIntoStaging() {
         let board = UIPasteboard.general
         if let image = board.image {
@@ -462,14 +473,28 @@ struct NewConversationSheet: View {
             }
             return
         }
-        if let url = board.url, let data = try? Data(contentsOf: url) {
-            stagedFiles.append(StagedNewAttachment(
-                name: url.lastPathComponent,
-                mediaType: AttachmentUploadService.mediaType(forFileExtension: url.pathExtension),
-                data: data))
+        if let url = board.url, url.isFileURL {
+            let name = url.lastPathComponent
+            let mime = AttachmentUploadService.mediaType(forFileExtension: url.pathExtension)
+            Task {
+                let data: Data? = await Task.detached(priority: .userInitiated) {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    return try? Data(contentsOf: url)
+                }.value
+                await MainActor.run {
+                    guard let data else {
+                        setStagingHint(String(localized: "《\(name)》读取失败，已跳过"))
+                        return
+                    }
+                    stagedFiles.append(StagedNewAttachment(
+                        name: name,
+                        mediaType: mime, data: data))
+                }
+            }
             return
         }
-        if let text = board.string, !text.isEmpty {
+        if let text = board.string ?? board.url?.absoluteString, !text.isEmpty {
             title = title.isEmpty ? text : title + "\n" + text
             return
         }

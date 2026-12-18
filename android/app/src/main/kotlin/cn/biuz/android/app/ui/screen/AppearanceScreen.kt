@@ -3,18 +3,27 @@ package cn.biuz.android.app.ui.screen
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,16 +44,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.settings.AppAppearance
 import cn.biuz.android.app.settings.AppSettingsStore
+import cn.biuz.android.app.ui.components.BiuzSegmentedPicker
+import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZBg
+import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
-import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
-import cn.biuz.android.app.ui.theme.BiuZBgCard
-import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.UiFontScale
 
 /**
@@ -72,159 +83,121 @@ fun AppearanceScreen(
         AppAppearance.DARK -> "朱批 · 深色"
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = stringResource(R.string.appearance_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-        }
-        androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
-
+    SettingsPageScaffold(
+        title = stringResource(R.string.appearance_title),
+        onBack = onBack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = BiuZSpacing.md),
+                .padding(horizontal = BiuZSpacing.lg),
         ) {
-            AppAppearance.entries.forEach { appearance ->
-                val selected = appearance == current
+            Spacer(Modifier.height(BiuZSpacing.md))
+            SettingsGroup(title = stringResource(R.string.appearance_title)) {
+                Column(modifier = Modifier.padding(BiuZSpacing.md)) {
+                    BiuzSegmentedPicker(
+                        options = AppAppearance.entries.map { it to label(it) },
+                        selected = current,
+                        onSelect = { settings.setAppearance(it) },
+                        tagForOption = { _, a -> "13-appearance-${a.stored}" },
+                    )
+                    Spacer(Modifier.height(BiuZSpacing.sm))
+                    Text(
+                        text = stringResource(R.string.appearance_hint),
+                        fontSize = 12.sp,
+                        color = BiuZText3,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(BiuZSpacing.lg))
+            SettingsGroup(title = "界面字号 ($fontScalePx px)") {
+                Column(modifier = Modifier.padding(BiuZSpacing.md)) {
+                    BiuzSegmentedPicker(
+                        options = listOf(12, 13, 14, 16, 18, 20).map { it to "$it" },
+                        selected = fontScalePx,
+                        onSelect = { candidate ->
+                            fontScalePx = candidate
+                            UiFontScale.px = candidate
+                        },
+                        tagForOption = { _, c -> "13-font-scale-$c" },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(BiuZSpacing.lg))
+            SettingsGroup(title = "代码预览偏好") {
+                Column(modifier = Modifier.padding(BiuZSpacing.md)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(text = "代码字号", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
+                        Text(text = "$codeFontPx px", fontSize = 13.sp, color = BiuZText3)
+                    }
+                    Slider(
+                        value = codeFontPx.toFloat(),
+                        onValueChange = { raw ->
+                            val snapped = kotlin.math.round(raw).toInt().coerceIn(12, 20)
+                            if (snapped != codeFontPx) {
+                                codeFontPx = snapped
+                                previewPrefs.edit().putInt("fontSizePx", snapped).apply()
+                            }
+                        },
+                        valueRange = 12f..20f,
+                        steps = 7,
+                        colors = SliderDefaults.colors(
+                            thumbColor = BiuZAccent,
+                            activeTrackColor = BiuZAccent,
+                            inactiveTrackColor = BiuZBorder,
+                        ),
+                    )
+                }
+                HorizontalDivider(color = BiuZBorder, modifier = Modifier.padding(start = BiuZSpacing.md))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(BiuZRadius.small)
-                        .clickable { settings.setAppearance(appearance) }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.lg)
-                        .testTag("13-appearance-${appearance.stored}"),
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = label(appearance),
-                        fontSize = 15.sp,
-                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                        color = BiuZText,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (selected) {
-                        // 选中勾统一取朱磦（SettingsUi 的选择行同款）；原为墨色——
-                        // 同一套「设置态选中」在设置页是朱磦、在外观页是墨，两套语义
-                        Text(text = "✓", fontSize = 14.sp, color = BiuZSeal)
-                    }
-                }
-                androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
-            }
-            Text(
-                text = stringResource(R.string.appearance_hint),
-                fontSize = 12.sp,
-                color = BiuZText3,
-                modifier = Modifier.padding(top = BiuZSpacing.sm),
-            )
-
-            Spacer(Modifier.height(BiuZSpacing.xl))
-            androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
-            Spacer(Modifier.height(BiuZSpacing.md))
-            Text(
-                text = "界面字号 ($fontScalePx px)",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = BiuZSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                listOf(12, 13, 14, 16, 18, 20).forEach { candidate ->
-                    val picked = fontScalePx == candidate
-                    Text(
-                        text = "$candidate",
-                        fontSize = 13.sp,
-                        fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (picked) BiuZSeal else BiuZText2,
-                        modifier = Modifier
-                            .clip(BiuZRadius.small)
-                            .background(if (picked) BiuZBgCard else BiuZBgInput)
-                            .clickable {
-                                fontScalePx = candidate
-                                UiFontScale.px = candidate
-                            }
-                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
-                            .testTag("13-font-scale-$candidate"),
+                    Text(text = "显示行号", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = showLineNumbers,
+                        onCheckedChange = { checked ->
+                            showLineNumbers = checked
+                            previewPrefs.edit().putBoolean("showLineNumbers", checked).apply()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BiuZOnAccent,
+                            checkedTrackColor = BiuZAccent,
+                            uncheckedThumbColor = BiuZText3,
+                            uncheckedTrackColor = BiuZBgInput,
+                        ),
                     )
                 }
-            }
-
-            Spacer(Modifier.height(BiuZSpacing.md))
-            androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
-            Spacer(Modifier.height(BiuZSpacing.md))
-            Text(
-                text = "代码预览偏好",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = BiuZSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = "代码字号", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
-                listOf(12, 14, 16, 18).forEach { candidate ->
-                    val picked = codeFontPx == candidate
-                    Text(
-                        text = "$candidate",
-                        fontSize = 12.sp,
-                        color = if (picked) BiuZSeal else BiuZText2,
-                        modifier = Modifier
-                            .clip(BiuZRadius.small)
-                            .background(if (picked) BiuZBgCard else BiuZBgInput)
-                            .clickable {
-                                codeFontPx = candidate
-                                previewPrefs.edit().putInt("fontSizePx", candidate).apply()
-                            }
-                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+                HorizontalDivider(color = BiuZBorder, modifier = Modifier.padding(start = BiuZSpacing.md))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = "长行自动换行", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = wrapLongLines,
+                        onCheckedChange = { checked ->
+                            wrapLongLines = checked
+                            previewPrefs.edit().putBoolean("wrapLongLines", checked).apply()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = BiuZOnAccent,
+                            checkedTrackColor = BiuZAccent,
+                            uncheckedThumbColor = BiuZText3,
+                            uncheckedTrackColor = BiuZBgInput,
+                        ),
                     )
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = BiuZSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = "显示行号", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = showLineNumbers,
-                    onCheckedChange = { checked ->
-                        showLineNumbers = checked
-                        previewPrefs.edit().putBoolean("showLineNumbers", checked).apply()
-                    },
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = BiuZSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = "长行自动换行", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = wrapLongLines,
-                    onCheckedChange = { checked ->
-                        wrapLongLines = checked
-                        previewPrefs.edit().putBoolean("wrapLongLines", checked).apply()
-                    },
-                )
             }
             Spacer(Modifier.height(BiuZSpacing.xl))
         }

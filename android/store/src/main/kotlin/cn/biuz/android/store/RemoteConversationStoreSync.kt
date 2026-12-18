@@ -502,7 +502,7 @@ internal fun RemoteConversationStore.handleConversationFrameLocked(conversationI
     // 判据只用**确凿的旧证据**：同纪元下 toSeq 不大于水位，或 revision 严格更小。
     // 纪元换代（CLI 重启/fork 重新编号 rowId）一律认新，不能按 seq 比。
     val snapshotFrame = frame.snapshot
-    if (snapshotFrame != null) {
+    if (snapshotFrame != null && conversationId !in fullResyncSnapshotsPending) {
         val snapshotDict = snapshotFrame.objectValue
         val snapshotEpoch = snapshotDict?.get("logEpoch")?.stringValue
         val snapshotRevision = snapshotDict?.get("revision")?.longValue()
@@ -520,7 +520,9 @@ internal fun RemoteConversationStore.handleConversationFrameLocked(conversationI
     }
     if (watermark != null && frame.snapshot == null) {
         if (frame.toSeq <= watermark.seq) return
-        if (frame.fromSeq > watermark.seq + 1) {
+        // 【实证·上游仓 conversationProjectionStore.ts:988 + transport.ts:184】
+        // 增量区间为半开 (fromSeq, toSeq]，连续性充要条件是 fromSeq == watermark.seq。
+        if (frame.fromSeq != watermark.seq) {
             conversationSubscriptionIds[conversationId]?.let { subId ->
                 diag(
                     "diag.watchdog.${conversationId.take(14)}",
@@ -657,44 +659,57 @@ internal fun RemoteConversationStore.handleConversationFrameLocked(conversationI
             extractWorkflowRun(dict)?.let { workflowRunStates[conversationId] = it }
         }
     }
+    var stateChanged = false
     for (delta in frame.deltas) {
-        applyDeltaLocked(conversationId, delta)
+        if (applyDeltaLocked(conversationId, delta)) {
+            stateChanged = true
+        }
+    }
+    if (stateChanged) {
+        yieldPanelStateLocked(conversationId)
     }
     rebuildMessagesLocked(conversationId)
 }
 
-/** delta 应用（iOS applyDelta :1384-1452 直译；A10：键级整替，绝无字段级深合并）。 */
-internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, delta: JSONValue) {
-    val dict = delta.objectValue ?: return
-    when (dict["op"]?.stringValue) {
+/**
+ * delta 应用（iOS applyDelta 直译；A10：键级整替，绝无字段级深合并）。
+ * 返回 true 表示本条 delta 改变了会话状态/面板投影（state.updated / workflowRun.*），
+ * 由 handleConversationFrameLocked 在帧末合并广播一次 yieldPanelStateLocked。
+ */
+internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, delta: JSONValue): Boolean {
+    val dict = delta.objectValue ?: return false
+    return when (dict["op"]?.stringValue) {
         "row.appended", "row.upserted" -> {
-            val row = dict["row"] ?: return
-            val rowId = row.objectValue?.get("rowId")?.intValue ?: return
+            val row = dict["row"] ?: return false
+            val rowId = row.objectValue?.get("rowId")?.intValue ?: return false
             rows.getOrPut(conversationId) { HashMap() }[rowId] = RowRecord(rowId, row)
+            false
         }
         "row.removed" -> {
-            val fromRowId = dict["fromRowId"]?.intValue ?: return
-            val table = rows[conversationId] ?: return
+            val fromRowId = dict["fromRowId"]?.intValue ?: return false
+            val table = rows[conversationId] ?: return false
             table.keys.filter { it >= fromRowId }.forEach { table.remove(it) }
             val firstRowId = conversationFirstRowIds[conversationId]
             if (firstRowId != null && fromRowId <= firstRowId) {
                 conversationFirstRowIds.remove(conversationId)
             }
+            false
         }
         "row.delta" -> {
             // 流式逐字追加：仅允许作用于流式态行（服务端保证）；
             // path ∈ text|inputText|output.text|summaryText
-            val rowId = dict["rowId"]?.intValue ?: return
-            val append = dict["append"]?.stringValue ?: return
-            val record = rows[conversationId]?.get(rowId) ?: return
+            val rowId = dict["rowId"]?.intValue ?: return false
+            val append = dict["append"]?.stringValue ?: return false
+            val record = rows[conversationId]?.get(rowId) ?: return false
             // Swift `case .object(var rowDict)` 值拷贝语义 → toMutableMap 拷贝后回写
-            val rowDict = record.json.objectValue?.toMutableMap() ?: return
+            val rowDict = record.json.objectValue?.toMutableMap() ?: return false
             val path = dict["path"]?.stringValue ?: "text"
             appendText(rowDict, path, append)
             record.json = JSONValue.Obj(rowDict)
+            false
         }
         "state.updated" -> {
-            val patch = dict["patch"]?.objectValue ?: return
+            val patch = dict["patch"]?.objectValue ?: return false
             val current = snapshotState[conversationId]?.objectValue ?: emptyMap()
             val mergedState = HashMap(current)
             for ((key, value) in patch) {
@@ -708,24 +723,17 @@ internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, de
             refreshPendingInteractionsLocked(conversationId, merged)
             // G-008：state.updated 的 workflowRuns 键（delta.ts:50；键级整体替换）
             patch["workflowRuns"]?.let { applyWorkflowRunsStateLocked(conversationId, it) }
-            // 面板键（goal/plan/backgroundWorks/subagents/queue/活动摘要）任一到达即广播面板刷新
-            if (patch.containsKey("goal") || patch.containsKey("plan") ||
-                patch.containsKey("backgroundWorks") || patch.containsKey("subagents") ||
-                patch.containsKey("queue") ||
-                patch.containsKey("activitySummaryDismissed") ||
-                patch.containsKey("activityAvatarDismissed") ||
-                patch.containsKey("completedActivityCount") ||
-                patch.containsKey("latestFileChanges")
-            ) {
-                yieldPanelStateLocked(conversationId)
-            }
             // state.patch 内也可能携带 workflowRun 单数键（旧实现兼容）
             patch["workflowRun"]?.let { workflowRunStates[conversationId] = it }
+            // 任意非空 state patch 均触发一次面板/状态投影刷新（涵盖 modelSelection/collaborationMode/
+            // followupMode/workspaceHookAdmission/workflowRuns/phase 等此前未列举的键）
+            patch.isNotEmpty()
         }
         "workflowRun.updated" -> {
             // G-008 专属增量 op（delta.ts:122）——header 键整键替换（run patch +
             // cleared 清除）+ actors/nodes 条目按 (siteId, ordinal) 整条替换/移除
             applyWorkflowRunUpdatedLocked(conversationId, dict)
+            true
         }
         "workflowRun.removed" -> {
             // run 被生产者淘汰（delta.ts:140；只有生产者淘汰且必须说出来）
@@ -741,8 +749,9 @@ internal fun RemoteConversationStore.applyDeltaLocked(conversationId: String, de
                 }
             }
             workflowRunStates.remove(conversationId)
+            true
         }
-        else -> Unit
+        else -> false
     }
 }
 

@@ -21,22 +21,22 @@ import androidx.compose.ui.unit.sp
  *   `TypographyScaleGuardTest`。
  */
 object BiuZFont {
-    /** 页面标题（22/28） */
-    val display: Int get() = UiFontScale.scaled(22)
+    /** 页面标题（22/28）；实际缩放由 MainActivity LocalDensity.fontScale * UiFontScale.multiplier 统一生效，避免二次乘算。 */
+    const val display = 22
     /** 页/卡主标题（17/24） */
-    val title: Int get() = UiFontScale.scaled(17)
+    const val title = 17
     /** 区块标题、正文强调（15/22） */
-    val subtitle: Int get() = UiFontScale.scaled(15)
+    const val subtitle = 15
     /** 消息正文、列表主行（14/22） */
-    val body: Int get() = UiFontScale.scaled(14)
+    const val body = 14
     /** 行内次要文本（13/20） */
-    val bodyCompact: Int get() = UiFontScale.scaled(13)
+    const val bodyCompact = 13
     /** 次级说明、时间戳（12/18） */
-    val caption: Int get() = UiFontScale.scaled(12)
+    const val caption = 12
     /** 芯片文案、徽标（11/16） */
-    val micro: Int get() = UiFontScale.scaled(11)
+    const val micro = 11
     /** 等宽小字：命令/路径/ID/计数（10/14） */
-    val mono: Int get() = UiFontScale.scaled(10)
+    const val mono = 10
 }
 
 /**
@@ -95,7 +95,7 @@ val BiuZTypography = Typography(
     displayLarge = TextStyle(fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp),
     // Title 17/24 w700（导航栏标题、卡片标题、Sheet 标题）
     titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 24.sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 22.sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp),
     // Body 15/22 与 14/22（正文、消息、列表行）
     bodyLarge = TextStyle(fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp),
     bodyMedium = TextStyle(fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 22.sp),

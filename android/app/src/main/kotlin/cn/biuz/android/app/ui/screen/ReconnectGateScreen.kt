@@ -5,14 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -133,6 +136,8 @@ fun ReconnectGateScreen(
         modifier = modifier
             .fillMaxSize()
             .background(BiuZBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = BiuZSpacing.xl)
             .testTag("13-connection-gate"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -190,49 +195,53 @@ fun ReconnectGateScreen(
             androidx.compose.foundation.interaction.MutableInteractionSource()
         }
         if (connecting) {
-            Text(
-                text = stringResource(R.string.action_cancel),
-                fontSize = BiuZFont.subtitle.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText2,
-                textAlign = TextAlign.Center,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
                     .ctaPress(interaction)
                     .androidxClickable(interaction) { session.cancelConnecting() }
-                    .padding(top = BiuZSpacing.md)
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                     .testTag("13-gate-cancel"),
-            )
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    fontSize = BiuZFont.subtitle.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZText2,
+                    textAlign = TextAlign.Center,
+                )
+            }
         } else {
             // 主 CTA 随原因切换（2026-11-26 裁决：令牌失效跳登录页不走注定失败的重连）
             if (tokenInvalid) {
-                Text(
-                    text = stringResource(R.string.gate_login),
-                    fontSize = BiuZFont.subtitle.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BiuZOnSeal,
-                    textAlign = TextAlign.Center,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .background(BiuZSeal, BiuZRadius.medium)
                         .ctaPress(interaction)
                         .androidxClickable(interaction) { onOpenLogin() }
-                        .padding(top = BiuZSpacing.md)
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                         .testTag("13-gate-login"),
-                )
+                ) {
+                    Text(
+                        text = stringResource(R.string.gate_login),
+                        fontSize = BiuZFont.subtitle.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZOnSeal,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             } else {
-                Text(
-                    text = stringResource(R.string.gate_reconnect),
-                    fontSize = BiuZFont.subtitle.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BiuZOnSeal,
-                    textAlign = TextAlign.Center,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .background(BiuZSeal, BiuZRadius.medium)
                         .ctaPress(interaction)
                         .androidxClickable(interaction) {
@@ -245,40 +254,59 @@ fun ReconnectGateScreen(
                                 }
                             }
                         }
-                        .padding(top = BiuZSpacing.md)
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                         .testTag("13-gate-reconnect"),
-                )
+                ) {
+                    Text(
+                        text = stringResource(R.string.gate_reconnect),
+                        fontSize = BiuZFont.subtitle.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZOnSeal,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
-            // 次级退路恒显（裁决 B：重新扫码保留旧记录——扫描成功后覆盖同一台电脑条目）
+            // 次级退路恒显（iOS RootView 同构：全宽描边 48dp）
             Spacer(Modifier.height(BiuZSpacing.sm))
-            Text(
-                text = stringResource(R.string.gate_rescan),
-                fontSize = BiuZFont.bodyCompact.sp,
-                color = BiuZText2,
-                textAlign = TextAlign.Center,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .height(44.dp)
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
                     .androidxClickable(remember {
                         androidx.compose.foundation.interaction.MutableInteractionSource()
                     }) { onScanPair() }
-                    .padding(top = BiuZSpacing.sm)
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                     .testTag("13-gate-rescan"),
-            )
+            ) {
+                Text(
+                    text = stringResource(R.string.gate_rescan),
+                    fontSize = BiuZFont.subtitle.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = BiuZText,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         Spacer(Modifier.height(BiuZSpacing.sm))
-        Text(
-            text = stringResource(R.string.gate_offline),
-            fontSize = BiuZFont.bodyCompact.sp,
-            color = BiuZText3,
-            textAlign = TextAlign.Center,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .height(44.dp)
+                .heightIn(min = 44.dp)
                 .androidxClickable(remember {
                     androidx.compose.foundation.interaction.MutableInteractionSource()
                 }) { onBrowseOffline() }
-                .padding(top = BiuZSpacing.sm)
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                 .testTag("13-gate-offline"),
-        )
+        ) {
+            Text(
+                text = stringResource(R.string.gate_offline),
+                fontSize = BiuZFont.bodyCompact.sp,
+                color = BiuZText3,
+                textAlign = TextAlign.Center,
+            )
+        }
         // 裁决 C：上次连接时间（断开/失败态呈现；连接中无意义）
         if (!connecting && lastConnectedLine != null) {
             Spacer(Modifier.height(BiuZSpacing.sm))

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// 连接态增量面：桌面端模型只读 chips、待审批交互卡、向上分页。
 struct ChatView: View {
     @Environment(AppRouter.self) private var router
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.conversationStore) private var store
     @Environment(\.fileStore) private var fileStore
     // 详情态连接横幅数据源（safeAreaInset 插入式承载——push 态 RootView 底部
@@ -65,9 +66,9 @@ struct ChatView: View {
     /// 重命名 alert 呈现载荷（§5-15 呈现期捕获：确认回调不回读宿主 @State）
     @State private var renamePresentation: RenamePresentation?
     @State private var renameText = ""
-    /// 归档/标记未读二段确认（归档是会话级组织态写面，确认后回列表）
-    @State private var archiveRequested = false
-    @State private var markUnreadRequested = false
+    /// 归档/标记未读二段确认（单枚举驱动单一 confirmationDialog，归档是会话级组织态写面）
+    @State private var menuConfirm: ChatMenuConfirm?
+    enum ChatMenuConfirm: Equatable { case archive, markUnread }
     /// 二级模型选择器（2026-11-25 批4：替换扁平模型长列表；思考胶囊仍走 ComposerOptionSheet）
     @State private var showModelPicker = false
 
@@ -171,55 +172,63 @@ struct ChatView: View {
             composerDraftQuote = nil
             composerFocused = true
         }
-        .sheet(item: $askInNewSessionMessage) { message in
+        .sheet(item: $askInNewSessionMessage, onDismiss: { askQuestionDraft = "" }) { message in
             // 划词「在新会话询问」：呈现期捕获 message（§5-15）；提交走
             // createSelectionSideSession（firstInput = 引用尾块 + 用户问题）
-            VStack(alignment: .leading, spacing: T.sp3) {
-                Text(String(localized: "在新会话询问"))
-                    .font(T.font(15, .bold))
-                    .foregroundColor(T.text)
-                Text(message.text)
-                    .font(T.font(12))
-                    .foregroundColor(T.text3)
-                    .lineLimit(4)
-                    .padding(.horizontal, T.sp2)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(T.bgCode)
-                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
-                TextField(String(localized: "要询问的问题"), text: $askQuestionDraft, axis: .vertical)
-                    .font(T.font(13))
-                    .foregroundColor(T.text)
-                    .lineLimit(2...5)
-                    .padding(.horizontal, T.sp2)
-                    .padding(.vertical, 8)
-                    .background(T.bgInput)
-                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
-                HStack(spacing: T.sp3) {
-                    Button(String(localized: "取消")) { askInNewSessionMessage = nil }
+            ScrollView {
+                VStack(alignment: .leading, spacing: T.sp3) {
+                    Text(String(localized: "在新会话询问"))
+                        .font(T.font(15, .bold))
+                        .foregroundColor(T.text)
+                    Text(message.text)
+                        .font(T.font(12))
+                        .foregroundColor(T.text3)
+                        .lineLimit(4)
+                        .padding(.horizontal, T.sp2)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(T.bgCode)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    TextField(String(localized: "要询问的问题"), text: $askQuestionDraft, axis: .vertical)
+                        .font(T.font(13))
+                        .foregroundColor(T.text)
+                        .lineLimit(2...5)
+                        .padding(.horizontal, T.sp2)
+                        .padding(.vertical, 8)
+                        .background(T.bgInput)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    HStack(spacing: T.sp3) {
+                        Button(String(localized: "取消")) {
+                            askQuestionDraft = ""
+                            askInNewSessionMessage = nil
+                        }
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
-                    Button(String(localized: "询问")) {
-                        let question = askQuestionDraft
-                        askInNewSessionMessage = nil
-                        Task {
-                            let sid = await viewModel?.askInNewSession(message, question: question)
-                            if let sid {
-                                forkNotice = sid // 复用提示行（child id 从列表打开）
-                            } else {
-                                forkNoticeFailure = String(localized: "派生会话创建失败（桌面端版本或连接状态）")
+                        Button(String(localized: "询问")) {
+                            let question = askQuestionDraft
+                            askQuestionDraft = ""
+                            askInNewSessionMessage = nil
+                            Task {
+                                let sid = await viewModel?.askInNewSession(message, question: question)
+                                if let sid {
+                                    forkNotice = sid // 复用提示行（child id 从列表打开）
+                                } else {
+                                    forkNoticeFailure = String(localized: "派生会话创建失败（桌面端版本或连接状态）")
+                                }
                             }
                         }
+                        .disabled(askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? T.bgInput : T.accent)
+                        .foregroundStyle(askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? T.text3 : T.onAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rM))
                     }
-                    .disabled(askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? T.bgInput : T.accent)
-                    .foregroundStyle(askQuestionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? T.text3 : T.onAccent)
-                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
                 }
+                .padding(T.sp4)
             }
-            .padding(T.sp4)
-            .presentationDetents([.medium])
+            .background(T.bgElevated)
+            .presentationBackground(T.bgElevated)
+            .presentationDetents([.medium, .large])
             .accessibilityIdentifier("l6-ask-new-sheet")
         }
         )
@@ -260,8 +269,8 @@ struct ChatView: View {
                 store: store,
                 fileStore: fileStore,
                 onOpenConversation: { target in
-                    // 命中会话：入栈同会话（跨会话跳转——router.chatPath 追加 ChatRoute）
-                    router.chatPath.append(.chat(target))
+                    // 命中会话：按当前激活 Tab 栈压入（待批 Tab 压 approvalsPath，其余压 chatPath）
+                    router.pushChat(conversationID: target)
                 })
         }
         // ⋯「文件」（工作区文件树 + 预览 + 提交图谱；浏览作用域 = 工作区，
@@ -296,35 +305,48 @@ struct ChatView: View {
         } message: {
             Text("新名称会同步到桌面端任务列表")
         }
-        // ⋯「归档」（组织态写面确认；成功回会话列表——归档行已不在主列表）
+        // ⋯「归档」/「标记未读」（单枚举驱动单一 confirmationDialog）
         .confirmationDialog(
-            String(localized: "归档「\(viewModel?.conversation?.title ?? "")」？"),
-            isPresented: $archiveRequested, titleVisibility: .visible) {
-            Button(String(localized: "归档"), role: .destructive) {
-                let target = conversationID
-                Task {
-                    await store.setArchived(true, conversationID: target)
-                    router.chatPath = []
+            menuConfirm == .archive
+                ? String(localized: "归档「\(viewModel?.conversation?.title ?? "")」？")
+                : String(localized: "标记为未读？"),
+            isPresented: Binding(
+                get: { menuConfirm != nil },
+                set: { if !$0 { menuConfirm = nil } }),
+            titleVisibility: .visible) {
+            switch menuConfirm {
+            case .archive:
+                Button(String(localized: "归档"), role: .destructive) {
+                    menuConfirm = nil
+                    let target = conversationID
+                    Task {
+                        await store.setArchived(true, conversationID: target)
+                        dismiss()
+                    }
                 }
-            }
-            Button(String(localized: "取消"), role: .cancel) {}
-        } message: {
-            Text("归档后可在会话列表「已归档」区找回")
-        }
-        // ⋯「标记未读」（本地置位 + 服务端写面；成功回会话列表）
-        .confirmationDialog(
-            String(localized: "标记为未读？"),
-            isPresented: $markUnreadRequested, titleVisibility: .visible) {
-            Button(String(localized: "标记未读")) {
-                let target = conversationID
-                Task {
-                    await store.markUnread(conversationID: target)
-                    router.chatPath = []
+                Button(String(localized: "取消"), role: .cancel) { menuConfirm = nil }
+            case .markUnread:
+                Button(String(localized: "标记未读")) {
+                    menuConfirm = nil
+                    let target = conversationID
+                    Task {
+                        await store.markUnread(conversationID: target)
+                        dismiss()
+                    }
                 }
+                Button(String(localized: "取消"), role: .cancel) { menuConfirm = nil }
+            case nil:
+                EmptyView()
             }
-            Button(String(localized: "取消"), role: .cancel) {}
         } message: {
-            Text("该会话会在列表中显示未读标")
+            switch menuConfirm {
+            case .archive:
+                Text("归档后可在会话列表「已归档」区找回")
+            case .markUnread:
+                Text("该会话会在列表中显示未读标")
+            case nil:
+                EmptyView()
+            }
         }
     }
 
@@ -379,9 +401,8 @@ struct ChatView: View {
                     WorkspaceMcpPendingBanner(
                         count: admission.pendingCount,
                         onReview: {
-                            // web 同款纯导航（WorkspaceHookPendingBanner.tsx:302-308
-                            // 不发 RPC）：切到设置 tab 的 MCP 区
-                            router.selectedTab = .settings
+                            // 直达设置 Tab 下的 MCP 清单页（不再停在设置首页）
+                            router.pushSettings(.mcp)
                         },
                         onDismiss: {
                             viewModel.mcpAdmissionDismissedIds.insert(viewModel.conversationID)
@@ -503,7 +524,11 @@ struct ChatView: View {
                 WhiteboardPanelView(
                     workspaceKey: whiteboardKey,
                     onAddToChat: { data in
-                        viewModel.uploads.add(name: "白板.png", mediaType: "image/png", data: data)
+                        let added = viewModel.uploads.add(name: "白板.png", mediaType: "image/png", data: data)
+                        if added {
+                            Task { _ = await viewModel.uploads.ensureAllCommitted() }
+                        }
+                        return added
                     },
                     onClose: { whiteboardOpen = false })
             }
@@ -578,7 +603,8 @@ struct ChatView: View {
                     Image(systemName: "scribble.variable")
                         .font(.system(size: 14))
                         .foregroundColor(T.text3)
-                        .frame(width: 26, height: 26)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 // 头部容器 05-header 的 identifier 在 iOS 26 会级联覆盖直接子元素
                 // 的 identifier（树探针实证：本按钮原 identifier 被覆写为 05-header）——
@@ -622,13 +648,13 @@ struct ChatView: View {
                     }
                     .accessibilityIdentifier("05-menu-rename")
                     Button {
-                        markUnreadRequested = true
+                        menuConfirm = .markUnread
                     } label: {
                         Label(String(localized: "标记未读"), systemImage: "envelope.badge")
                     }
                     .accessibilityIdentifier("05-menu-mark-unread")
                     Button(role: .destructive) {
-                        archiveRequested = true
+                        menuConfirm = .archive
                     } label: {
                         Label(String(localized: "归档"), systemImage: "archivebox")
                     }
@@ -637,7 +663,8 @@ struct ChatView: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 14))
                         .foregroundColor(T.text3)
-                        .frame(width: 26, height: 26)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("05-act-more")
             }
@@ -716,7 +743,8 @@ struct ChatView: View {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(T.text2)
-                        .frame(width: 28, height: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-search-prev")
@@ -728,7 +756,8 @@ struct ChatView: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(T.text2)
-                        .frame(width: 28, height: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("05-search-next")
@@ -841,7 +870,7 @@ struct ChatView: View {
                             Button(String(localized: "打开")) {
                                 let targetId = notice
                                 forkNotice = nil
-                                router.openChat(conversationID: targetId)
+                                router.pushChat(conversationID: targetId)
                             }
                             .font(T.font(11, .semibold))
                             .foregroundColor(T.accentText)

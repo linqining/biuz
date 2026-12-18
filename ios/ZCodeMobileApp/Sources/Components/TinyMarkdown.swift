@@ -256,7 +256,7 @@ extension TinyMarkdown {
         if isBold { chunk = chunk.bold() }
         if isCode {
             chunk = chunk
-                .font(.system(size: 13, weight: .regular, design: .monospaced))
+                .font(T.mono(13))
                 .foregroundColor(T.accentText)
         }
         return chunk

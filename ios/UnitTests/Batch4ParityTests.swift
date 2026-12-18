@@ -163,4 +163,34 @@ final class Batch4ParityTests: XCTestCase {
             "普通标题不变"
         )
     }
+
+    @MainActor
+    func testListProjectionCacheMatchesByStoreIdentityAndInvalidatesOnSwitch() async {
+        let cache = ListProjectionCache.shared
+        cache.clear()
+        let storeA = EmptyConversationStore()
+        let storeB = EmptyConversationStore()
+        let sample = [
+            Conversation(
+                id: "conv-1",
+                title: "测试会话",
+                summary: "",
+                directory: "/tmp/p",
+                updatedAt: Date()
+            )
+        ]
+
+        cache.record(sample, for: ObjectIdentifier(storeA))
+        XCTAssertTrue(cache.matches(storeID: ObjectIdentifier(storeA)))
+        XCTAssertFalse(cache.matches(storeID: ObjectIdentifier(storeB)))
+        XCTAssertFalse(cache.isStale(maxAge: 45))
+        XCTAssertEqual(cache.conversations.map(\.id), ["conv-1"])
+
+        let emptyCached = await storeA.cachedMessages(in: "conv-1")
+        XCTAssertTrue(emptyCached.isEmpty)
+
+        cache.clear()
+        XCTAssertFalse(cache.matches(storeID: ObjectIdentifier(storeA)))
+        XCTAssertTrue(cache.isEmpty)
+    }
 }

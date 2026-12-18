@@ -251,12 +251,12 @@ class RelayLinkTests {
         assertEquals(2, frames?.size)
         val fragments = frames!!.mapNotNull { RelayFrameCodec.decode(JSONValue.Obj(it)) }
 
-        // 先到 index=1
+        // 先到 index=1：未凑齐整条消息前不得 ACK（防上游丢弃重发缓冲导致消息永久丢失）
         val incomplete = assembler.accept(fragments[1]) as? RelayFrameAssembler.AcceptResult.Incomplete
         if (incomplete == null) {
             fail("分片未齐应返回 incomplete")
         }
-        assertEquals(2, incomplete.ackMessageSeq, "未凑齐也需回 ack（防桌面端重传）")
+        assertNull(incomplete.ackMessageSeq, "分片未凑齐前 ackMessageSeq 必须为 null")
         // 再到 index=0 → 凑齐 + crc 校验通过
         val completed = assembler.accept(fragments[0]) as? RelayFrameAssembler.AcceptResult.Completed
         if (completed == null) {
@@ -374,6 +374,47 @@ class RelayLinkTests {
     // MARK: -ZCodeRelayLink 启动参数 + ServerConfig JSON 编解码
     // 两例已随 :connection 落位迁往 connection 模块 RelayLinkConnectionLayerTests
     // （2026-10-09 回补，原文断言恢复；迁移理由见本文件头注记）。
+
+    // MARK: S1 中继可信主机校验 & P5 重组器 reset 水位清零
+
+    @Test
+    fun testTrustedRelayHostRejectsUntrustedAndAllowsOfficialAndLoopback() {
+        assertTrue(ConnectURLParser.isTrustedRelayHost("zcode.z.ai"))
+        assertTrue(ConnectURLParser.isTrustedRelayHost("127.0.0.1"))
+        assertTrue(ConnectURLParser.isTrustedRelayHost("localhost"))
+        assertFalse(ConnectURLParser.isTrustedRelayHost("attacker.example"))
+        assertFalse(ConnectURLParser.isTrustedRelayHost("zcode.z.ai.evil.com"))
+
+        val badLink = "https://attacker.example/remote/v4?token=eyJ3c3NVcmwiOiJ3c3M6Ly9hdHRhY2tlci5leGFtcGxlL3dzIn0"
+        assertNull(ConnectURLParser.parseRelayLink(badLink), "不受信任中继主机链接必须拒收")
+    }
+
+    @Test
+    fun testAssemblerResetClearsHighestCompletedMessageSeq() {
+        val assembler = RelayFrameAssembler()
+        val data5 = "hello-5".toByteArray()
+        val frag5 = RelayFrameCodec.InboundFragment(
+            bridgeSessionId = "abc123", bridgeGeneration = 1, recoveryId = null,
+            messageSeq = 5, fragmentIndex = 0, fragmentCount = 1,
+            messageBytes = data5.size, crcValue = RelayFrameCodec.crc32Hex(data5), data = data5,
+        )
+        val res5 = assembler.accept(frag5) as? RelayFrameAssembler.AcceptResult.Completed
+        assertNotNull(res5)
+        assertEquals(5, res5.messageSeq)
+
+        // 重连 reset() 必须把 highestCompletedMessageSeq 归零，否则新连接 seq=1 会被误判成 duplicate 丢弃
+        assembler.reset()
+        val data1 = "hello-1".toByteArray()
+        val frag1 = RelayFrameCodec.InboundFragment(
+            bridgeSessionId = "abc123", bridgeGeneration = 2, recoveryId = null,
+            messageSeq = 1, fragmentIndex = 0, fragmentCount = 1,
+            messageBytes = data1.size, crcValue = RelayFrameCodec.crc32Hex(data1), data = data1,
+        )
+        val res1 = assembler.accept(frag1) as? RelayFrameAssembler.AcceptResult.Completed
+        assertNotNull(res1, "reset() 后新连接 seq=1 必须完成，不得误判 duplicate")
+        assertTrue(res1.data.contentEquals(data1))
+        assertEquals(1, res1.messageSeq)
+    }
 }
 
 // MARK: - 测试辅助：强制片长（走生产二分之外的确定性分片路径）

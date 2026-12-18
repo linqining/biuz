@@ -1,20 +1,31 @@
 package cn.biuz.android.app.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import cn.biuz.android.app.ui.components.BiuzSearchField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,8 +43,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZBlue
+import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
@@ -114,7 +130,9 @@ fun MentionPickerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BiuZBg)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         Row(
             modifier = Modifier
@@ -123,15 +141,21 @@ fun MentionPickerScreen(
                 .padding(horizontal = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
                     .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md)
                     .testTag("15-act-back"),
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Text(
                 text = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "引用文件",
                 fontSize = 17.sp,
@@ -163,20 +187,14 @@ fun MentionPickerScreen(
             )
         }
 
-        OutlinedTextField(
+        BiuzSearchField(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "搜索文件名或路径",
-                    fontSize = 13.sp,
-                )
-            },
+            placeholder = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "搜索文件名或路径",
+            inputTag = "15-search",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.md)
-                .testTag("15-search"),
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
         )
 
         val filteredPlugins = if (query.isBlank()) {
@@ -305,9 +323,11 @@ fun MentionPickerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                     ) {
-                        Text(
-                            text = if (node.isDirectory) "📁" else "📄",
-                            fontSize = 13.sp,
+                        Icon(
+                            imageVector = if (node.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
+                            contentDescription = null,
+                            tint = if (node.isDirectory) BiuZBlue else BiuZText3,
+                            modifier = Modifier.size(16.dp),
                         )
                         Column {
                             Text(
@@ -346,10 +366,10 @@ private fun MentionScopeTab(
         text = label,
         fontSize = 12.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (selected) cn.biuz.android.app.ui.theme.BiuZSeal else BiuZText3,
+        color = if (selected) BiuZOnAccent else BiuZText,
         modifier = Modifier
-            .clip(BiuZRadius.small)
-            .background(if (selected) cn.biuz.android.app.ui.theme.BiuZSealDim else BiuZBgCard)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) BiuZAccent else BiuZBgInput)
             .clickable { onClick() }
             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
             .testTag(tag),

@@ -112,27 +112,10 @@ fun CapabilityListScreen(
         CapabilityKind.offPeak -> "24"
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = title,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-        }
+    SettingsPageScaffold(
+        title = title,
+        onBack = onBack,
+    ) {
         androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
 
         when {

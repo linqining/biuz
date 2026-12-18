@@ -16,7 +16,7 @@
 
     <application
         android:name=".BiuzApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="朱批"
         android:supportsRtl="true"

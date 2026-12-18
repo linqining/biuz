@@ -30,11 +30,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,10 +47,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Commit
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,8 +95,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.chat.MarkdownText
 import cn.biuz.android.app.ui.chat.byteText
+import cn.biuz.android.app.ui.components.BiuzSearchField
+import cn.biuz.android.app.ui.components.BiuzSegmentedPicker
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.ctaPress
@@ -234,18 +255,24 @@ fun FilesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm),
+                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "←",
-                fontSize = 20.sp,
-                color = BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
                     .clickable(onClick = onBack)
-                    .padding(BiuZSpacing.sm)
                     .testTag("08-act-back"),
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Text(
                 text = stringResource(R.string.files_title),
                 style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
@@ -253,65 +280,54 @@ fun FilesScreen(
                 modifier = Modifier.weight(1f),
             )
             if (fileStore.isRemote) {
-                Text(
-                    text = if (pushing) "推送中…" else "推送",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = BiuZSeal,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
                         .clickable(enabled = !pushing) { pushConfirmOpen = true }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .padding(horizontal = BiuZSpacing.sm)
                         .testTag("08-act-push"),
-                )
-            }
-            Text(
-                text = "▤",
-                fontSize = 16.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clickable(onClick = onOpenTree)
-                    .padding(BiuZSpacing.sm)
-                    .testTag("08-act-browse"),
-            )
-        }
-        if (fileStore.isRemote) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                DiffSource.entries.forEach { candidate ->
+                ) {
                     Text(
-                        text = stringResource(candidate.labelRes),
-                        style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = if (candidate == source) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = if (candidate == source) BiuZText else BiuZText3,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (candidate == source) BiuZBgInput else BiuZBgCard)
-                            .border(
-                                1.dp,
-                                if (candidate == source) BiuZBorderStrong else BiuZBorder,
-                                RoundedCornerShape(999.dp),
-                            )
-                            .clickable {
-                                scope.launch {
-                                    source = candidate
-                                    expanded = emptySet()
-                                    actionError = null
-                                    applyFetch(fileStore, candidate, replacesExisting = true)
-                                }
-                            }
-                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
-                            .testTag("08-seg-source-${candidate.id}"),
+                        text = stringResource(if (pushing) R.string.files_pushing else R.string.files_push),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = BiuZAccent,
                     )
                 }
             }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
+                    .clickable(onClick = onOpenTree)
+                    .testTag("08-act-browse"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FolderOpen,
+                    contentDescription = null,
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (fileStore.isRemote) {
+            BiuzSegmentedPicker(
+                options = DiffSource.entries.map { it to stringResource(it.labelRes) },
+                selected = source,
+                onSelect = { candidate ->
+                    scope.launch {
+                        source = candidate
+                        expanded = emptySet()
+                        actionError = null
+                        applyFetch(fileStore, candidate, replacesExisting = true)
+                    }
+                },
+                tagForOption = { _, candidate -> "08-seg-source-${candidate.id}" },
+                modifier = Modifier.padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
+            )
             if (source == DiffSource.Branch && !branchLabel.isNullOrEmpty()) {
                 Text(
                     text = branchLabel ?: "",
@@ -608,54 +624,59 @@ fun FilesScreen(
                         },
                     )
                 }
-                item { Spacer(Modifier.height(96.dp)) }
+                item { Spacer(Modifier.height(BiuZSpacing.lg)) }
             }
         }
-        // 底部动作栏「全部批准」（未决文件在场才渲染；一次 RPC 批量 stagePaths）
-        // 主 CTA = 朱磦实底（AGENTS §5-21④）：原用 BiuZAccent（墨）——真机读作一块近黑
-        // 大按钮压在纸底上，既不是印系主色也不是中性强调。按压实 + 轻击触觉同档给到
-        // （ctaPress，§5-21②「触觉只给主 CTA 与落印」）。
+        // 底部动作栏「全部批准」（顶分隔线 + 48dp；未决文件在场才渲染）
         if (!isLoading && pending.isNotEmpty()) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(BiuZBgCard)
-                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
+                    .background(BiuZBgCard),
             ) {
-                val approveInteraction = remember {
-                    androidx.compose.foundation.interaction.MutableInteractionSource()
-                }
-                Box(
+                HorizontalDivider(thickness = 1.dp, color = BiuZBorder)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .ctaPress(approveInteraction)
-                        .clip(BiuZRadius.medium)
-                        .background(if (approvingAll) BiuZBgInput else BiuZSeal)
-                        .clickable(
-                            interactionSource = approveInteraction,
-                            indication = null,
-                            enabled = !approvingAll,
-                        ) {
-                            scope.launch {
-                                approvingAll = true
-                                actionError = fileStore.approveAll()
-                                approvingAll = false
-                                if (actionError == null) reloadTick++
-                            }
-                        }
-                        .padding(vertical = BiuZSpacing.md)
-                        .testTag("08-act-approve-all"),
-                    contentAlignment = Alignment.Center,
+                        .navigationBarsPadding()
+                        .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
                 ) {
-                    Text(
-                        text = if (approvingAll) {
-                            stringResource(R.string.files_approve_all_processing)
-                        } else {
-                            stringResource(R.string.files_approve_all, pending.size)
-                        },
-                        style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                        color = if (approvingAll) BiuZText3 else BiuZOnSeal,
-                    )
+                    val approveInteraction = remember {
+                        androidx.compose.foundation.interaction.MutableInteractionSource()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .ctaPress(approveInteraction)
+                            .clip(BiuZRadius.medium)
+                            .background(if (approvingAll) BiuZBgInput else BiuZSeal)
+                            .clickable(
+                                interactionSource = approveInteraction,
+                                indication = null,
+                                enabled = !approvingAll,
+                            ) {
+                                scope.launch {
+                                    approvingAll = true
+                                    actionError = fileStore.approveAll()
+                                    approvingAll = false
+                                    if (actionError == null) reloadTick++
+                                }
+                            }
+                            .padding(vertical = BiuZSpacing.md)
+                            .testTag("08-act-approve-all"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (approvingAll) {
+                                stringResource(R.string.files_approve_all_processing)
+                            } else {
+                                stringResource(R.string.files_approve_all, pending.size)
+                            },
+                            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (approvingAll) BiuZText3 else BiuZOnSeal,
+                        )
+                    }
                 }
             }
         }
@@ -736,7 +757,12 @@ private fun DiffFileCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
-            Text(text = "☰", fontSize = 12.sp, color = BiuZBlue)
+            Icon(
+                imageVector = Icons.Outlined.Description,
+                contentDescription = null,
+                tint = BiuZBlue,
+                modifier = Modifier.size(16.dp),
+            )
             Text(
                 text = file.path,
                 style = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
@@ -755,13 +781,14 @@ private fun DiffFileCard(
                 style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
                 color = BiuZDel,
             )
-            Text(
-                text = if (expanded) "▾" else "▸",
-                fontSize = 12.sp,
-                color = BiuZText3,
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
                 modifier = Modifier
                     .clickable(onClick = onToggle)
                     .padding(BiuZSpacing.tiny)
+                    .size(16.dp)
                     .testTag("08-filecard-toggle-${file.id}"),
             )
         }
@@ -1008,17 +1035,23 @@ fun FileTreeScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm),
+                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "←",
-                fontSize = 20.sp,
-                color = BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .clickable(onClick = onBack)
-                    .padding(BiuZSpacing.sm),
-            )
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
+                    .clickable(onClick = onBack),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Text(
                 text = stringResource(R.string.tree_title),
                 style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
@@ -1026,43 +1059,44 @@ fun FileTreeScreen(
             )
             Spacer(Modifier.weight(1f))
             if (fileStore.isRemote) {
-                Text(
-                    text = "图谱",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = BiuZText2,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(BiuZBgInput)
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
                         .clickable { commitGraphOpen = true }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                         .testTag("09-act-commit-graph"),
-                )
-                Spacer(Modifier.width(BiuZSpacing.xs))
-                Text(
-                    text = "提交",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = BiuZSeal,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AccountTree,
+                        contentDescription = "图谱",
+                        tint = BiuZText2,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(BiuZBgInput)
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
                         .clickable { commitSheetOpen = true }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                         .testTag("09-act-commit"),
-                )
-                Spacer(Modifier.width(BiuZSpacing.xs))
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Commit,
+                        contentDescription = "提交",
+                        tint = BiuZAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
-            // G32 仅显示变更 chip（web WorkspaceFileTree showChangedOnly 同位；
-            // 开 = 拉一次 git unstaged 变更集叠加过滤）
-            Text(
-                text = if (showChangedOnly) "✓ 仅变更" else "仅变更",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (showChangedOnly) BiuZAccent else BiuZText2,
+            // G32 仅显示变更过滤钮
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (showChangedOnly) BiuZAccent.copy(alpha = BiuZAlpha.faint) else BiuZBgInput)
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(BiuZRadius.small)
+                    .background(if (showChangedOnly) BiuZAccent.copy(alpha = BiuZAlpha.faint) else BiuZBg)
                     .clickable {
                         showChangedOnly = !showChangedOnly
                         if (showChangedOnly && changedPaths.isEmpty()) {
@@ -1077,7 +1111,14 @@ fun FileTreeScreen(
                     }
                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                     .testTag("09-chip-changed-only"),
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FilterList,
+                    contentDescription = "仅变更",
+                    tint = if (showChangedOnly) BiuZAccent else BiuZText2,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
         if (isLoading) {
             Text(
@@ -1102,34 +1143,11 @@ fun FileTreeScreen(
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
             ) {
                 item {
-                    BasicTextField(
+                    BiuzSearchField(
                         value = query,
                         onValueChange = { query = it },
-                        textStyle = TextStyle(fontSize = 14.sp, color = BiuZText),
-                        singleLine = true,
-                        decorationBox = { inner ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(BiuZRadius.medium)
-                                    .background(BiuZBgInput)
-                                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
-                                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md)
-                                    .testTag("09-search"),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(text = "⌕", fontSize = 13.sp, color = BiuZText3)
-                                Spacer(Modifier.width(BiuZSpacing.sm))
-                                if (query.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.tree_search_hint),
-                                        style = TextStyle(fontSize = 14.sp),
-                                        color = BiuZText3,
-                                    )
-                                }
-                                inner()
-                            }
-                        },
+                        placeholder = stringResource(R.string.tree_search_hint),
+                        inputTag = "09-search",
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1179,7 +1197,12 @@ fun FileTreeScreen(
                             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(text = "▤", fontSize = 13.sp, color = BiuZText3)
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOpen,
+                                contentDescription = null,
+                                tint = BiuZText3,
+                                modifier = Modifier.size(16.dp),
+                            )
                             Text(
                                 text = stringResource(R.string.tree_empty),
                                 style = TextStyle(fontSize = 13.sp),
@@ -1276,8 +1299,9 @@ private fun TreeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(BiuZRadius.small)
+            .clip(BiuZRadius.medium)
             .background(BiuZBgCard)
+            .border(1.dp, BiuZBorder, BiuZRadius.medium)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { if (onCopyReference != null || onCopyPath != null) menuOpen = true },
@@ -1287,10 +1311,11 @@ private fun TreeRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
-        Text(
-            text = if (node.isDirectory) "▤" else "≡",
-            fontSize = 13.sp,
-            color = if (node.isDirectory) BiuZBlue else BiuZText3,
+        Icon(
+            imageVector = if (node.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
+            contentDescription = null,
+            tint = if (node.isDirectory) BiuZBlue else BiuZText3,
+            modifier = Modifier.size(16.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1316,7 +1341,12 @@ private fun TreeRow(
             }
         }
         if (node.isDirectory) {
-            Text(text = if (expanded) "▾" else "▸", fontSize = 11.sp, color = BiuZText3)
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(16.dp),
+            )
         } else {
             node.size?.let {
                 Text(
@@ -1353,6 +1383,7 @@ private fun GitCommitModalSheet(
 ) {
     val scope = rememberCoroutineScope()
     var identity by remember { mutableStateOf<GitIdentityInfo?>(null) }
+    var identityLoading by remember { mutableStateOf(true) }
     var diffPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     var message by remember { mutableStateOf("") }
     var generating by remember { mutableStateOf(false) }
@@ -1360,22 +1391,32 @@ private fun GitCommitModalSheet(
     var statusText by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(fileStore) {
+        identityLoading = true
         identity = runCatching { fileStore.gitIdentity() }.getOrNull()
         val staged = runCatching { fileStore.diffFiles("staged") }.getOrDefault(emptyList())
         val unstaged = runCatching { fileStore.diffFiles("unstaged") }.getOrDefault(emptyList())
         diffPaths = (staged + unstaged).map { it.path }.distinct()
+        identityLoading = false
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BiuZBgCard) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = cn.biuz.android.app.ui.theme.BiuZBgElevated) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(BiuZSpacing.lg),
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(BiuZSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
         ) {
             Text("Git 提交", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
-            val idMissing = identity?.isComplete != true
+            val idMissing = !identityLoading && identity?.isComplete != true
             Text(
-                text = identity?.displayText?.takeIf { it.isNotEmpty() }
-                    ?: "桌面端未配置 Git 用户名或邮箱，提交不可用",
+                text = when {
+                    identityLoading -> "正在检查桌面端 Git 身份…"
+                    identity?.displayText?.isNotEmpty() == true -> identity?.displayText.orEmpty()
+                    else -> "桌面端未配置 Git 用户名或邮箱，提交不可用"
+                },
                 fontSize = 12.sp,
                 color = if (idMissing) BiuZOrange else BiuZText3,
             )
@@ -1396,9 +1437,9 @@ private fun GitCommitModalSheet(
                 },
             )
             Text(
-                text = if (generating) "正在生成提交说明…" else "✨ 自动生成提交说明",
+                text = if (generating) "正在生成提交说明…" else "自动生成提交说明",
                 fontSize = 13.sp,
-                color = BiuZSeal,
+                color = BiuZAccent,
                 modifier = Modifier
                     .clip(BiuZRadius.small)
                     .background(BiuZBgInput)
@@ -1424,12 +1465,12 @@ private fun GitCommitModalSheet(
                 text = if (committing) "提交中…" else "提交变更",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (canSubmit) BiuZOnSeal else BiuZText3,
+                color = if (canSubmit) BiuZOnAccent else BiuZText3,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(BiuZRadius.medium)
-                    .background(if (canSubmit) BiuZSeal else BiuZBgInput)
+                    .background(if (canSubmit) BiuZAccent else BiuZBgInput)
                     .clickable(enabled = canSubmit) {
                         scope.launch {
                             committing = true
@@ -1463,11 +1504,12 @@ private fun GitCommitGraphModalSheet(
         loading = false
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = BiuZBgCard) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = cn.biuz.android.app.ui.theme.BiuZBgElevated) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 520.dp)
+                .navigationBarsPadding()
                 .padding(BiuZSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
@@ -1603,21 +1645,27 @@ fun FilePreviewScreen(
                 .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "←",
-                fontSize = 20.sp,
-                color = BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .clickable(onClick = onBack)
-                    .padding(BiuZSpacing.sm),
-            )
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
+                    .clickable(onClick = onBack),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.action_back),
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = name,
                     style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = BiuZText,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.MiddleEllipsis,
                 )
                 Text(
                     text = size?.let { byteText(it.toInt()) }
@@ -1627,11 +1675,10 @@ fun FilePreviewScreen(
                 )
             }
             if (!isImage && content.isNotEmpty()) {
-                Text(
-                    text = "分享",
-                    fontSize = 12.sp,
-                    color = BiuZSeal,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
                         .clickable {
                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1643,42 +1690,28 @@ fun FilePreviewScreen(
                         }
                         .padding(BiuZSpacing.sm)
                         .testTag("09-act-share"),
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = "分享",
+                        tint = BiuZAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
         // 文本文件两段切换（预览/源码）；二进制不分段（iOS ZSegmentedPicker 对位）
         if (!isImage) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                listOf(
-                    stringResource(R.string.preview_seg_preview),
-                    stringResource(R.string.preview_seg_source),
-                ).forEachIndexed { index, label ->
-                    Text(
-                        text = label,
-                        style = TextStyle(
-                            fontSize = 13.sp,
-                            fontWeight = if (segment == index) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        color = if (segment == index) BiuZText else BiuZText3,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (segment == index) BiuZBgInput else BiuZBgCard)
-                            .border(
-                                1.dp,
-                                if (segment == index) BiuZBorderStrong else BiuZBorder,
-                                RoundedCornerShape(999.dp),
-                            )
-                            .clickable { segment = index }
-                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
-                            .testTag("09-seg-$index"),
-                    )
-                }
-            }
+            BiuzSegmentedPicker(
+                options = listOf(
+                    0 to stringResource(R.string.preview_seg_preview),
+                    1 to stringResource(R.string.preview_seg_source),
+                ),
+                selected = segment,
+                onSelect = { segment = it },
+                tagPrefix = "09-seg",
+                modifier = Modifier.padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
+            )
         }
         Column(
             modifier = Modifier

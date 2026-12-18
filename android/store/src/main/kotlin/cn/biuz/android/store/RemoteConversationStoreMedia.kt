@@ -164,16 +164,13 @@ internal suspend fun RemoteConversationStore.attachmentPreviewOnce(sessionId: St
     )
 }
 
-/** 分块 base64 解码：先整串，失败按块独立解码拼接（§5-8 各块自带 padding）。 */
+/** 分块 base64 解码：每块（512 KiB）各自带 padding，直接按块独立解码拼接（禁止先 join 整串解码）。 */
 internal fun RemoteConversationStore.decodeChunks(chunks: List<String>): ByteArray? {
-    val joined = chunks.joinToString("")
+    if (chunks.isEmpty()) return null
     val decoder = java.util.Base64.getMimeDecoder()
-    runCatching { decoder.decode(joined) }.getOrNull()
-        ?.takeIf { it.isNotEmpty() }
-        ?.let { return it }
     val out = java.io.ByteArrayOutputStream()
     for (chunk in chunks) {
-        val part = runCatching { java.util.Base64.getMimeDecoder().decode(chunk) }.getOrNull()
+        val part = runCatching { decoder.decode(chunk) }.getOrNull()
             ?: return null
         out.write(part)
     }
@@ -418,7 +415,8 @@ fun shouldDropStaleSnapshot(
     // revision」与「state.updated patch.revision」未必同源同域——一个 toSeq 更新的合法
     // 快照会被 revision 单独判死，连带丢掉它携带的 pendingInteractions（审批卡）。
     // revision 只在哨兵帧（toSeq == 0，seq 无法判定）时作兜底证据。
-    if (frameToSeq > 0 && watermarkSeq != null) return frameToSeq <= watermarkSeq
+    // 仅当 toSeq 严格小于已知水位时判旧；等水位快照（如空闲 resync / 换订快照）放行。
+    if (frameToSeq > 0 && watermarkSeq != null) return frameToSeq < watermarkSeq
     if (frameRevision != null && knownRevision != null && frameRevision < knownRevision) return true
     return false
 }

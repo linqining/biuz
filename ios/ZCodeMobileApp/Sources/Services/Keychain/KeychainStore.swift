@@ -204,11 +204,18 @@ enum OAuthCredentialStore {
     static func readCredentials() -> OAuthCredentialReadOutcome {
         let tokenSetOutcome = KeychainStore.readCodable(OAuthTokenSet.self, account: tokenSetKey)
         let userInfoOutcome = KeychainStore.readCodable(OAuthUserInfo.self, account: userInfoKey)
-        // 任一侧失败优先按「不可用 > 损坏」排序上抛（web：密钥不可用不得冒充损坏）
+        // 任一侧失败严格按「不可用/需授权 > 损坏」排序上抛（web：密钥不可用不得冒充损坏）
+        var corruptFallback: CredentialFailureReason?
         for outcome in [tokenSetOutcome, userInfoOutcome] {
             if case let .failed(reason) = outcome {
-                return .failed(reason)
+                if !CredentialReadPolicy.canPurge(reason) {
+                    return .failed(reason)
+                }
+                corruptFallback = reason
             }
+        }
+        if let corruptFallback {
+            return .failed(corruptFallback)
         }
         guard let tokenSetData = tokenSetOutcome.data, let userInfoData = userInfoOutcome.data else {
             return .absent

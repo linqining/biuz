@@ -127,8 +127,19 @@ class ChatViewModel(
         fun stampAnswerApproved(answer: JSONValue): Boolean {
             val fields = (answer as? JSONValue.Obj)?.fields ?: return true
             val optionId = fields["optionId"]?.stringValue
-            if (optionId?.startsWith("reject") == true) return false
+            if (optionId?.startsWith("reject") == true || optionId == "deny" || optionId == "refine") return false
             if (fields["action"]?.stringValue == "decline") return false
+            // 计划审批带修改意见驳回通过 { action: "accept", content: { answer: "<feedback>" } } 携带，
+            // 仅 "approve" 属于批准，其余非空修改意见属于驳回（不盖批准印）
+            val contentObj = fields["content"]?.objectValue
+            val planReply = contentObj?.get("answer")?.stringValue
+                ?: contentObj?.get("answer_0")?.stringValue
+            if (fields["action"]?.stringValue == "accept" && planReply != null && planReply != "approve") {
+                val answers = contentObj?.get("answers")?.objectValue
+                if (answers != null && answers.containsKey("Review this implementation plan.")) {
+                    return false
+                }
+            }
             return true
         }
 
@@ -1149,11 +1160,15 @@ class ChatViewModel(
         // 若落在 collect 挂载前会被静默丢弃。先挂收集器、再全量重读：挂载前合并的快照
         // 由重读兜住，挂载后的事件照常增量应用（iOS observeConversations 新观察者
         // 立即收到当前全量同语义）。
+        var liveMessageMutationGen = 0
         val eventsJob = launch {
             store.observeConversations().collect { event ->
                 val current = _messages.value
                 val reduced = reduceMessages(current, event, conversationId)
-                if (reduced !== current) _messages.value = reduced
+                if (reduced !== current) {
+                    liveMessageMutationGen += 1
+                    _messages.value = reduced
+                }
                 if (event is ConversationEvent.MessageAppended && event.conversationId == conversationId) {
                     // 新行 = revision 前进：仅清已显示 hint，不取消在途预测/防抖——取消会让
                     // 有活动期间永远不出 hint（iOS :831-838 v1.39 E2E 实测同口径）；在途结果
@@ -1175,8 +1190,19 @@ class ChatViewModel(
                 _contextUsage.value = store.sessionContextUsage(conversationId)
             }
         }
-        // 初载：订阅/历史拉取的帧序（handler 先注册）由 Store 内部保证；这里只吃投影
-        _messages.value = store.messages(conversationId)
+        // P0 缓存先行：keep-warm 窗内外均先呈现内存中已有的消息，再按需订阅与增量对账
+        val preCached = store.cachedMessages(conversationId)
+        if (liveMessageMutationGen == 0 && preCached.isNotEmpty() && _messages.value.isEmpty()) {
+            _messages.value = preCached
+            _initialLoading.value = false
+            _currentConversation.value = store.cachedConversation(conversationId)
+        }
+        // 初载：订阅/历史拉取的帧序（handler 先注册）由 Store 内部保证；若挂起期间事件流已超前则不回卷
+        val genBeforeFetch = liveMessageMutationGen
+        val snapshot = store.messages(conversationId)
+        if (liveMessageMutationGen == genBeforeFetch || (_messages.value.isEmpty() && snapshot.isNotEmpty())) {
+            _messages.value = snapshot
+        }
         _initialLoading.value = false
         // 「最近 ~200 条先行」初值判定（用户裁决 2026-11-26）：首帧 = 订阅快照尾窗
         // （上游 wire 恒 ≤60 行【实证·上游仓 snapshotTailWindowRows=60 + wire 快照
@@ -1465,6 +1491,24 @@ class ChatViewModel(
                     showSlashHint(SlashHint.Raw("Goal 无法在 Plan 模式下使用，请切换模式。"))
                     return false
                 }
+                if (attachedStore == null) return false
+                _draft.value = ""
+                ComposerDraftStore.persist(conversationId, "")
+                _sending.value = true
+                val failure = sendGoal(intent.objective)
+                _sending.value = false
+                if (failure != null) {
+                    val reason = when (failure) {
+                        is ControlFailure.Rejected -> failure.text
+                        ControlFailure.Undelivered -> "命令未送达，请检查连接"
+                        ControlFailure.UnknownState -> "结果未知 · 等待桌面同步"
+                    }
+                    showSlashHint(SlashHint.Raw(reason))
+                    if (_draft.value.isEmpty()) _draft.value = text
+                    return false
+                }
+                showSlashHint(SlashHint.Raw("目标已下发 · 桌面端将按新目标继续"))
+                return true
             }
             SlashIntent.ResumeGoal -> {
                 if (_collaborationMode.value == "plan") {
@@ -2242,12 +2286,11 @@ class ChatViewModel(
     // MARK: D13a 审批卡「稍后处理」（P2-7B；iOS snoozeInteraction :642-668 同构）
 
     /**
-     * 「稍后处理」下发（snoozeInteractionAutoResolution {interactionId}；命令本体/
-     * 回执/桌面重提醒行为全部未取证，payload 键名照 resolveInteraction 实证先例）。
-     * 成功：优先依赖桌面回流撤卡，>1s 未至本地遮罩兜底。返回失败（nil = 成功），
-     * 成功/失败 hint 由本方法经 [snoozeHint] 通道给出（3s 自动清除）。
+     * 暂停提问卡 5 分钟自动提交倒计时（snoozeInteractionAutoResolution {interactionId}）。
+     * 仅对 AskUserQuestion/userInput 生效，绝不本地隐藏卡片（隐藏会致桌面 Agent 永久阻塞）。
      */
     suspend fun snoozeInteraction(interaction: RemotePendingInteraction): InteractionFailure? {
+        if (!interaction.isUserInput) return null
         val ack = attachedStore?.snoozeInteractionAutoResolution(
             conversationId = conversationId,
             interactionId = interaction.id,
@@ -2256,8 +2299,6 @@ class ChatViewModel(
         val failure = when {
             ack == null -> InteractionFailure.Undelivered
             commandAck.isFailure -> {
-                // 旧桌面端无 snooze 命令 → 回执 reasonCode/message 宽容匹配 unknown
-                // 【未取证降级判定】置降级位，卡上按钮退化为纯关闭
                 val reason = (commandAck.reasonCode ?: "") + " " + (commandAck.failureText ?: "")
                 if (reason.lowercase().contains("unknown")) _snoozeUnsupported.value = true
                 InteractionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
@@ -2268,22 +2309,9 @@ class ChatViewModel(
         showSnoozeHint(
             if (failure == null) SnoozeHint.Accepted else SnoozeHint.Failed(failure),
         )
-        if (failure != null) return failure
-        // 回流撤卡优先：立即刷新仍在场 → 1s 后再刷一次 → 仍未至本地遮罩兜底
-        val store = attachedStore ?: return null
-        refreshInteractionProjection(store)
-        if (_pendingInteractions.value.any { it.id == interaction.id }) {
-            scope.launch {
-                kotlinx.coroutines.delay(1_000)
-                val current = attachedStore ?: return@launch
-                refreshInteractionProjection(current)
-                if (_pendingInteractions.value.any { it.id == interaction.id }) {
-                    _snoozedInteractionIds.value = _snoozedInteractionIds.value + interaction.id
-                    refreshInteractionProjection(current)
-                }
-            }
-        }
-        return null
+        val store = attachedStore
+        if (store != null) refreshInteractionProjection(store)
+        return failure
     }
 
     /** 纯本地收起（降级路径「关闭」：仅 UI 遮罩，不下发命令、不改桌面挂起态）。 */

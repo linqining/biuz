@@ -2,6 +2,7 @@ package cn.biuz.android.app.ui.screen
 
 import android.app.Activity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,18 +11,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import cn.biuz.android.app.R
 import cn.biuz.android.app.settings.AppSettingsStore
 import cn.biuz.android.app.settings.AppLanguagePreference
+import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText3
@@ -69,16 +75,24 @@ fun LanguageSettingsScreen(
             Spacer(Modifier.height(BiuZSpacing.lg))
 
             // 当前界面语言行（12-language-system）
-            SettingsNavRow(
-                title = stringResource(R.string.language_current_label),
-                subtitle = null,
-                value = when (effective) {
-                    AppLanguagePreference.SYSTEM -> stringResource(R.string.language_opt_system)
-                    AppLanguagePreference.CHINESE -> stringResource(R.string.language_opt_chinese)
-                    AppLanguagePreference.ENGLISH -> stringResource(R.string.language_opt_english)
-                },
-                testTagId = "12-language-system",
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(BiuZRadius.large)
+                    .background(BiuZBgCard)
+                    .border(1.dp, BiuZBorder, BiuZRadius.large),
+            ) {
+                SettingsNavRow(
+                    title = stringResource(R.string.language_current_label),
+                    subtitle = null,
+                    value = when (effective) {
+                        AppLanguagePreference.SYSTEM -> stringResource(R.string.language_opt_system)
+                        AppLanguagePreference.CHINESE -> stringResource(R.string.language_opt_chinese)
+                        AppLanguagePreference.ENGLISH -> stringResource(R.string.language_opt_english)
+                    },
+                    testTagId = "12-language-system",
+                )
+            }
             Spacer(Modifier.height(BiuZSpacing.md))
 
             // 三档选择卡（12-language-*）
@@ -89,12 +103,14 @@ fun LanguageSettingsScreen(
                     testTagId = "12-language-system-opt",
                     onClick = { applyLanguage(context, settings, AppLanguagePreference.SYSTEM) },
                 )
+                HorizontalDivider(color = BiuZBorder, modifier = Modifier.padding(start = BiuZSpacing.md))
                 SettingsCheckRow(
                     title = stringResource(R.string.language_opt_chinese),
                     selected = language == AppLanguagePreference.CHINESE,
                     testTagId = "12-language-zh-Hans",
                     onClick = { applyLanguage(context, settings, AppLanguagePreference.CHINESE) },
                 )
+                HorizontalDivider(color = BiuZBorder, modifier = Modifier.padding(start = BiuZSpacing.md))
                 SettingsCheckRow(
                     title = stringResource(R.string.language_opt_english),
                     selected = language == AppLanguagePreference.ENGLISH,
@@ -108,7 +124,9 @@ fun LanguageSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainer, BiuZRadius.large)
+                    .clip(BiuZRadius.large)
+                    .background(BiuZBgCard)
+                    .border(1.dp, BiuZBorder, BiuZRadius.large)
                     .padding(BiuZSpacing.md),
             ) {
                 Text(

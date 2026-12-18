@@ -47,7 +47,7 @@ class SessionPanelProjectionTest {
             frame(
                 topic = "conversation/sess-1",
                 subscriptionId = "sub-c-1",
-                fromSeq = 2,
+                fromSeq = 1,
                 toSeq = 2,
                 deltas = listOf(
                     testObj("op" to JSONValue.Str("state.updated"), "patch" to testObj(*pairs)),

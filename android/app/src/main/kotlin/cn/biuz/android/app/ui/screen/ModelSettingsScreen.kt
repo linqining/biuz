@@ -1,5 +1,7 @@
 package cn.biuz.android.app.ui.screen
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,8 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -30,7 +36,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZOrange
+import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
@@ -169,33 +178,48 @@ fun ModelSettingsScreen(
                     }
                 }
                 else -> {
-                    items(models, key = { it }) { item ->
-                        // H12：连接态列表只读展示——绑定由桌面端决定；上游无远程写接口
-                        // （iOS :778-783 同判），点按一行提示引导到会话输入区
-                        val isActive = item == activeModel
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                    item {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .clickable { tapHint = true }
-                                .padding(horizontal = BiuZSpacing.md)
-                                .testTag("12-model-$item"),
+                                .clip(BiuZRadius.large)
+                                .background(BiuZBgCard)
+                                .border(1.dp, BiuZBorder, BiuZRadius.large),
                         ) {
-                            Text(
-                                text = item,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (isActive) BiuZText else BiuZText2,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (isActive) {
-                                Text(
-                                    text = "✓",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = BiuZAccent,
-                                )
+                            models.forEachIndexed { index, item ->
+                                // H12：连接态列表只读展示——绑定由桌面端决定；上游无远程写接口
+                                val isActive = item == activeModel
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        color = BiuZBorder,
+                                        modifier = Modifier.padding(start = BiuZSpacing.md),
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clickable { tapHint = true }
+                                        .padding(horizontal = BiuZSpacing.md)
+                                        .testTag("12-model-$item"),
+                                ) {
+                                    Text(
+                                        text = item,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isActive) BiuZText else BiuZText2,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (isActive) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = BiuZAccent,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

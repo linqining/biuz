@@ -34,9 +34,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import cn.biuz.android.app.ui.components.BiuzSearchField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,12 +66,14 @@ import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
 import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZRedDim
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZTabbarBg
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
@@ -119,7 +129,12 @@ fun ModelOptionSection(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
                 androidx.compose.material3.TextButton(onClick = { activeGroup = null }) {
-                    Text("←", fontSize = 15.sp, color = BiuZText)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        tint = BiuZText,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
                 Text(
                     text = group.plan,
@@ -150,14 +165,12 @@ fun ModelOptionSection(
     }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
-        OutlinedTextField(
+        BiuzSearchField(
             value = query,
             onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text(stringResource(R.string.composer_model_search), fontSize = 13.sp) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("05-model-search"),
+            placeholder = stringResource(R.string.composer_model_search),
+            inputTag = "05-model-search",
+            modifier = Modifier.fillMaxWidth(),
         )
         if (trimmed.isEmpty() && recents.isNotEmpty()) {
             Text(
@@ -215,10 +228,20 @@ fun ModelOptionSection(
                         )
                     }
                     if (groupChecked) {
-                        Text("✓", color = BiuZAccent, fontSize = 13.sp)
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = BiuZAccent,
+                            modifier = Modifier.size(15.dp),
+                        )
                     }
                     Spacer(Modifier.size(BiuZSpacing.xs))
-                    Text("›", color = BiuZText3, fontSize = 14.sp)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         } else {
@@ -379,7 +402,12 @@ private fun OptionRow(
             modifier = Modifier.weight(1f),
         )
         if (checked) {
-            Text(text = "✓", color = BiuZAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = BiuZAccent,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
@@ -398,11 +426,11 @@ fun ModelRefetchRow(onRefetch: () -> Unit, modifier: Modifier = Modifier) {
             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "↻",
-            fontSize = 15.sp,
-            color = BiuZAccent,
-            fontWeight = FontWeight.Bold,
+        Icon(
+            imageVector = Icons.Outlined.Refresh,
+            contentDescription = null,
+            tint = BiuZAccent,
+            modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.size(BiuZSpacing.sm))
         Text(
@@ -456,19 +484,23 @@ fun QueueBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = BiuZSpacing.lg)
-            .clip(BiuZRadius.medium)
-            .background(BiuZBgCard)
-            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+            .background(BiuZTabbarBg),
     ) {
-        // 头行：计数 + 自动排空开关（05-queue-act-autodrain 同位）
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "▤",
-                fontSize = 12.sp,
-                color = BiuZSeal,
-            )
+        HorizontalDivider(thickness = 1.dp, color = BiuZBorder)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+        ) {
+            // 头行：计数 + 自动排空开关
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.FormatListBulleted,
+                    contentDescription = null,
+                    tint = BiuZSeal,
+                    modifier = Modifier.size(15.dp),
+                )
             Spacer(Modifier.size(BiuZSpacing.xs))
             Text(
                 text = stringResource(R.string.queue_title, queue.items.size),
@@ -613,7 +645,12 @@ fun QueueBar(
                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "⚠", fontSize = 11.sp, color = BiuZRed)
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = BiuZRed,
+                    modifier = Modifier.size(14.dp),
+                )
                 Spacer(Modifier.size(BiuZSpacing.xs))
                 Text(
                     text = text,
@@ -621,6 +658,7 @@ fun QueueBar(
                     color = BiuZRed,
                 )
             }
+        }
         }
     }
 }
@@ -682,19 +720,21 @@ private fun QueueRow(
             verticalAlignment = Alignment.Top,
             modifier = rowModifier
                 .fillMaxWidth()
+                .clip(BiuZRadius.medium)
                 .background(
                     when {
                         isDropTarget -> BiuZSeal.copy(alpha = BiuZAlpha.faint)
                         isDragging -> BiuZBgInput
-                        else -> androidx.compose.ui.graphics.Color.Transparent
+                        else -> BiuZBgCard
                     },
-                    BiuZRadius.small,
+                    BiuZRadius.medium,
                 )
                 .border(
-                    if (isDropTarget) 1.5.dp else 0.dp,
-                    if (isDropTarget) BiuZSeal else androidx.compose.ui.graphics.Color.Transparent,
-                    BiuZRadius.small,
+                    if (isDropTarget) 1.5.dp else 1.dp,
+                    if (isDropTarget) BiuZSeal else BiuZBorder,
+                    BiuZRadius.medium,
                 )
+                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
                 .testTag("05-queue-row-${item.id}"),
         ) {
             Column(modifier = Modifier.weight(1f)) {

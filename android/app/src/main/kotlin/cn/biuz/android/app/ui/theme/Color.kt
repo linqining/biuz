@@ -96,8 +96,8 @@ val BiuZLightPalette = BiuZPalette(
     bgCard = Color(0xFFF7F3EC),
     bgElevated = Color(0xFFFAF7F0),
     bgInput = Color(0xFFEFE9DF), // 纸·暗一档（输入槽仍需可辨的下沉感）
-    bgCode = Color(0xFFF4F0E8),
-    bgTerm = Color(0xFFF5F1EA),
+    bgCode = Color(0xFFF1ECE3),
+    bgTerm = Color(0xFFF2EEE6),
     border = Color(0x2417181A), // 墨 14% alpha（浅档强化纸卡边界，与 iOS/小程序 14% 同源）
     borderStrong = Color(0x2E17181A), // 墨 18% alpha
     text = Color(0xFF17181A),
@@ -162,3 +162,6 @@ val BiuZSeal: Color get() = BiuZColors.current.seal
 val BiuZSealPress: Color get() = BiuZColors.current.sealPress
 val BiuZSealDim: Color get() = BiuZColors.current.sealDim
 val BiuZOnSeal: Color get() = BiuZColors.current.onSeal
+val BiuZTabbarBg: Color get() = BiuZColors.current.bg
+val BiuZBadgeFg: Color get() = if (BiuZColors.current === BiuZDarkPalette) Color(0xFF17181A) else Color(0xFFFFFFFF)
+val BiuZOrangeBright: Color = Color(0xFFF5A623)

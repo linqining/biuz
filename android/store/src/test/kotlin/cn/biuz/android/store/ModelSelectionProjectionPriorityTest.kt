@@ -48,7 +48,7 @@ class ModelSelectionProjectionPriorityTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 2, toSeq = 2,
+                fromSeq = 1, toSeq = 2,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -104,7 +104,7 @@ class ModelSelectionProjectionPriorityTest {
             "conversation/sess-2",
             frame(
                 topic = "conversation/sess-2", subscriptionId = "sub-c-1",
-                fromSeq = 2, toSeq = 2,
+                fromSeq = 1, toSeq = 2,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),

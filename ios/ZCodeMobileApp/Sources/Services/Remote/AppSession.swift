@@ -488,7 +488,10 @@ final class AppSession {
     /// 模式同 -ZCodeOpenConnectFlow；链接失效保持演示态）。
     func bootstrap() async {
         let arguments = ProcessInfo.processInfo.arguments
-        UserDefaults.standard.set("args=\(arguments.count) relayArg=\(Self.relayLinkArgument(from: arguments) ?? "nil")", forKey: "diag.args")
+        if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
+            let relayHost = Self.relayLinkArgument(from: arguments).flatMap { URL(string: $0)?.host } ?? "nil"
+            UserDefaults.standard.set("args=\(arguments.count) relayHost=\(relayHost)", forKey: "diag.args")
+        }
         if arguments.contains("-ZCodeOpenLoginFlow") {
             presentedFlow = .login
         } else if arguments.contains("-ZCodeOpenConnectFlow") {
@@ -1313,19 +1316,31 @@ final class AppSession {
     @discardableResult
     func probeAndRecoverIfNeeded(timeout: TimeInterval = 5) async -> Bool {
         guard case .connected = mode else { return false }
-        // `listSessions` 是列表页首屏必用命令，轻量且只读（ReadOnlyGate 放行）
-        var builder = JSONObjectBuilder()
-        builder.set("limit", 1)
+        // `listSessions` 必填 workspacePath（上游 zcodeAgent.ts:293-297），缺参会被桌面拒收导致每次切前台误重连；
+        // 若当前工作区未知则退回无参 `system.info` 探活。
         do {
-            _ = try await connection.call(
-                "zcode-agent", "listSessions", .json(.object(builder.fields)), timeout: timeout)
+            if let ws = connection.workspace, !ws.path.isEmpty {
+                var builder = JSONObjectBuilder()
+                builder.set("workspacePath", ws.path)
+                if let identity = ws.workspaceIdentity, !identity.isEmpty {
+                    builder.set("workspaceIdentity", identity)
+                }
+                builder.set("runtimePolicy", "existing-only")
+                builder.set("limit", 1)
+                _ = try await connection.call(
+                    "zcode-agent", "listSessions", .json(.object(builder.fields)), timeout: timeout)
+            } else {
+                _ = try await connection.call("system", "info", .undefined, timeout: timeout)
+            }
             return true
         } catch {
             // 超时/传输错误 = 死连接（也可能是桌面真的慢）：一律重连，因为
             // 重连是幂等的，而「以为连着其实没连」是用户可见的卡死
-            UserDefaults.standard.set(
-                "probe failed → reconnect: \(String(describing: error).prefix(160))",
-                forKey: "diag.foregroundProbe")
+            if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
+                UserDefaults.standard.set(
+                    "probe failed → reconnect: \(String(describing: error).prefix(160))",
+                    forKey: "diag.foregroundProbe")
+            }
             await reconnect()
             return false
         }
@@ -1569,19 +1584,11 @@ final class AppSession {
             cancelConnecting()
             return .failed(target.displayName)
         }
-        // 剪贴板兜底在 E2E 下禁用：测试机剪贴板残渣可能触发真实网络连接拖垮门禁用例
-        // （E2E reset 已清 ServerRegistry，正常路径恒走 noPairedDevice 立即返回）
-        guard !ProcessInfo.processInfo.arguments.contains("-ZCodeE2EResetState"),
-              let clipboard = UIPasteboard.general.string,
-              ConnectURLParser.parseRelayLink(clipboard) != nil else {
+        // 安全边界（S1）：禁止登录后静默读取系统剪贴板并自动建连——防止任意第三方链接借登录自动外发 JWT。
+        if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
             UserDefaults.standard.set("autoConnect: no paired device", forKey: "diag.autoConnect")
-            return .noPairedDevice
         }
-        UserDefaults.standard.set("autoConnect: clipboard relay link", forKey: "diag.autoConnect")
-        await connectRelayLink(clipboard)
-        if case .connected = mode { return .connected }
-        cancelConnecting()
-        return .failed("剪贴板配对链接")
+        return .noPairedDevice
     }
 
     /// 连接设备目录中的一台设备（OAuthSuccessView 多设备选择/自动落点共用）。

@@ -4,6 +4,10 @@ extension RemoteConversationStore {
 
     // MARK: 消息
 
+    func cachedMessages(in conversationID: String) async -> [ChatMessage] {
+        messages[conversationID] ?? []
+    }
+
     func messages(in conversationID: String) async -> [ChatMessage] {
         // keep-warm 窗口内重开：取消退订定时器 = 缓存命中零 RPC（design-spec §3.5）
         keepWarmTasks[conversationID]?.cancel()
@@ -248,15 +252,11 @@ extension RemoteConversationStore {
         conversationAccessOrder.removeAll { $0 == conversationID }
         conversationAccessOrder.append(conversationID)
         while conversationAccessOrder.count > Self.maxCachedConversations {
-            guard let oldest = conversationAccessOrder.first else { break }
-            if conversationSubscriptions[oldest] != nil {
-                // 订阅中的会话跳过（挪到队尾避免死循环）；正常路由下订阅中的 id
-                // 刚被 touch 置尾，此处仅防御 keep-warm 窗口交叉
-                conversationAccessOrder.removeFirst()
-                conversationAccessOrder.append(oldest)
-                continue
-            }
-            conversationAccessOrder.removeFirst()
+            // 只淘汰「最久未访问且当前无订阅」的会话；若所有缓存均在订阅中则跳出，避免死循环
+            guard let evictIndex = conversationAccessOrder.firstIndex(where: {
+                conversationSubscriptions[$0] == nil
+            }) else { break }
+            let oldest = conversationAccessOrder.remove(at: evictIndex)
             rows.removeValue(forKey: oldest)
             messages.removeValue(forKey: oldest)
             keepWarmTasks[oldest]?.cancel()
@@ -436,11 +436,16 @@ extension RemoteConversationStore {
         }
         if let (_, lastSeq) = conversationWatermarks[conversationID], frame.snapshot == nil {
             if frame.toSeq <= lastSeq { return }
-            if frame.fromSeq > lastSeq + 1 {
+            // 【实证·上游仓 conversationProjectionStore.ts:988 + transport.ts:184】
+            // 增量区间为半开 (fromSeq, toSeq]，连续性充要条件是 fromSeq == lastSeq；
+            // 此前写 fromSeq > lastSeq + 1 会漏掉单序号断档（如 last=10, from=11, to=12 丢掉 seq 11）。
+            if frame.fromSeq != lastSeq {
                 if let subId = conversationSubscriptionIds[conversationID] {
-                    UserDefaults.standard.set(
-                        "帧断档（last=\(lastSeq) from=\(frame.fromSeq)）→ 全量 resync",
-                        forKey: "diag.watchdog.\(conversationID.prefix(14))")
+                    if UserDefaults.standard.bool(forKey: "diag.wf.mode") {
+                        UserDefaults.standard.set(
+                            "帧断档（last=\(lastSeq) from=\(frame.fromSeq)）→ 全量 resync",
+                            forKey: "diag.watchdog.\(conversationID.prefix(14))")
+                    }
                     Task { await forceFullResync(conversationID: conversationID, subscriptionId: subId) }
                 }
                 return
@@ -450,9 +455,10 @@ extension RemoteConversationStore {
         //    消息被覆盖，新的消息不见只有旧的」）：快照路径此前**没有任何时序校验**——
         //    迟到的 resync/重放快照会把 rows 按旧内容合并甚至整表替换，并把水位写回旧值；
         //    水位一回退，后续新增量又被 `toSeq <= 水位` 当重复帧丢掉（表现为一直落后）。
-        //    判据只信确凿的旧证据：同纪元 toSeq 不大于水位、或 revision 严格更小；
-        //    纪元换代（CLI 重启/fork 重编号 rowId）一律认新，不按 seq 比。
-        if let snapshot = frame.snapshot {
+        //    判据只信确凿的旧证据：同纪元 toSeq 严格小于水位、或哨兵帧 revision 严格更小；
+        //    纪元换代或本会话正等待主动触发的 forceFullResync 快照时一律放行。
+        if let snapshot = frame.snapshot,
+           !fullResyncSnapshotsPending.contains(conversationID) {
             let dict = snapshot.objectValue
             let stale = Self.shouldDropStaleSnapshot(
                 frameToSeq: frame.toSeq,
@@ -614,20 +620,30 @@ extension RemoteConversationStore {
                 }
             }
         }
+        var stateChanged = false
         for delta in frame.deltas {
-            applyDelta(conversationID, delta)
+            if applyDelta(conversationID, delta) {
+                stateChanged = true
+            }
+        }
+        if stateChanged {
+            yieldPanelState(conversationID)
         }
         rebuildMessages(conversationID)
     }
 
-    func applyDelta(_ conversationID: String, _ delta: JSONValue) {
-        guard case .object(let dict) = delta else { return }
+    /// 返回 true 表示本条 delta 改变了会话状态/面板投影（state.updated / workflowRun.*），
+    /// 由 handleConversationFrame 帧末合并广播一次 yieldPanelState。
+    @discardableResult
+    func applyDelta(_ conversationID: String, _ delta: JSONValue) -> Bool {
+        guard case .object(let dict) = delta else { return false }
         switch dict["op"]?.stringValue {
         case "row.appended", "row.upserted":
-            guard let row = dict["row"], let rowId = row.objectValue?["rowId"]?.intValue else { return }
+            guard let row = dict["row"], let rowId = row.objectValue?["rowId"]?.intValue else { return false }
             rows[conversationID, default: [:]][rowId] = RowRecord(rowId: rowId, json: row)
+            return false
         case "row.removed":
-            guard let fromRowId = dict["fromRowId"]?.intValue else { return }
+            guard let fromRowId = dict["fromRowId"]?.intValue else { return false }
             var table = rows[conversationID] ?? [:]
             for key in table.keys where key >= fromRowId {
                 table.removeValue(forKey: key)
@@ -636,18 +652,20 @@ extension RemoteConversationStore {
             if let firstRowId = conversationFirstRowIds[conversationID], fromRowId <= firstRowId {
                 conversationFirstRowIds.removeValue(forKey: conversationID)
             }
+            return false
         case "row.delta":
             // 流式逐字追加：仅允许作用于流式态行（服务端保证）；path ∈ text|inputText|output.text|summaryText
             guard let rowId = dict["rowId"]?.intValue,
-                  let append = dict["append"]?.stringValue else { return }
+                  let append = dict["append"]?.stringValue else { return false }
             guard var record = rows[conversationID]?[rowId],
-                  case .object(var rowDict) = record.json else { return }
+                  case .object(var rowDict) = record.json else { return false }
             let path = dict["path"]?.stringValue ?? "text"
             appendText(&rowDict, path: path, append: append)
             record.json = .object(rowDict)
             rows[conversationID]?[rowId] = record
+            return false
         case "state.updated":
-            guard let patch = dict["patch"]?.objectValue else { return }
+            guard let patch = dict["patch"]?.objectValue else { return false }
             var current = snapshotState[conversationID]?.objectValue ?? [:]
             for (key, value) in patch {
                 current[key] = value // 键级整体替换，不深合并
@@ -662,25 +680,19 @@ extension RemoteConversationStore {
             if let runsState = patch["workflowRuns"] {
                 applyWorkflowRunsState(conversationID, runsState)
             }
-            // 面板键（goal/plan/backgroundWorks/subagents/queue）任一到达即广播面板刷新
-            if patch["goal"] != nil || patch["plan"] != nil
-                || patch["backgroundWorks"] != nil || patch["subagents"] != nil
-                || patch["queue"] != nil
-                || patch["activitySummaryDismissed"] != nil
-                || patch["activityAvatarDismissed"] != nil
-                || patch["completedActivityCount"] != nil
-                || patch["latestFileChanges"] != nil {
-                yieldPanelState(conversationID)
-            }
             // state.patch 内也可能携带 workflowRun 单数键（旧实现兼容）
             if let run = patch["workflowRun"] {
                 workflowRunStates[conversationID] = run
             }
+            // 任意非空 state patch 均触发一次面板/状态投影刷新（涵盖 modelSelection/collaborationMode/
+            // followupMode/workspaceHookAdmission/workflowRuns/phase 等此前未列举的键）
+            return !patch.isEmpty
         case "workflowRun.updated":
             // G-008：专属增量 op 之一（delta.ts:122）——header 键整键替换（run patch +
             // cleared 清除）+ actors/nodes 条目按 (siteId, ordinal) 整条替换/移除；
             // 绝无字段级深合并
             applyWorkflowRunUpdated(conversationID, dict)
+            return true
         case "workflowRun.removed":
             // G-008：run 被生产者淘汰（delta.ts:140；只有生产者淘汰且必须说出来）
             if let runId = dict["runId"]?.stringValue,
@@ -692,8 +704,9 @@ extension RemoteConversationStore {
                 workflowRunTables[conversationID] = table
             }
             workflowRunStates.removeValue(forKey: conversationID)
+            return true
         default:
-            break
+            return false
         }
     }
 
@@ -716,11 +729,11 @@ extension RemoteConversationStore {
     func refreshPendingInteractions(_ conversationID: String, state: JSONValue) {
         if let array = state.objectValue?["pendingInteractions"]?.arrayValue {
             pendingInteractions[conversationID] = .array(array)
-            // v1.31 临时取证（test08 排查，验收后清理）：挂起交互到达计数与 kinds
-            UserDefaults.standard.set(
-                "n=\(array.count) kinds=\(array.compactMap { ($0.objectValue?["kind"] ?? $0.objectValue?["payload"]?.objectValue?["kind"])?.stringValue }.joined(separator: ","))",
-                forKey: "diag.pend.\(conversationID.prefix(14))")
-            UserDefaults.standard.synchronize()
+            if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
+                UserDefaults.standard.set(
+                    "n=\(array.count) kinds=\(array.compactMap { ($0.objectValue?["kind"] ?? $0.objectValue?["payload"]?.objectValue?["kind"])?.stringValue }.joined(separator: ","))",
+                    forKey: "diag.pend.\(conversationID.prefix(14))")
+            }
         }
         // 会话级模型选择（桌面 composer 改的是会话级选择——workspace 级
         // model-selection.getView/onDidChange 不覆盖会话级变更，chips 同步以此为权威源）
@@ -1636,7 +1649,8 @@ extension RemoteConversationStore {
         // 未必同源同域——那样一个 toSeq 更新的合法快照会被 revision 单独判死，
         // 连带把快照携带的 pendingInteractions（审批卡）一起丢掉（用户报「iOS 端审批没看到」）。
         // revision 只在哨兵帧（toSeq == 0，seq 无法判定）时才作为兜底证据。
-        if frameToSeq > 0, let watermarkSeq { return frameToSeq <= watermarkSeq }
+        // 仅当 toSeq 严格小于已知水位时判旧；等水位快照（如空闲 resync / 换订快照）放行。
+        if frameToSeq > 0, let watermarkSeq { return frameToSeq < watermarkSeq }
         if let frameRevision, let knownRevision, frameRevision < knownRevision { return true }
         return false
     }

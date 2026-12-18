@@ -92,15 +92,16 @@ fun TaskGroupStructure.groupPredecessorKey(of: String): String? {
  * :199-202】：destination.findIndex(anchor) → splice(index+0,0,node) 即插到 anchor
  * 之前；anchor = read `order` 数组中目标组的前一个 {type:"group",key}】）。
  */
+@Suppress("UNUSED_PARAMETER")
 suspend fun AppSession.moveTaskGroupUpOne(
     workspacePath: String?,
     workspaceIdentity: String?,
     groupId: String,
     beforeGroupKey: String,
 ) {
+    // 【实证·上游仓 task-groups/index.ts:31-34, 65-76】move 与 nodeSchema 均为 .strict()：
+    // 禁止混入 workspacePath/workspaceIdentity，且 anchor.node 的组键名必须是 groupId（非 key）。
     val fields = LinkedHashMap<String, JSONValue>()
-    if (!workspacePath.isNullOrEmpty()) fields["workspacePath"] = JSONValue.Str(workspacePath)
-    if (!workspaceIdentity.isNullOrEmpty()) fields["workspaceIdentity"] = JSONValue.Str(workspaceIdentity)
     fields["node"] = JSONValue.Obj(
         linkedMapOf(
             "type" to JSONValue.Str("group"),
@@ -114,7 +115,7 @@ suspend fun AppSession.moveTaskGroupUpOne(
             "node" to JSONValue.Obj(
                 linkedMapOf(
                     "type" to JSONValue.Str("group"),
-                    "key" to JSONValue.Str(beforeGroupKey),
+                    "groupId" to JSONValue.Str(beforeGroupKey),
                 ),
             ),
             "side" to JSONValue.Str("before"),
@@ -123,14 +124,14 @@ suspend fun AppSession.moveTaskGroupUpOne(
     connection.call("task-groups", "move", RPCValue.json(JSONValue.Obj(fields)))
 }
 
+@Suppress("UNUSED_PARAMETER")
 suspend fun AppSession.pinTaskGroupToTop(
     workspacePath: String?,
     workspaceIdentity: String?,
     groupId: String,
 ) {
+    // 【实证·上游仓 task-groups/index.ts:65-76】move 为 .strict()，不接受 workspacePath/workspaceIdentity。
     val fields = LinkedHashMap<String, JSONValue>()
-    if (!workspacePath.isNullOrEmpty()) fields["workspacePath"] = JSONValue.Str(workspacePath)
-    if (!workspaceIdentity.isNullOrEmpty()) fields["workspaceIdentity"] = JSONValue.Str(workspaceIdentity)
     fields["node"] = JSONValue.Obj(
         linkedMapOf(
             "type" to JSONValue.Str("group"),
@@ -142,6 +143,7 @@ suspend fun AppSession.pinTaskGroupToTop(
     connection.call("task-groups", "move", RPCValue.json(JSONValue.Obj(fields)))
 }
 
+@Suppress("UNUSED_PARAMETER")
 suspend fun AppSession.saveTaskGroup(
     workspacePath: String?,
     workspaceIdentity: String?,
@@ -149,9 +151,8 @@ suspend fun AppSession.saveTaskGroup(
     color: String? = null,
     title: String? = null,
 ) {
+    // 【实证·上游仓 task-groups/index.ts:49-56】save 为 .strict()，仅接受 {id?, title?, color?}。
     val fields = LinkedHashMap<String, JSONValue>()
-    if (!workspacePath.isNullOrEmpty()) fields["workspacePath"] = JSONValue.Str(workspacePath)
-    if (!workspaceIdentity.isNullOrEmpty()) fields["workspaceIdentity"] = JSONValue.Str(workspaceIdentity)
     fields["id"] = JSONValue.Str(id)
     if (!color.isNullOrEmpty()) fields["color"] = JSONValue.Str(color)
     if (!title.isNullOrEmpty()) fields["title"] = JSONValue.Str(title)
@@ -159,6 +160,7 @@ suspend fun AppSession.saveTaskGroup(
 }
 
 /** 创建分组（save {title}，返回新建组 id）。 */
+@Suppress("UNUSED_PARAMETER")
 suspend fun AppSession.createTaskGroup(
     workspacePath: String?,
     workspaceIdentity: String?,
@@ -166,9 +168,8 @@ suspend fun AppSession.createTaskGroup(
 ): String {
     val trimmed = title.trim()
     require(trimmed.isNotEmpty() && trimmed.length <= 200) { "分组名称需为 1–200 个字符" }
+    // 【实证·上游仓 task-groups/index.ts:49-56】save 为 .strict()，不接受 workspacePath/workspaceIdentity。
     val fields = LinkedHashMap<String, JSONValue>()
-    if (!workspacePath.isNullOrEmpty()) fields["workspacePath"] = JSONValue.Str(workspacePath)
-    if (!workspaceIdentity.isNullOrEmpty()) fields["workspaceIdentity"] = JSONValue.Str(workspaceIdentity)
     fields["title"] = JSONValue.Str(trimmed)
     val result = connection.call("task-groups", "save", RPCValue.json(JSONValue.Obj(fields)))
     val v = result.jsonValue

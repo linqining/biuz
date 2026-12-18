@@ -398,12 +398,13 @@ class StubServerSmokeTest {
                 "zcode-agent",
                 eventName,
                 RPCValue.json(stubObj("workspacePath" to JSONValue.Str(workspacePath))),
-            ) { payload ->
-                val json = payload.jsonValue
-                val env = json?.let { TopicWireFrame.parse(it) }
-                val logical = env?.completeFrame?.let { V4TopicFrame.parse(it) }
-                received.add(ReceivedEvent(order.incrementAndGet(), eventName, env, logical))
-            }
+                handler = { payload ->
+                    val json = payload.jsonValue
+                    val env = json?.let { TopicWireFrame.parse(it) }
+                    val logical = env?.completeFrame?.let { V4TopicFrame.parse(it) }
+                    received.add(ReceivedEvent(order.incrementAndGet(), eventName, env, logical))
+                },
+            )
         }
 
         fun allOf(eventName: String): List<ReceivedEvent> = received.toList().filter { it.eventName == eventName }

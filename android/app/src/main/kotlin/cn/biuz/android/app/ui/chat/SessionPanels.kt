@@ -39,10 +39,19 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Anchor
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -423,7 +432,12 @@ private fun HookDetailsRow(hooks: List<cn.biuz.android.protocol.HookInvocationIn
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Text(text = "⚓", fontSize = 10.sp, color = BiuZText3)
+            Icon(
+                imageVector = Icons.Outlined.Anchor,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(12.dp),
+            )
             Text(
                 text = stringResource(R.string.hook_details_label),
                 style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
@@ -1082,7 +1096,12 @@ fun GoalPanelView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
-            Text(text = "◎", fontSize = 12.sp, color = BiuZSeal)
+            Icon(
+                imageVector = Icons.Outlined.TrackChanges,
+                contentDescription = null,
+                tint = BiuZSeal,
+                modifier = Modifier.size(15.dp),
+            )
             Text(
                 text = stringResource(R.string.panel_goal_title),
                 style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
@@ -1160,7 +1179,12 @@ fun PlanPanelView(plan: PlanPanelSummary, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
-            Text(text = "☰", fontSize = 12.sp, color = BiuZSeal)
+            Icon(
+                imageVector = Icons.Outlined.Checklist,
+                contentDescription = null,
+                tint = BiuZSeal,
+                modifier = Modifier.size(15.dp),
+            )
             Text(
                 text = plan.title ?: stringResource(R.string.panel_plan_title),
                 style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
@@ -1242,7 +1266,12 @@ fun WorkflowPanelCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
-            Text(text = "⑂", fontSize = 13.sp, color = BiuZSeal)
+            Icon(
+                imageVector = Icons.Outlined.AccountTree,
+                contentDescription = null,
+                tint = BiuZSeal,
+                modifier = Modifier.size(15.dp),
+            )
             Text(
                 // 桌面这两类 run 的 name 实测都等于面板名「工作流」（或缺席），8 张卡
                 // 全同名、与上面板头也同名——读作「八张一模一样的卡」。名字等于面板名
@@ -1812,11 +1841,21 @@ private fun ActorRow(actor: WorkflowActorSummary, onOpen: (WorkflowActorSummary)
             )
         }
         if (actionable) {
-            Text(text = "▸", fontSize = 10.sp, color = BiuZText3)
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(14.dp),
+            )
         }
         when (actor.status) {
             WorkflowStepStatus.running -> PanelSpinner(size = 11.dp, color = BiuZBlue)
-            WorkflowStepStatus.done -> Text(text = "✓", fontSize = 12.sp, color = BiuZAccent)
+            WorkflowStepStatus.done -> Icon(
+                imageVector = Icons.Outlined.Check,
+                contentDescription = null,
+                tint = BiuZAccent,
+                modifier = Modifier.size(13.dp),
+            )
             else -> Box(
                 modifier = Modifier
                     .size(10.dp)
@@ -1830,9 +1869,19 @@ private fun ActorRow(actor: WorkflowActorSummary, onOpen: (WorkflowActorSummary)
 @Composable
 private fun NodeDot(status: WorkflowStepStatus) {
     when (status) {
-        WorkflowStepStatus.done -> Text(text = "✓", fontSize = 14.sp, color = BiuZAccent)
+        WorkflowStepStatus.done -> Icon(
+            imageVector = Icons.Outlined.Check,
+            contentDescription = null,
+            tint = BiuZAccent,
+            modifier = Modifier.size(15.dp),
+        )
         WorkflowStepStatus.running -> PanelSpinner(size = 14.dp, color = BiuZBlue)
-        WorkflowStepStatus.failed -> Text(text = "✕", fontSize = 14.sp, color = BiuZRed)
+        WorkflowStepStatus.failed -> Icon(
+            imageVector = Icons.Outlined.Close,
+            contentDescription = null,
+            tint = BiuZRed,
+            modifier = Modifier.size(15.dp),
+        )
         WorkflowStepStatus.pending -> Box(
             modifier = Modifier
                 .size(13.dp)

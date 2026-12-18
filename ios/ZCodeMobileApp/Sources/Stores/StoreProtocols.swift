@@ -19,6 +19,7 @@ protocol ConversationStore: AnyObject, Sendable {
     var isReadOnly: Bool { get }
     func conversations() async -> [Conversation]
     func observeConversations() -> AsyncStream<ConversationEvent>
+    func cachedMessages(in conversationID: String) async -> [ChatMessage]
     func messages(in conversationID: String) async -> [ChatMessage]
     /// 发送用户消息；回复经事件流逐字推送（模拟流式输出）。
     /// 返回是否受理（连接态=信封下发成功；false=未送达，调用方可如实反馈）
@@ -410,6 +411,8 @@ struct AttachmentRPCError: Error {
 }
 
 extension ConversationStore {
+    func cachedMessages(in conversationID: String) async -> [ChatMessage] { [] }
+
     /// 会话列表级读面失败文本（nil = 正常）。
     ///
     /// 2026-11-28：会话列表页此前**没有错误态**（`RemoteConversationStore.conversationsLoadFailure()`

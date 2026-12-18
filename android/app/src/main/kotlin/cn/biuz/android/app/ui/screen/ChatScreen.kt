@@ -28,11 +28,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,27 +49,31 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AlternateEmail
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.AlternateEmail
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -138,6 +144,7 @@ import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.ctaPress
 import cn.biuz.android.app.ui.theme.pressableScale
 import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.ui.theme.BiuZAccentDim
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
@@ -153,6 +160,7 @@ import cn.biuz.android.app.ui.theme.BiuZBlueDim
 import cn.biuz.android.app.ui.theme.BiuZOrange
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZTabbarBg
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
@@ -581,48 +589,48 @@ fun ChatScreen(
                 }
             },
             confirmButton = {
-                Text(
-                    text = stringResource(R.string.chat_rename_save),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BiuZAccent,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable {
-                            // §5-15：先取快照再关弹层；执行在回调外单路径。
-                            // 演示态（Empty*Store）写面不可达——如实提示不发（§5-13）
-                            val newTitle = renameText
-                            renameOpen = false
-                            val store = surface.conversation
-                            if (!viewModel.isReadOnly) {
-                                menuActionError =
-                                    context.getString(R.string.chat_menu_unavailable)
-                            } else {
-                                scope.launch {
-                                    store.renameConversation(
-                                        title = newTitle,
-                                        conversationId = sessionId,
-                                    )
-                                    val failure = store.lastTaskWriteFailureText()
-                                    menuActionError = failure.takeIf { it.isNotBlank() }
-                                }
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        // §5-15：先取快照再关弹层；执行在回调外单路径。
+                        // 演示态（Empty*Store）写面不可达——如实提示不发（§5-13）
+                        val newTitle = renameText
+                        renameOpen = false
+                        val store = surface.conversation
+                        if (!viewModel.isReadOnly) {
+                            menuActionError =
+                                context.getString(R.string.chat_menu_unavailable)
+                        } else {
+                            scope.launch {
+                                store.renameConversation(
+                                    title = newTitle,
+                                    conversationId = sessionId,
+                                )
+                                val failure = store.lastTaskWriteFailureText()
+                                menuActionError = failure.takeIf { it.isNotBlank() }
                             }
                         }
-                        .padding(BiuZSpacing.sm)
-                        .testTag("05-rename-save"),
-                )
+                    },
+                    modifier = Modifier.testTag("05-rename-save"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_rename_save),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZAccent,
+                    )
+                }
             },
             dismissButton = {
-                Text(
-                    text = stringResource(R.string.chat_rename_cancel),
-                    fontSize = 14.sp,
-                    color = BiuZText2,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable { renameOpen = false }
-                        .padding(BiuZSpacing.sm)
-                        .testTag("05-rename-cancel"),
-                )
+                androidx.compose.material3.TextButton(
+                    onClick = { renameOpen = false },
+                    modifier = Modifier.testTag("05-rename-cancel"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_rename_cancel),
+                        fontSize = 14.sp,
+                        color = BiuZText2,
+                    )
+                }
             },
         )
     }
@@ -641,49 +649,49 @@ fun ChatScreen(
             },
             text = { Text(stringResource(R.string.chat_archive_message)) },
             confirmButton = {
-                Text(
-                    text = stringResource(R.string.chat_menu_archive),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BiuZRed,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable {
-                            archiveRequested = false
-                            val store = surface.conversation
-                            if (!viewModel.isReadOnly) {
-                                menuActionError =
-                                    context.getString(R.string.chat_menu_unavailable)
-                            } else {
-                                scope.launch {
-                                    store.setArchived(
-                                        archived = true,
-                                        conversationId = sessionId,
-                                    )
-                                    val failure = store.lastArchiveFailureText()
-                                    if (failure.isBlank()) {
-                                        onBack() // 归档行已不在主列表——回列表（iOS 同构）
-                                    } else {
-                                        menuActionError = failure
-                                    }
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        archiveRequested = false
+                        val store = surface.conversation
+                        if (!viewModel.isReadOnly) {
+                            menuActionError =
+                                context.getString(R.string.chat_menu_unavailable)
+                        } else {
+                            scope.launch {
+                                store.setArchived(
+                                    archived = true,
+                                    conversationId = sessionId,
+                                )
+                                val failure = store.lastArchiveFailureText()
+                                if (failure.isBlank()) {
+                                    onBack() // 归档行已不在主列表——回列表（iOS 同构）
+                                } else {
+                                    menuActionError = failure
                                 }
                             }
                         }
-                        .padding(BiuZSpacing.sm)
-                        .testTag("05-archive-confirm"),
-                )
+                    },
+                    modifier = Modifier.testTag("05-archive-confirm"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_menu_archive),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZRed,
+                    )
+                }
             },
             dismissButton = {
-                Text(
-                    text = stringResource(R.string.chat_rename_cancel),
-                    fontSize = 14.sp,
-                    color = BiuZText2,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .clickable { archiveRequested = false }
-                        .padding(BiuZSpacing.sm)
-                        .testTag("05-archive-cancel"),
-                )
+                androidx.compose.material3.TextButton(
+                    onClick = { archiveRequested = false },
+                    modifier = Modifier.testTag("05-archive-cancel"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_rename_cancel),
+                        fontSize = 14.sp,
+                        color = BiuZText2,
+                    )
+                }
             },
         )
     }
@@ -698,7 +706,10 @@ fun ChatScreen(
                 )
             },
             onPlanAction = { interaction, action, feedback ->
-                viewModel.resolveInteraction(interaction, planAnswer(action, feedback))
+                viewModel.resolveInteraction(
+                    interaction,
+                    planAnswer(action, feedback, interaction.questions.firstOrNull()?.question),
+                )
             },
             onQuestionFreeText = { interaction, text ->
                 viewModel.resolveInteraction(interaction, freeTextAnswer(text))
@@ -757,7 +768,22 @@ fun ChatScreen(
                     tint = BiuZText,
                 )
             }
-            // 真实会话标题（静态「任务会话」仅作无投影兜底——iOS 同款回退链尾）
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(BiuZRadius.small)
+                    .background(BiuZBgInput),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SmartToy,
+                    contentDescription = null,
+                    tint = BiuZAccent,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Spacer(Modifier.width(BiuZSpacing.sm))
+            // 真实会话标题
             Text(
                 text = currentConversation?.title?.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.chat_title),
@@ -770,8 +796,7 @@ fun ChatScreen(
                     .weight(1f)
                     .testTag("05-chat-title"),
             )
-            // 运行态指示（sessions-index 实时投影；失败红点 > 运行中蓝点胶囊——
-            // 列表行 deriveTaskLeadingIndicator 同词表；iOS 顶栏「运行中」胶囊同位）
+            // 运行态指示（Capsule 胶囊）
             val headerConversation = currentConversation
             if (headerConversation?.isFailed == true) {
                 Box(
@@ -783,9 +808,9 @@ fun ChatScreen(
             } else if (headerConversation?.isRunning == true) {
                 Row(
                     modifier = Modifier
-                        .clip(BiuZRadius.small)
+                        .clip(RoundedCornerShape(999.dp))
                         .background(BiuZBlueDim)
-                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs)
                         .testTag("05-chat-running-pill"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -799,36 +824,47 @@ fun ChatScreen(
                     )
                 }
             }
-            // G6 待办摘要可点（web StatusCapsule id="todo" 移动对位；有结构化条目才升为
-            // 按钮——纯文本摘要无展开面）。iOS header 行尾簇同位（ChatView :532-553
-            // 不经项目行条件——R5 复检修正：原嵌项目行内，无项目名会话丢失待办入口）
             planPanel?.takeIf { it.items.isNotEmpty() }?.let { plan ->
-                Text(
-                    text = "${plan.completedCount}/${plan.totalCount} 待办 ⌃⌄",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = BiuZText3,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
-                        .clip(BiuZRadius.small)
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable { todoSheetOpen = true }
                         .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
                         .testTag("05-todo-capsule"),
+                ) {
+                    Text(
+                        text = "${plan.completedCount}/${plan.totalCount} 待办",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = BiuZText3,
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.UnfoldMore,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+            IconButton(
+                onClick = { whiteboardOpen = true },
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("05-act-whiteboard"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Draw,
+                    contentDescription = stringResource(R.string.whiteboard_title),
+                    tint = BiuZText2,
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            // 检索钮（iOS :104-123 同位：开=本地检索行过滤已加载消息 + 关闭恢复
-            // 全列表。R4 B9：开启时先向上扩页一次再过滤（iOS 检索前 loadOlder 同语义
-            // ——此前降级登记，store loadOlder 已有，接线成本一行）
-            //
-            // 2026-11-29 用户「搜索已加载消息图标小的无法看，点击也不好点击，放大点」：
-            // 此前 20dp 图标 + 8dp padding ≈ 28dp 热区，远低于 Material 48dp 且挤在
-            // 「待办 ^v」与「⋯」之间看不清。修：视觉 22dp + **48dp 命中容器**
-            //（IconButton；AGENTS 触控纪律「视觉与命中分离，命中区补到 48dp」）。
-            androidx.compose.material3.IconButton(
+            IconButton(
                 onClick = {
                     searchActive = !searchActive
                     if (searchActive) {
-                        // 检索前向上扩页一页（iOS 同语义）：store 拉更早行后
-                        // rebuildMessages → MessagesReplaced 事件 → VM messages 更新
                         scope.launch {
                             runCatching { surface.conversation.loadOlder(sessionId) }
                         }
@@ -837,10 +873,10 @@ fun ChatScreen(
                     }
                 },
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .testTag("05-act-search"),
             ) {
-                androidx.compose.material3.Icon(
+                Icon(
                     imageVector = if (searchActive) {
                         Icons.Outlined.Close
                     } else {
@@ -848,24 +884,25 @@ fun ChatScreen(
                     },
                     contentDescription = stringResource(R.string.chat_search_placeholder),
                     tint = BiuZText,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
-            // ⋯ 溢出菜单（常驻：项目行是条件渲染，无项目名时仍需入口；D21 对齐
-            // iOS :570-615 菜单项。R4 补齐：文件/统一搜索（iOS :577-589）/标记未读
-            // （iOS :604-609）——全菜单顺序与 iOS 一致：更改/文件/统一搜索/执行输出/
-            // 白板（Android 菜单承载 iOS 独立按钮）/重命名/标记未读/归档）
-            androidx.compose.foundation.layout.Box {
-                Text(
-                    text = "⋯",
-                    fontSize = 16.sp,
-                    color = BiuZText3,
+            Box {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
                         .clickable { overflowOpen = true }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                         .testTag("05-chat-overflow"),
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreHoriz,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 androidx.compose.material3.DropdownMenu(
                     expanded = overflowOpen,
                     onDismissRequest = { overflowOpen = false },
@@ -946,10 +983,18 @@ fun ChatScreen(
                 }
             }
         }
-        androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
+        HorizontalDivider(color = BiuZBorder)
+        if (currentConversation?.isRunning == true) {
+            LinearProgressIndicator(
+                color = BiuZBlue,
+                trackColor = BiuZBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+            )
+        }
 
-        // D21 本地检索行（iOS messageSearchBar :671-693 同构：字段 + 命中数；
-        // 非空查询时消息流切换为命中过滤视图，清空恢复全列表）
+        // D21 本地检索行（Capsule）
         if (searchActive) {
             val trimmedQuery = searchQuery.trim()
             val hitCount = remember(messages, trimmedQuery) {
@@ -965,12 +1010,18 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs)
-                    .clip(BiuZRadius.small)
+                    .clip(RoundedCornerShape(999.dp))
                     .background(BiuZBgInput)
-                    .padding(horizontal = BiuZSpacing.sm),
+                    .padding(horizontal = BiuZSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(15.dp),
+                )
                 BasicTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -1002,34 +1053,44 @@ fun ChatScreen(
                     modifier = Modifier.testTag("05-search-hit-count"),
                 )
                 if (trimmedQuery.isNotEmpty() && turnUnits.isNotEmpty()) {
-                    Text(
-                        text = "▲",
-                        fontSize = 12.sp,
-                        color = BiuZText2,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(BiuZRadius.small)
                             .clickable {
                                 val prev = (clampedIdx - 1 + turnUnits.size) % turnUnits.size
                                 searchCursor = prev
                                 scope.launch { listState.animateScrollToItem(headerOffset + prev) }
                             }
-                            .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
                             .testTag("05-search-prev"),
-                    )
-                    Text(
-                        text = "▼",
-                        fontSize = 12.sp,
-                        color = BiuZText2,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowUp,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                             .clip(BiuZRadius.small)
                             .clickable {
                                 val next = (clampedIdx + 1) % turnUnits.size
                                 searchCursor = next
                                 scope.launch { listState.animateScrollToItem(headerOffset + next) }
                             }
-                            .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs)
                             .testTag("05-search-next"),
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1046,28 +1107,7 @@ fun ChatScreen(
             )
         }
 
-        // MARK: 项目行（web 第二行：📁 项目名 ⋯ ⤡；无项目整行不渲染。G6 待办胶囊
-        // 已上移顶栏行尾簇——iOS header 同位，项目行只承载项目名）
-        currentConversation?.projectName?.takeIf { it.isNotBlank() }?.let { projectName ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.tiny),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(text = "📁", fontSize = 14.sp)
-                Text(
-                    text = projectName,
-                    fontSize = 14.sp,
-                    color = BiuZText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            androidx.compose.material3.HorizontalDivider(color = BiuZBorder)
-        }
+        // 顶栏已呈现项目名上下文，省略重复的 📁 子栏（iOS ChatView 同构）
 
         // MARK: 聊天页顶会话迷你轨道（G-007；行自带 workflowActivity 活 run 投影——
         // 只画运行中，全部收尾的会话不渲染轨道）
@@ -1518,34 +1558,38 @@ fun ChatScreen(
             }
         }
 
-        // G9 回底浮动钮（非跟随态显示——活尾跟随判定的恢复入口；iOS back-to-bottom 同位）
+        // G9 回底圆形按钮（iOS 44pt 圆形回底同位）
         if (!followingTail && turnUnits.isNotEmpty()) {
-            androidx.compose.material3.ExtendedFloatingActionButton(
-                onClick = {
-                    followingTail = true
-                    scope.launch {
-                        listState.animateScrollToBottomAligned()
-                    }
-                },
-                containerColor = cn.biuz.android.app.ui.theme.BiuZBgCard,
-                contentColor = cn.biuz.android.app.ui.theme.BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(BiuZSpacing.md)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(BiuZBgCard)
+                    .border(1.dp, BiuZBorderStrong, CircleShape)
+                    .clickable {
+                        followingTail = true
+                        scope.launch {
+                            listState.animateScrollToBottomAligned()
+                        }
+                    }
                     .testTag("05-act-back-to-bottom"),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
-                ) {
-                    if (currentConversation?.isRunning == true) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = BiuZAccent,
-                        )
-                    }
-                    Text("↓ 回到底部", fontSize = 13.sp)
+                if (currentConversation?.isRunning == true) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = BiuZAccent,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.ArrowDownward,
+                        contentDescription = "回到底部",
+                        tint = BiuZText,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }
@@ -1667,16 +1711,20 @@ fun ChatScreen(
             }
         }
 
-        // MARK: composer
+        // MARK: composer（iOS 同构：平涂底 + 顶部 hairline 分隔）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                .background(BiuZBgCard)
-                .padding(horizontal = BiuZSpacing.lg)
-                .padding(top = BiuZSpacing.sm, bottom = BiuZSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                .background(BiuZTabbarBg),
         ) {
+            HorizontalDivider(thickness = 1.dp, color = BiuZBorder)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = BiuZSpacing.lg)
+                    .padding(top = BiuZSpacing.sm, bottom = BiuZSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
             // 发送失败持久错误行（U-6：不随 3s 消失；重试钮；拒因原文透传）
             // P-020 行级反馈失败原文（常驻错误行，禁静默）
             feedbackFailure?.let { text -> ComposerErrorRow(text = text) }
@@ -1768,7 +1816,7 @@ fun ChatScreen(
                     modifier = Modifier.testTag("05-attach-fail-hint"),
                 )
             }
-            // 协作模式 chip + 模型/思考复合胶囊（单行横向可滚，合并模型与思考省出横宽）
+            // 胶囊栏：[Mode] [Delivery] [Model | brain Thought] [@] [ContextMeter]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1781,6 +1829,15 @@ fun ChatScreen(
                         viewModel.openComposerPanel(
                             ChatViewModel.ComposerPanelKind.Collaboration,
                         ) {
+                            focusManager.clearFocus(force = true)
+                        }
+                    },
+                )
+                Spacer(Modifier.size(BiuZSpacing.sm))
+                ModeChip(
+                    label = deliveryModeLabel(deliveryMode),
+                    onClick = {
+                        viewModel.openComposerPanel(ChatViewModel.ComposerPanelKind.Delivery) {
                             focusManager.clearFocus(force = true)
                         }
                     },
@@ -1815,15 +1872,29 @@ fun ChatScreen(
                     },
                 )
                 Spacer(Modifier.size(BiuZSpacing.sm))
-                ModeChip(
-                    label = deliveryModeLabel(deliveryMode),
-                    onClick = {
-                        viewModel.openComposerPanel(ChatViewModel.ComposerPanelKind.Delivery) {
-                            focusManager.clearFocus(force = true)
-                        }
-                    },
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BiuZBgInput)
+                        .clickable { mentionPickerOpen = true }
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .testTag("05-chip-mention"),
+                ) {
+                    Text(
+                        text = "@",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = BiuZText2,
+                    )
+                }
                 contextUsage?.let { usage ->
+                    val ratio = (usage.percentText.removeSuffix("%").trim().toFloatOrNull()?.div(100f) ?: 0f)
+                        .coerceIn(0f, 1f)
+                    val meterColor = when {
+                        ratio >= 0.85f -> BiuZRed
+                        ratio >= 0.65f -> BiuZOrange
+                        else -> BiuZBlue
+                    }
                     Spacer(Modifier.size(BiuZSpacing.sm))
                     Row(
                         modifier = Modifier
@@ -1833,10 +1904,24 @@ fun ChatScreen(
                             .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
                             .testTag("05-composer-context"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(56.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(BiuZBorder),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(ratio)
+                                    .height(4.dp)
+                                    .background(meterColor),
+                            )
+                        }
                         Text(
-                            text = if (isCompacting) "压缩中…" else "上下文 ${usage.percentText}",
+                            text = if (isCompacting) "压缩中…" else usage.percentText,
                             fontSize = 11.sp,
                             color = BiuZText3,
                         )
@@ -2141,11 +2226,11 @@ fun ChatScreen(
                             .testTag("05-composer-stop"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "■",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BiuZOnSeal,
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = "停止",
+                            tint = BiuZOnSeal,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 } else {
@@ -2184,19 +2269,28 @@ fun ChatScreen(
                             .testTag("05-composer-send"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = if (sending) "…" else "↑",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when {
-                                !sendCanFire -> BiuZText3
-                                approvalCoPresent -> BiuZAccent
-                                else -> BiuZOnSeal
-                            },
-                        )
+                        if (sending) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = if (approvalCoPresent) BiuZAccent else BiuZOnSeal,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowUpward,
+                                contentDescription = "发送",
+                                tint = when {
+                                    !sendCanFire -> BiuZText3
+                                    approvalCoPresent -> BiuZAccent
+                                    else -> BiuZOnSeal
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
+        }
         }
     }
 
@@ -2296,12 +2390,18 @@ fun ChatScreen(
 
     askInNewSessionMessage?.let { quotedMessage ->
         ModalBottomSheet(
-            onDismissRequest = { askInNewSessionMessage = null },
+            onDismissRequest = {
+                askQuestionDraft = ""
+                askInNewSessionMessage = null
+            },
             containerColor = BiuZBgElevated,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = BiuZSpacing.lg)
                     .padding(bottom = BiuZSpacing.xl),
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
@@ -2349,7 +2449,10 @@ fun ChatScreen(
                 val canSubmit = askQuestionDraft.trim().isNotEmpty()
                 Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                     androidx.compose.material3.OutlinedButton(
-                        onClick = { askInNewSessionMessage = null },
+                        onClick = {
+                            askQuestionDraft = ""
+                            askInNewSessionMessage = null
+                        },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(stringResource(R.string.action_close), fontSize = 13.sp)
@@ -2357,11 +2460,14 @@ fun ChatScreen(
                     androidx.compose.material3.Button(
                         onClick = {
                             val question = askQuestionDraft.trim()
+                            askQuestionDraft = ""
                             askInNewSessionMessage = null
                             scope.launch {
                                 val newSid = viewModel.createSelectionSideSession(quotedMessage, question)
                                 if (newSid != null) {
                                     forkCreatedNotice = newSid
+                                } else {
+                                    menuActionError = "派生会话创建失败（桌面端版本或连接状态）"
                                 }
                             }
                         },
@@ -2412,7 +2518,7 @@ fun ChatScreen(
             },
             onPasteClipboard = {
                 attachSheetOpen = false
-                pasteClipboardInto(context, viewModel)
+                scope.launch { pasteClipboardInto(context, viewModel) }
             },
             onMentionFile = {
                 attachSheetOpen = false
@@ -2541,15 +2647,19 @@ private fun WorkflowArtifactSheet(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = stringResource(R.string.action_close),
-                    style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                    color = BiuZText2,
+                androidx.compose.foundation.layout.Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                         .clickable(onClick = onClose)
-                        .testTag("07-wf-artifact-close")
-                        .padding(BiuZSpacing.sm),
-                )
+                        .testTag("07-wf-artifact-close"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                        color = BiuZText2,
+                    )
+                }
             }
             when {
                 isLoading -> Row(
@@ -2722,34 +2832,39 @@ private fun attachmentExtensionForMime(mime: String): String? = when (mime.lower
     else -> null
 }
 
-fun pasteClipboardInto(context: android.content.Context, viewModel: ChatViewModel) {
+suspend fun pasteClipboardInto(context: android.content.Context, viewModel: ChatViewModel) {
     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
         as? android.content.ClipboardManager
     val clip = clipboard?.primaryClip
     if (clip != null && clip.itemCount > 0) {
-        val description = clip.getDescription()
+        val description = clip.description
         val item = clip.getItemAt(0)
+        val uri = item.uri
         val hasImage = description.filterMimeTypes("image/*").isNotEmpty() ||
-            (item.uri != null && runCatching {
-                context.contentResolver.getType(item.uri!!)?.startsWith("image/") == true
-            }.getOrDefault(false))
-        if (hasImage) {
-            val uri = item.uri
-            if (uri != null) {
+            (uri != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        val data = input.readBytes()
-                        if (data.isNotEmpty()) {
-                            val mime = description.getMimeType(0).takeIf { it != null && it != "*/*" }
-                                ?: "image/jpeg"
-                            val name = "IMG_paste_${System.currentTimeMillis()}." +
-                                (attachmentExtensionForMime(mime) ?: "jpg")
-                            viewModel.enqueueAttachment(name, mime, data)
-                            return
-                        }
-                    }
+                    context.contentResolver.getType(uri)?.startsWith("image/") == true
+                }.getOrDefault(false)
+            })
+        if (hasImage) {
+            if (uri != null) {
+                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    }.getOrNull()
+                }
+                if (loaded != null && loaded.isNotEmpty()) {
+                    val mime = description.getMimeType(0).takeIf { it != null && it != "*/*" }
+                        ?: "image/jpeg"
+                    val name = "IMG_paste_${System.currentTimeMillis()}." +
+                        (attachmentExtensionForMime(mime) ?: "jpg")
+                    viewModel.enqueueAttachment(name, mime, loaded)
+                    return
                 }
             }
+            // 图片 URI 无法读取时直接提示失败，不再跌落 coerceToText 把 content:// URI 粘进草稿
+            android.widget.Toast.makeText(context, "剪贴板图片读取失败", android.widget.Toast.LENGTH_SHORT).show()
+            return
         }
     }
     val text = clip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
@@ -3053,7 +3168,12 @@ private fun ModelThoughtCompositeChip(
                 maxLines = 1,
             )
             Spacer(Modifier.width(BiuZSpacing.xxs))
-            Text(text = "▾", fontSize = 10.sp, color = BiuZText3)
+            Icon(
+                imageVector = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(12.dp),
+            )
         }
         Box(
             modifier = Modifier
@@ -3069,6 +3189,13 @@ private fun ModelThoughtCompositeChip(
                 .testTag("05-chip-thought"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(
+                imageVector = Icons.Outlined.Psychology,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(BiuZSpacing.xxs))
             Text(
                 text = thoughtLabel,
                 style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
@@ -3076,17 +3203,19 @@ private fun ModelThoughtCompositeChip(
                 maxLines = 1,
             )
             Spacer(Modifier.width(BiuZSpacing.xxs))
-            Text(text = "▾", fontSize = 10.sp, color = BiuZText3)
+            Icon(
+                imageVector = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(12.dp),
+            )
         }
     }
 }
 
-/** 胶囊基形（iOS pill :3446-3465 复刻：26pt 高·11pt medium·text2·弱底实底无描边·
- * 8pt 水平内距·▾ 9pt——真机反馈 2026-11-26「输入面板排版太挤」：原 13sp+双 12dp
- * 内距+描边三枚胶囊溢出窄屏；视觉 26dp 小胶囊按 iOS 口径，命中面由整行可点承载）。 */
+/** 胶囊基形 */
 @Composable
 private fun Chip(label: String, onClick: () -> Unit) {
-    // 胶囊 = 报告 §4.4 第 2 类：按压实，**无触觉**（芯片按一下就震会把触觉降成噪音）
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -3103,7 +3232,12 @@ private fun Chip(label: String, onClick: () -> Unit) {
                 color = BiuZText2,
             )
             Spacer(Modifier.width(BiuZSpacing.xxs))
-            Text(text = "▾", fontSize = 10.sp, color = BiuZText3)
+            Icon(
+                imageVector = Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(12.dp),
+            )
         }
     }
 }
@@ -3695,6 +3829,9 @@ internal fun TodoListSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(max = 520.dp)
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = BiuZSpacing.lg)
             .padding(bottom = BiuZSpacing.lg)
             .testTag("05-todo-sheet"),
@@ -3826,8 +3963,8 @@ private fun TriggerCandidateRow(
 
 /** ＋ 附件来源（iOS AttachmentSourceSheet 同构三通道：拍照/照片与视频/文件——
  * 「上传不了」真机反馈 2026-11-26：原仅照片选择器单通道，文件类无法上传）。 */
-@Composable
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun AttachSourceSheet(
     onDismiss: () -> Unit,
     onCamera: () -> Unit,
@@ -3844,15 +3981,16 @@ private fun AttachSourceSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = BiuZSpacing.lg)
                 .padding(bottom = BiuZSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
             Text(
                 text = stringResource(R.string.attach_source_title),
-                style = TextStyle(fontSize = 11.sp),
+                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                 color = BiuZText3,
-                modifier = Modifier.padding(horizontal = BiuZSpacing.sm),
+                modifier = Modifier.padding(horizontal = BiuZSpacing.xs),
             )
             AttachSourceRow(
                 imageVector = Icons.Outlined.PhotoCamera,
@@ -3874,9 +4012,7 @@ private fun AttachSourceSheet(
                 label = stringResource(R.string.add_paste_clipboard),
                 onClick = onPasteClipboard,
             )
-            Spacer(Modifier.height(BiuZSpacing.xs))
-            androidx.compose.material3.HorizontalDivider(color = BiuZBorderStrong)
-            Spacer(Modifier.height(BiuZSpacing.xs))
+            HorizontalDivider(color = BiuZBorder)
             AttachSourceRow(
                 imageVector = Icons.Outlined.AlternateEmail,
                 label = stringResource(R.string.add_mention_file),
@@ -3887,6 +4023,23 @@ private fun AttachSourceSheet(
                 label = stringResource(R.string.add_last_input),
                 onClick = onLastInput,
             )
+            Spacer(Modifier.height(BiuZSpacing.xs))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(BiuZBgInput)
+                    .clickable(onClick = onDismiss),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = BiuZText2,
+                )
+            }
         }
     }
 }
@@ -3901,21 +4054,38 @@ private fun AttachSourceRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(BiuZRadius.medium)
+            .background(BiuZBgCard)
+            .border(1.dp, BiuZBorder, BiuZRadius.medium)
             .clickable(onClick = onClick)
-            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.md),
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.material3.Icon(
-            imageVector = imageVector,
-            contentDescription = null,
-            tint = BiuZText2,
-            modifier = Modifier.size(20.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(BiuZAccentDim),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = imageVector,
+                contentDescription = null,
+                tint = BiuZAccent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Spacer(Modifier.size(BiuZSpacing.md))
         Text(
             text = label,
             style = TextStyle(fontSize = 14.sp),
             color = BiuZText,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = BiuZText3,
+            modifier = Modifier.size(18.dp),
         )
     }
 }

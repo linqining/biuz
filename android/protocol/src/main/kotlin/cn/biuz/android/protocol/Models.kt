@@ -501,6 +501,7 @@ data class RemoteInteractionOption(
     val id: String,
     val label: String,
     val description: String? = null,
+    val kind: String? = null,
 )
 
 /**
@@ -586,6 +587,10 @@ data class RemotePendingInteraction(
     /** G23：是否插件安装卡（上游 pendingInteractionSchema.kind 第四枚举值 snapshot.ts:347） */
     val isPluginInstall: Boolean
         get() = kind == "pluginInstall"
+
+    /** 是否提问类（AskUserQuestion / MCP elicitation / 旧 userInput，与 iOS Models.swift:716 同构） */
+    val isUserInput: Boolean
+        get() = kind == "userInput" || kind == "elicitation" || kind == "question" || kind == "mcp_elicitation"
 
     /** G33：倒计时是否在场且可暂停（web TaskInteractionBadge.tsx:21-31——只有
      * userInput+autoResolution 才给进度与 snooze；permission 恒 false） */

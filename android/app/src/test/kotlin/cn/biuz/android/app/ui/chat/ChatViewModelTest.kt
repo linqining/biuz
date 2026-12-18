@@ -79,6 +79,8 @@ private class FakeConversationStore(
     val switchModelCalls = CopyOnWriteArrayList<Triple<String, String, String>>() // provider|model|thought
     val queueCalls = CopyOnWriteArrayList<Pair<String, String>>() // verb|argument
     val attachmentCalls = CopyOnWriteArrayList<String>() // begin|chunk:i|commit|abort
+    val goalCalls = CopyOnWriteArrayList<String>()
+    var goalAck: JSONValue? = JSONValue.Obj(mapOf("status" to JSONValue.Str("accepted")))
 
     override suspend fun conversations(): List<cn.biuz.android.protocol.Conversation> = emptyList()
 
@@ -207,6 +209,11 @@ private class FakeConversationStore(
     ): JSONValue? {
         snoozeCalls.add(interactionId)
         return snoozeAck
+    }
+
+    override suspend fun sendGoalCommand(conversationId: String, text: String): JSONValue? {
+        goalCalls.add(text)
+        return goalAck
     }
 
     // MARK: 模型面板面
@@ -710,11 +717,31 @@ class ChatViewModelTest {
             JSONValue.Obj(mapOf("optionId" to JSONValue.Str("allowAlways"))),
             permissionAnswer("allowAlways"),
         )
-        // 计划族 {action}（词表 accept|decline——store PLAN_ACTIONS 含 cancel 由「稍后处理」承载）
+        // 计划族（P1 对齐上游 interaction-broker.ts:58-59, 457-476）：
+        // 批准带 content.answer="approve" + answers["Review this implementation plan."]="approve"；
+        // 带修改意见驳回走 action="accept" + content.answer=反馈；纯驳回走 action="decline"。
+        val planAccept = planAnswer("accept") as JSONValue.Obj
+        assertEquals("accept", planAccept.fields["action"]?.stringValue)
+        val acceptContent = planAccept.fields["content"]?.objectValue
+        assertEquals("approve", acceptContent?.get("answer")?.stringValue)
+        assertEquals("approve", acceptContent?.get("answer_0")?.stringValue)
         assertEquals(
-            JSONValue.Obj(mapOf("action" to JSONValue.Str("accept"))),
-            planAnswer("accept"),
+            "approve",
+            acceptContent?.get("answers")?.objectValue?.get("Review this implementation plan.")?.stringValue,
         )
+        assertTrue(ChatViewModel.stampAnswerApproved(planAccept))
+
+        val planRejectWithFeedback = planAnswer("decline", feedback = "  补充异常处理  ") as JSONValue.Obj
+        assertEquals("accept", planRejectWithFeedback.fields["action"]?.stringValue)
+        assertEquals("补充异常处理", planRejectWithFeedback.fields["content"]?.objectValue?.get("answer")?.stringValue)
+        assertFalse(ChatViewModel.stampAnswerApproved(planRejectWithFeedback), "带修改意见驳回不盖批准印")
+
+        val planPlainDecline = planAnswer("decline", feedback = "  ") as JSONValue.Obj
+        assertEquals("decline", planPlainDecline.fields["action"]?.stringValue)
+        assertNull(planPlainDecline.fields["content"])
+        assertFalse(ChatViewModel.stampAnswerApproved(planPlainDecline))
+        assertFalse(ChatViewModel.stampAnswerApproved(permissionAnswer("deny")))
+        assertFalse(ChatViewModel.stampAnswerApproved(permissionAnswer("refine")))
         // 提问族：自由文本 {freeText} / 服务端选项点选 {optionId}
         assertEquals(
             JSONValue.Obj(mapOf("freeText" to JSONValue.Str("回答文本"))),
@@ -1196,33 +1223,47 @@ class ChatViewModelTest {
         )
 
     @Test
-    fun snoozeAcceptedRecordsCallMasksAfterDesktopReflowMiss() = runTest {
-        val interaction = permissionInteraction()
-        val store = FakeConversationStore(interactions = listOf(interaction))
+    fun snoozeAcceptedRecordsCallAndKeepsUserInputCardVisible() = runTest {
+        // P4：snoozeInteractionAutoResolution 仅暂停 5 分钟自动提交倒计时，绝不本地隐藏卡片
+        val userInput = RemotePendingInteraction(
+            id = "it-q-1",
+            kind = "userInput",
+            title = "选择方案",
+            autoResolutionState = "visibleCountdown",
+        )
+        val permission = permissionInteraction()
+        val store = FakeConversationStore(interactions = listOf(permission, userInput))
         store.readOnly = true
         store.snoozeAck = acceptedAck()
         val vm = ChatViewModel(conversationId = "sess-1", scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
         vm.attach(store)
         advanceUntilIdle()
-        assertEquals(listOf("it-1"), vm.pendingInteractions.value.map { it.id })
+        assertEquals(listOf("it-1", "it-q-1"), vm.pendingInteractions.value.map { it.id })
 
-        assertNull(vm.snoozeInteraction(interaction), "权威成功 = null")
-        assertEquals(listOf("it-1"), store.snoozeCalls)
+        // 权限卡不允许 snooze（不发命令、不隐藏卡片）
+        assertNull(vm.snoozeInteraction(permission))
+        assertTrue(store.snoozeCalls.isEmpty(), "权限卡不得调用 snoozeInteractionAutoResolution")
+
+        // 提问卡允许 snooze，权威成功后仍保留卡片等待用户提交或桌面撤卡
+        assertNull(vm.snoozeInteraction(userInput), "权威成功 = null")
+        assertEquals(listOf("it-q-1"), store.snoozeCalls)
         assertTrue(vm.snoozeHint.value is ChatViewModel.SnoozeHint.Accepted)
         assertFalse(vm.snoozeUnsupported.value)
-
-        // 桌面未撤卡（fake 投影恒在场）：1s 后本地遮罩兜底撤卡
-        advanceTimeBy(1_100)
+        advanceTimeBy(1_500)
         advanceUntilIdle()
-        assertEquals(emptyList(), vm.pendingInteractions.value.map { it.id })
+        assertEquals(listOf("it-1", "it-q-1"), vm.pendingInteractions.value.map { it.id }, "snooze 不得隐藏卡片")
     }
 
     @Test
-    fun snoozeUnknownRejectionDegradesToLocalClose() = runTest {
-        val interaction = permissionInteraction()
-        val store = FakeConversationStore(interactions = listOf(interaction))
+    fun snoozeUnknownRejectionMarksUnsupportedWithoutHidingCard() = runTest {
+        val userInput = RemotePendingInteraction(
+            id = "it-q-1",
+            kind = "userInput",
+            title = "选择方案",
+            autoResolutionState = "visibleCountdown",
+        )
+        val store = FakeConversationStore(interactions = listOf(userInput))
         store.readOnly = true
-        // 旧桌面端无 snooze 命令：reasonCode 含 unknown（iOS 宽容判定同源）
         store.snoozeAck = JSONValue.Obj(
             mapOf(
                 "status" to JSONValue.Str("rejected"),
@@ -1233,33 +1274,64 @@ class ChatViewModelTest {
         vm.attach(store)
         advanceUntilIdle()
 
-        // rejected + unknown 回执（旧桌面无 snooze 命令）→ 返回失败 + 置降级位
-        val failure = vm.snoozeInteraction(interaction)
+        val failure = vm.snoozeInteraction(userInput)
         assertTrue(failure is ChatViewModel.InteractionFailure.Rejected)
-        assertTrue(vm.snoozeUnsupported.value, "unknown 回执 → 按钮降级纯关闭")
-
-        // 降级路径「关闭」= 纯本地遮罩（不再发命令；snoozeCalls 不增长）
-        vm.dismissInteractionLocally(interaction)
-        advanceUntilIdle()
-        assertEquals(listOf("it-1"), store.snoozeCalls)
-        assertEquals(emptyList(), vm.pendingInteractions.value.map { it.id })
+        assertTrue(vm.snoozeUnsupported.value, "unknown 回执 → 标记不支持 snooze")
+        assertEquals(listOf("it-q-1"), vm.pendingInteractions.value.map { it.id }, "失败时卡片保持可见")
     }
 
     @Test
     fun snoozeUndeliveredKeepsCardAndSurfacesFailedHint() = runTest {
-        val interaction = permissionInteraction()
-        val store = FakeConversationStore(interactions = listOf(interaction))
+        val userInput = RemotePendingInteraction(
+            id = "it-q-1",
+            kind = "userInput",
+            title = "选择方案",
+            autoResolutionState = "visibleCountdown",
+        )
+        val store = FakeConversationStore(interactions = listOf(userInput))
         store.readOnly = true
         store.snoozeAck = null // 未送达
         val vm = ChatViewModel(conversationId = "sess-1", scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
         vm.attach(store)
         advanceUntilIdle()
 
-        assertEquals(ChatViewModel.InteractionFailure.Undelivered, vm.snoozeInteraction(interaction))
+        assertEquals(ChatViewModel.InteractionFailure.Undelivered, vm.snoozeInteraction(userInput))
         assertTrue(vm.snoozeHint.value is ChatViewModel.SnoozeHint.Failed)
-        // 未送达不落本地遮罩——卡片保留（写面禁假成功 §5-12）
-        assertEquals(listOf("it-1"), vm.pendingInteractions.value.map { it.id })
+        assertEquals(listOf("it-q-1"), vm.pendingInteractions.value.map { it.id })
         assertFalse(vm.snoozeUnsupported.value)
+    }
+
+    @Test
+    fun slashGoalDispatchesSendGoalCommandInsteadOfPlainSendText() = runTest {
+        // U3：/goal <目标> 必须派发 sendGoalCommand 并返回，不再跌落 performSend 当普通聊天文本发出
+        val store = FakeConversationStore()
+        val vm = ChatViewModel(conversationId = "sess-1", scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        vm.attach(store)
+        advanceUntilIdle()
+
+        vm.updateDraft("/goal 修复中继重连并补全单测")
+        val sent = vm.send()
+        assertTrue(sent)
+        assertEquals(listOf("修复中继重连并补全单测"), store.goalCalls)
+        assertTrue(store.sendCalls.isEmpty(), "/goal 不得跌落为普通 sendText")
+        assertTrue(vm.draft.value.isEmpty(), "下发成功后草稿应清空")
+    }
+
+    @Test
+    fun diagnosticsSanitizeMasksSensitiveSecrets() {
+        // S4：导出脱敏覆盖 token=/hash=/code=/jwt=/Bearer/Authorization
+        val raw = "GET /ws?token=sec123&hash=h999&code=c777&jwt=eyJabc Authorization: Bearer topsecret-jwt"
+        val cleaned = cn.biuz.android.app.ui.screen.sanitizeDiagnosticsText(raw)
+        assertFalse(cleaned.contains("sec123"))
+        assertFalse(cleaned.contains("h999"))
+        assertFalse(cleaned.contains("c777"))
+        assertFalse(cleaned.contains("eyJabc"))
+        assertFalse(cleaned.contains("topsecret-jwt"))
+        assertTrue(cleaned.contains("token=***"))
+        assertTrue(cleaned.contains("hash=***"))
+        assertTrue(cleaned.contains("code=***"))
+        assertTrue(cleaned.contains("jwt=***"))
+        assertTrue(cleaned.contains("Authorization: ***"))
     }
 }
 

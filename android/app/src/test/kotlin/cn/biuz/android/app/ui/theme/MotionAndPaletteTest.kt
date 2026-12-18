@@ -58,10 +58,9 @@ class MotionAndPaletteTest {
     }
 
     @Test
-    fun materialPrimaryMapsToSealNotInk() {
-        // 主 CTA = 朱磦（2026-11-24 裁决）。Material 的 primary 语义就是「主操作色」，
-        // 一旦有人把它改回 p.accent（墨），全仓 12 处 Material Button 会集体变回近黑按钮——
-        // 真机实测过：「全部批准」曾是一块 #17181A 实底。
+    fun materialPrimaryMapsToAccentWhileBrandSealIsDedicated() {
+        // 与 iOS Theme.swift .tint(T.accent) 对齐：Material primary 映射墨/纸中性强调（p.accent），
+        // 朱磦（BiuZSeal）仅显式用于品牌/扫码/登录/审批 CTA，避免全仓开关、进度条、按钮误染红。
         val theme = listOf(
             java.io.File("src/main/kotlin/cn/biuz/android/app/ui/theme/Theme.kt"),
             java.io.File("app/src/main/kotlin/cn/biuz/android/app/ui/theme/Theme.kt"),
@@ -73,17 +72,13 @@ class MotionAndPaletteTest {
         val src = theme.readText()
         assertEquals(
             2,
-            Regex("""primary = p\.seal,""").findAll(src).count(),
-            "深浅两档的 Material primary 都必须映射到 seal（朱磦）：\n$src".take(400),
-        )
-        assertTrue(
-            !src.contains("primary = p.accent"),
-            "primary 不得回退到 accent（墨）——主 CTA 会变近黑按钮",
+            Regex("""primary = p\.accent,""").findAll(src).count(),
+            "深浅两档的 Material primary 都必须映射到 accent（与 iOS .tint(T.accent) 对齐）：\n$src".take(400),
         )
         assertEquals(
             2,
-            Regex("""onPrimary = p\.onSeal,""").findAll(src).count(),
-            "onPrimary 必须成对映射到 onSeal（印面纸字）",
+            Regex("""onPrimary = p\.onAccent,""").findAll(src).count(),
+            "onPrimary 必须成对映射到 onAccent",
         )
     }
 }

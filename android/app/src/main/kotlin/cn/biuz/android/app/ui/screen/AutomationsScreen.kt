@@ -18,7 +18,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -119,27 +124,10 @@ fun AutomationsScreen(
 
     LaunchedEffect(connected) { if (connected) reload() }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = stringResource(R.string.automation_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-        }
+    SettingsPageScaffold(
+        title = stringResource(R.string.automation_title),
+        onBack = onBack,
+    ) {
         HorizontalDivider(color = BiuZBorder)
 
         when {
@@ -213,11 +201,13 @@ private fun AutomationCardView(
                 .testTag("14-row-${record.id}"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "⏱",
-                fontSize = 14.sp,
-                color = if (record.enabled) BiuZAccent else BiuZText3,
-                modifier = Modifier.padding(end = BiuZSpacing.sm),
+            Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = null,
+                tint = if (record.enabled) BiuZAccent else BiuZText3,
+                modifier = Modifier
+                    .padding(end = BiuZSpacing.sm)
+                    .size(16.dp),
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -258,11 +248,13 @@ private fun AutomationCardView(
                     .border(1.dp, BiuZBorder, RoundedCornerShape(999.dp))
                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs),
             )
-            Text(
-                text = if (expanded) "⌄" else "›",
-                fontSize = 13.sp,
-                color = BiuZText3,
-                modifier = Modifier.padding(start = BiuZSpacing.xs),
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier
+                    .padding(start = BiuZSpacing.xs)
+                    .size(16.dp),
             )
         }
         if (expanded) {

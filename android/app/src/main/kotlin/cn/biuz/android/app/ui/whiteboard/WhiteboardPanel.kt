@@ -2,6 +2,7 @@ package cn.biuz.android.app.ui.whiteboard
 
 import android.graphics.Bitmap
 import android.graphics.Paint
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,13 +13,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -46,6 +57,7 @@ import cn.biuz.android.app.ui.components.BiuzInlineNotice
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
@@ -78,11 +90,14 @@ fun WhiteboardPanel(
     var exportNotice by remember { mutableStateOf<String?>(null) }
     var exportIsError by remember { mutableStateOf(false) }
 
+    BackHandler(onBack = onClose)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BiuZBg)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .testTag("36-whiteboard-panel"),
     ) {
         // 头部：关闭 + 名称即改（web Input onBlur 即改同口径；空串忽略）
@@ -90,16 +105,21 @@ fun WhiteboardPanel(
             modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(BiuZRadius.small)
-                    .clickable { onClose() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            androidx.compose.material3.OutlinedTextField(
+                    .clickable { onClose() },
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "关闭",
+                    tint = BiuZText,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            BasicTextField(
                 value = board.name,
                 onValueChange = { newName -> apply { WhiteboardMutations.rename(it, newName) } },
                 singleLine = true,
@@ -108,7 +128,12 @@ fun WhiteboardPanel(
                     fontWeight = FontWeight.SemiBold,
                     color = BiuZText,
                 ),
-                modifier = Modifier.weight(1f).testTag("36-name-field"),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(BiuZRadius.medium)
+                    .background(BiuZBgInput)
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                    .testTag("36-name-field"),
             )
             val addedText = stringResource(R.string.whiteboard_added_to_chat)
             val addFailedText = stringResource(R.string.whiteboard_add_failed)
@@ -202,30 +227,39 @@ fun WhiteboardPanel(
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
             ToolButton(
-                glyph = "✏️",
+                icon = Icons.Outlined.Draw,
+                contentDescription = "画笔",
                 selected = tool == WhiteboardTool.pen,
                 tag = "36-tool-pen",
             ) { tool = WhiteboardTool.pen }
             ToolButton(
-                glyph = "🧽",
+                icon = Icons.AutoMirrored.Outlined.Backspace,
+                contentDescription = "橡皮",
                 selected = tool == WhiteboardTool.eraser,
                 tag = "36-tool-eraser",
             ) { tool = WhiteboardTool.eraser }
             Spacer0()
             WhiteboardDocument.SWATCHES.forEach { swatch ->
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(22.dp)
+                        .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(android.graphics.Color.parseColor(swatch)))
-                        .border(
-                            if (color == swatch) 2.dp else 1.dp,
-                            if (color == swatch) BiuZAccent else BiuZBorder,
-                            RoundedCornerShape(999.dp),
-                        )
                         .clickable { color = swatch }
                         .testTag("36-swatch-$swatch"),
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(android.graphics.Color.parseColor(swatch)))
+                            .border(
+                                if (color == swatch) 2.dp else 1.dp,
+                                if (color == swatch) BiuZAccent else BiuZBorder,
+                                RoundedCornerShape(999.dp),
+                            ),
+                    )
+                }
             }
         }
         Row(
@@ -258,42 +292,91 @@ fun WhiteboardPanel(
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            ActionText("↺", board.canUndo, "36-act-undo") { apply { WhiteboardMutations.undo(it) } }
-            ActionText("↻", board.canRedo, "36-act-redo") { apply { WhiteboardMutations.redo(it) } }
+            ActionIconButton(Icons.AutoMirrored.Filled.Undo, "撤销", board.canUndo, "36-act-undo") {
+                apply { WhiteboardMutations.undo(it) }
+            }
+            ActionIconButton(Icons.AutoMirrored.Filled.Redo, "重做", board.canRedo, "36-act-redo") {
+                apply { WhiteboardMutations.redo(it) }
+            }
             ActionText(stringResource(R.string.whiteboard_clear), true, "36-act-clear") { apply { WhiteboardMutations.clear(it) } }
         }
     }
 }
 
 @Composable
-private fun ToolButton(glyph: String, selected: Boolean, tag: String, onClick: () -> Unit) {
-    Text(
-        text = glyph,
-        fontSize = 16.sp,
+private fun ToolButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
             .clip(BiuZRadius.small)
             .background(if (selected) BiuZBgCard else Color.Transparent)
             .border(1.dp, if (selected) BiuZAccent else BiuZBorder, BiuZRadius.small)
             .clickable { onClick() }
             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
             .testTag(tag),
-    )
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (selected) BiuZAccent else BiuZText3,
+            modifier = Modifier.size(18.dp),
+        )
+    }
 }
 
 @Composable
-private fun ActionText(label: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
-    Text(
-        text = label,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Medium,
-        color = if (enabled) BiuZText else BiuZText3,
+private fun ActionIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
             .clip(BiuZRadius.small)
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
             .testTag(tag),
-    )
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) BiuZText else BiuZText3,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun ActionText(label: String, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
+            .clip(BiuZRadius.small)
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
+            .testTag(tag),
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) BiuZText else BiuZText3,
+        )
+    }
 }
 
 @Composable

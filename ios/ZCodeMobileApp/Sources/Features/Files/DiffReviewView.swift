@@ -377,7 +377,8 @@ struct DiffLineRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, T.sp2)
-        .frame(height: line.kind == .hunk ? 24 : 21)
+        .padding(.vertical, 2)
+        .frame(minHeight: (line.kind == .hunk ? 24 : 21) * UiFontSize.multiplier)
         .background(colors.bg)
         .accessibilityIdentifier("\(screenPrefix)-diffrow-\(line.kind.rawValue)-\(indexInKind)")
     }

@@ -289,7 +289,9 @@ class RelayFrameAssembler {
         pending[fragment.messageSeq] = item
 
         if (item.received != fragment.fragmentCount) {
-            return AcceptResult.Incomplete(ackMessageSeq = fragment.messageSeq)
+            // 上游 webRemoteControlAcknowledgedRelayProtocol.ts:285-288：
+            // 分片未齐绝不提前回 ACK（提前回 ACK 会撞桌面端 futureAck 直接炸桥或过早释放重放缓冲）
+            return AcceptResult.Incomplete(ackMessageSeq = null)
         }
         pending.remove(fragment.messageSeq)
         // Swift reserveCapacity(messageBytes) 为容量预配，无语义，Kotlin 省略（V4Wire 同口径）
@@ -309,9 +311,10 @@ class RelayFrameAssembler {
         return AcceptResult.Completed(bytes, messageSeq = fragment.messageSeq)
     }
 
-    /** 重置在途装配（Swift 原文不清 highestCompletedMessageSeq，同口径保留）（:243-245）。 */
+    /** 重置在途装配并归零水线（切区/新桥后服务端 messageSeq 从 1 起重新编号）。 */
     fun reset() {
         pending.clear()
+        highestCompletedMessageSeq = 0
     }
 
     /** TimeInterval（秒）→ 毫秒（assemblyTimeoutSeconds=30.0 → 30_000ms，整值无损）。 */

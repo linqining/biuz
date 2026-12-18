@@ -40,7 +40,7 @@ final class ReadOnlyGateTests: XCTestCase {
         let envelope = Self.envelope(type: "createSession", firstInput: nil)
         let verdict = ReadOnlyGate.inspect(channel: "zcode-agent", command: "sendConversationCommandV4", arg: envelope)
         XCTAssertFalse(verdict.isBlocked, "createSession 无 firstInput（draft）应放行")
-        XCTAssertEqual(verdict.classification, .command)
+        XCTAssertEqual(verdict.classification, .session)
     }
 
     func testConversationFileRewindBlocked() {
@@ -89,16 +89,23 @@ final class ReadOnlyGateTests: XCTestCase {
     }
 
     func testGitCheckpointCreateRestoreAllowed() {
-        // P3-11 检查点（2026-10-06 前置裁决）：创建/恢复与 web 对齐桌面
-        // 代执行（gitCheckpointService 四方法词表，立项报告 §8.1:579，gitCheckpoint.ts:14-17）；
-        // 移动端恢复入口硬要求 destructive 确认弹层。deleteCheckpoint 无 UI 入口维持拦截。
-        for command in ["diffCheckpoints", "createCheckpoint", "restoreBetweenCheckpoints"] {
+        // 2026-12-18 边界裁决：restoreBetweenCheckpoints 直接覆盖工作区文件，收紧为拦截；
+        // diffCheckpoints/createCheckpoint 放行；deleteCheckpoint 维持拦截。
+        for command in ["diffCheckpoints", "createCheckpoint"] {
             let verdict = ReadOnlyGate.inspect(channel: "git-checkpoint", command: command, arg: .undefined)
-            XCTAssertFalse(verdict.isBlocked, "git-checkpoint.\(command) 应放行（桌面代执行）")
+            XCTAssertFalse(verdict.isBlocked, "git-checkpoint.\(command) 应放行")
         }
-        let deleteVerdict = ReadOnlyGate.inspect(
-            channel: "git-checkpoint", command: "deleteCheckpoint", arg: .undefined)
-        XCTAssertTrue(deleteVerdict.isBlocked, "git-checkpoint.deleteCheckpoint 无 UI 入口应拦截")
+        for command in ["deleteCheckpoint", "restoreBetweenCheckpoints"] {
+            let verdict = ReadOnlyGate.inspect(
+                channel: "git-checkpoint", command: command, arg: .undefined)
+            XCTAssertTrue(verdict.isBlocked, "git-checkpoint.\(command) 属直写工作区/危险操作应拦截")
+        }
+        // setting.saveUserInstructions 直写 ~/.zcode/AGENTS.md → 拦截
+        let saveInst = ReadOnlyGate.inspect(channel: "setting", command: "saveUserInstructions", arg: .undefined)
+        XCTAssertTrue(saveInst.isBlocked, "setting.saveUserInstructions 直写宿主机文件应拦截")
+        // mcp-sync.listWorkspaceMcpServerStatuses 为只读查询 → 放行
+        let mcpList = ReadOnlyGate.inspect(channel: "mcp-sync", command: "listWorkspaceMcpServerStatuses", arg: .undefined)
+        XCTAssertFalse(mcpList.isBlocked, "mcp-sync.listWorkspaceMcpServerStatuses 只读查询应放行")
     }
 
     func testFileChannelDenyByDefaultWithReadWhitelist() {

@@ -149,17 +149,10 @@ object ReadOnlyGate {
      */
     private val channelDirectWriteCommands: Map<String, Set<String>> = mapOf(
         "terminal" to setOf("create", "write", "resize", "dispose"),
-        // setting.update 放行（P3-11 桌面设置同步：桌面代执行写，移动端「桌面设置」
-        // 页修改入口，UI 带 confirmationDialog 确认后下发；与 git 写族同分类）。
-        // updateDataBaseDir（桌面数据库目录迁移写）不属远控面，维持拦截。
-        "setting" to setOf("updateDataBaseDir"),
-        // settingService：盘点报告 :54 记 `settingService.get/update`，gate 历史词表
-        // 只有 `setting` 频道——真实频道名未取证（本轮桌面端不在线），客户端 get/update
-        // 按两候选频道依次尝试（DesktopSettingsPage.settingCall）。本频道此前完全走
-        // default 放行（「写面静默绕过拦截面」），现按同裁决补词表：
-        // update 放行（同 setting.update）；updateDataBaseDir 维持拦截（宽容补拦，
-        // 该命令在 settingService 频道是否存在未取证，拦截面从严）。
-        "settingService" to setOf("updateDataBaseDir"),
+        // setting.update 放行（桌面设置同步）；updateDataBaseDir（目录迁移）与
+        // saveUserInstructions（直写 ~/.zcode/AGENTS.md，2026-12-18 边界裁决）维持拦截。
+        "setting" to setOf("updateDataBaseDir", "saveUserInstructions"),
+        "settingService" to setOf("updateDataBaseDir", "saveUserInstructions"),
         "onboarding-record" to setOf(
             "appendRecord", "dismissOnboarding", "claimAnonymousRecord",
             "syncSettingsFromRecord", "updateRecordPreferences", "clearRecords",
@@ -168,11 +161,9 @@ object ReadOnlyGate {
             "copyClaudeAgentsFileToZcodeAgentsFile", "importSelected",
             "markFirstRunPromptHandled",
         ),
-        // P3-11 放行（2026-10-06 前置裁决）：createCheckpoint/
-        // restoreBetweenCheckpoints 与 web 对齐桌面代执行（gitCheckpointService 四方法
-        // 词表见立项报告 §8.1，gitCheckpoint.ts:14-17）；移动端恢复入口硬要求
-        // destructive 确认弹层。deleteCheckpoint 无 UI 入口，维持拦截。
-        "git-checkpoint" to setOf("deleteCheckpoint"),
+        // 2026-12-18 边界裁决：restoreBetweenCheckpoints 直接覆盖工作区文件（与 applyFileRewind
+        // 等价）收紧为拦截；deleteCheckpoint 维持拦截。
+        "git-checkpoint" to setOf("deleteCheckpoint", "restoreBetweenCheckpoints"),
         "credential" to setOf("save", "delete"),
         "oauth" to setOf(
             "startOAuth", "startOAuthWithPolling", "handleCallback", "refreshToken",
@@ -205,7 +196,9 @@ object ReadOnlyGate {
         ),
         "skills" to setOf("setEnabled", "copyToCommon", "removeFromCommon", "deleteSkill"),
         "skill-sync" to setOf("importSkillsArchive"),
-        "mcp-sync" to setOf("listWorkspaceMcpServerStatuses", "saveMcpToUserDirectory", "importMcpServers"),
+        // 2026-12-18 边界裁决：listWorkspaceMcpServerStatuses 为上游手机白名单放行的只读查询，
+        // 移出黑名单；saveMcpToUserDirectory / importMcpServers 写面维持拦截。
+        "mcp-sync" to setOf("saveMcpToUserDirectory", "importMcpServers"),
         "plugin-sync" to setOf("importPluginsArchive", "importMarketplaceSourceArchive"),
         "plugins" to setOf(
             "addMarketplace", "removeMarketplace", "updateMarketplace",
@@ -335,15 +328,13 @@ object ReadOnlyGate {
                 classification = V4CommandClassification.directWrite,
                 reason = "sendConversationCommandV4→$type（文件回退直写）")
         }
-        if (type in firstInputDependentTypes &&
-            payload?.objectValue?.get("firstInput") != null
-        ) {
+        if (type in firstInputDependentTypes) {
+            val hasFirstInput = payload?.objectValue?.get("firstInput") != null
             return Verdict(
-                classification = V4CommandClassification.command,
-                reason = null) // createSession+firstInput：首条指令随建会话下发，桌面开跑
+                classification = if (hasFirstInput) V4CommandClassification.command else V4CommandClassification.session,
+                reason = null) // 带 firstInput=command；无 firstInput=空 draft 会话（session）
         }
-        // sendText/stop/resolveInteraction/队列/compact/goal 等全部 command 放行；
-        // 无 firstInput 的 createSession（draft）保留 session 语义。
+        // sendText/stop/resolveInteraction/队列/compact/goal 等全部 command 放行。
         return Verdict(classification = V4CommandClassification.command, reason = null)
     }
 }

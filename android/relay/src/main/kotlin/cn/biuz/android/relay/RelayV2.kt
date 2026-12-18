@@ -84,13 +84,25 @@ object RelayV2 {
         httpClient: OkHttpClient = defaultHttpClient(),
     ): String {
         val base = if (httpOrigin.endsWith("/")) httpOrigin.dropLast(1) else httpOrigin
+        val targetHost = runCatching { java.net.URI(base).host }.getOrNull().orEmpty()
+        if (!cn.biuz.android.protocol.ConnectURLParser.isTrustedRelayHost(targetHost)) {
+            throw RelayTokenException.RequestFailed("中继 token 端点不受信任：$targetHost")
+        }
+        val noRedirectClient = if (httpClient.followRedirects || httpClient.followSslRedirects) {
+            httpClient.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        } else {
+            httpClient
+        }
         val request = Request.Builder()
             .url("$base/api/v1/remote/token")
             .header("Authorization", "Bearer $jwt")
             .post("""{"role":"terminal"}""".toRequestBody("application/json".toMediaType()))
             .build()
         val (body, status) = try {
-            httpClient.newCall(request).execute().use { response ->
+            noRedirectClient.newCall(request).execute().use { response ->
                 response.body?.string() to response.code
             }
         } catch (err: Exception) {
@@ -109,6 +121,8 @@ object RelayV2 {
     fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private fun percentEncode(value: String): String =

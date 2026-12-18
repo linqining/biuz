@@ -414,10 +414,12 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             await self.ensureForeignSessionsIndexSubscriptions()
         }
         let list = sortedConversations()
-        // 诊断：会话清单（完整 id+标题前缀）转储，供 -ZCodeOpenConversationId 取 id
-        let dump = list.prefix(12).map { "\($0.id)=\($0.title.prefix(16))" }
-            .joined(separator: " | ")
-        UserDefaults.standard.set("total=\(list.count) · " + dump, forKey: "diag.sessions")
+        // 诊断：仅在显式开启 diag.wf.mode 时落盘会话清单，避免生产环境把私密标题写进 UserDefaults
+        if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
+            let dump = list.prefix(12).map { "\($0.id)=\($0.title.prefix(16))" }
+                .joined(separator: " | ")
+            UserDefaults.standard.set("total=\(list.count) · " + dump, forKey: "diag.sessions")
+        }
         return list
     }
 
@@ -520,6 +522,23 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     /// 单测纯缓存读（messages(in:) 会触发订阅/兜底拉取副作用——单测无连接面）。
     func currentMessagesForTest(_ conversationID: String) -> [ChatMessage] {
         messages[conversationID] ?? []
+    }
+
+    /// 单测测试辅助：预置订阅集合（用于验证 touchLRU 全在订时不死循环）。
+    func markSubscribedForTest(_ ids: [String]) {
+        for id in ids {
+            conversationSubscriptions[id] = EventSubscription(onCancel: {})
+        }
+    }
+
+    /// 单测测试辅助：标记会话正等待 forceFullResync 权威快照，用于验证 M2 旁路。
+    func markFullResyncPendingForTest(_ conversationID: String) {
+        fullResyncSnapshotsPending.insert(conversationID)
+    }
+
+    /// 单测测试辅助：读取当前水位 seq。
+    func watermarkSeqForTest(_ conversationID: String) -> Int? {
+        conversationWatermarks[conversationID]?.seq
     }
 
     // MARK: workspace 事件推送（置顶/归档/增删任务的即时到达路径）

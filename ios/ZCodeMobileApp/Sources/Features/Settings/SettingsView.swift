@@ -9,6 +9,16 @@ struct SettingsView: View {
     /// 模态呈现时的关闭回调（未配对连接根页的齿轮 sheet）。tab 根页传 nil——
     /// 底栏在场时不需要左上角返回（2026-11-25 用户报「点击返回会话很丑」）。
     var onClose: (() -> Void)? = nil
+    /// 模态呈现时接管子页路由压栈（nil = Tab 内常规走 `router.pushSettings`）
+    var onNavigate: ((SettingsRoute) -> Void)? = nil
+
+    private func navigateTo(_ route: SettingsRoute) {
+        if let onNavigate {
+            onNavigate(route)
+        } else {
+            router.pushSettings(route)
+        }
+    }
 
     /// 关于区 · 桌面宿主信息（system.info 只读投影：platform + homedir；连接态拉取，
     /// 断开/未连接不渲染；读取失败如实呈「未获取」——联调排障省口头确认）
@@ -65,9 +75,8 @@ struct SettingsView: View {
             .padding(.top, T.sp2)
             // 关于区宿主信息随连接态重拉（连接成功/断开均刷新呈现）
             .task(id: session.isConnected) { await loadDesktopHostInfo() }
-            // 底部缓冲：滚动到底时最后内容（页脚/品牌行）不被浮层 TabBar 遮挡
-            // （TabBar 内容高 53pt + 底部安全区 ≈ 100pt；第 1 轮走查实测页脚被遮 37pt）
-            .padding(.bottom, 72)
+            // 底部呼吸缓冲：TabBar 已由 RootView.safeAreaInset 避让，模态页无底栏，保留 sp4 即可
+            .padding(.bottom, T.sp4)
         }
         .scrollIndicators(.hidden)
         .background(T.bg)
@@ -118,7 +127,7 @@ struct SettingsView: View {
             }
             VStack(spacing: 0) {
                 Button {
-                    router.pushSettings(.devices)
+                    navigateTo(.devices)
                 } label: {
                     sessionRow(
                         icon: "laptopcomputer.and.iphone",
@@ -133,7 +142,7 @@ struct SettingsView: View {
                 // 普通用户的电脑入口是上面的「设备与配对」）
                 if settings.effectiveDeveloperMode, let server {
                     Button {
-                        router.pushSettings(.serverDetail)
+                        navigateTo(.serverDetail)
                     } label: {
                         sessionRow(
                             icon: "laptopcomputer.and.iphone",
@@ -151,6 +160,7 @@ struct SettingsView: View {
                     // Keychain 字样）收进开发者模式——令牌更新主路径 = 重新扫码
                     if settings.effectiveDeveloperMode {
                         Button {
+                            onClose?()
                             session.requestConnectFlow(editTokenOnly: true)
                         } label: {
                             sessionRow(
@@ -167,7 +177,7 @@ struct SettingsView: View {
                     }
                 }
                 Button {
-                    router.pushSettings(.serverAccount)
+                    navigateTo(.serverAccount)
                 } label: {
                     sessionRow(
                         icon: "person",
@@ -181,6 +191,7 @@ struct SettingsView: View {
                 .accessibilityIdentifier("l4-row-account")
                 Divider().overlay(T.border)
                 Button {
+                    onClose?()
                     session.requestConnectFlow(editTokenOnly: false)
                 } label: {
                     sessionRow(
@@ -194,6 +205,7 @@ struct SettingsView: View {
             }
             .background(T.bgCard)
             .clipShape(RoundedRectangle(cornerRadius: T.rL))
+            .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
         }
     }
 
@@ -318,15 +330,18 @@ struct SettingsView: View {
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
-                    HStack(spacing: 4) {
-                        Image(systemName: "bolt.fill").font(.system(size: 9))
-                        Text("Coding Plan").font(T.font(11, .semibold))
+                    if session.oauthUserInfo != nil {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill").font(.system(size: 9))
+                            Text("Coding Plan").font(T.font(11, .semibold))
+                        }
+                        .foregroundColor(T.onAccent)
+                        .padding(.horizontal, T.sp2)
+                        .padding(.vertical, 2)
+                        .frame(minHeight: 18)
+                        .background(T.accent)
+                        .clipShape(Capsule())
                     }
-                    .foregroundColor(T.onAccent)
-                    .padding(.horizontal, T.sp2)
-                    .frame(height: 18)
-                    .background(T.accent)
-                    .clipShape(Capsule())
                 }
                 Spacer()
             }
@@ -623,10 +638,11 @@ struct SettingsView: View {
             }
             .background(T.bgCard)
             .clipShape(RoundedRectangle(cornerRadius: T.rL))
-            // 卡面与纸底同值（T.bg == T.bgCard），层次靠 12% 墨描边（Android SettingsGroup 同规）
+            .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
+            // 卡面与纸底同值（T.bg == T.bgCard），层次靠 1pt 墨描边
             .overlay(
                 RoundedRectangle(cornerRadius: T.rL)
-                    .stroke(T.border, lineWidth: 0.5)
+                    .stroke(T.border, lineWidth: 1)
             )
         }
     }
@@ -635,7 +651,7 @@ struct SettingsView: View {
                         subtitle: String?, value: String?, badge: String? = nil,
                         identifier: String) -> some View {
         Button {
-            router.pushSettings(route)
+            navigateTo(route)
         } label: {
             rowContent(icon: icon, title: title, subtitle: subtitle) {
                 if let badge {
@@ -735,6 +751,7 @@ struct SettingsView: View {
             } else {
                 Image(systemName: "circle.grid.2x2")
                     .onAppear {
+                        guard UserDefaults.standard.string(forKey: "diag.wf.mode") != nil else { return }
                         var seen = UserDefaults.standard.stringArray(forKey: "diag.settings.badIcons") ?? []
                         if !seen.contains(icon) {
                             seen.append(icon)

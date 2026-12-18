@@ -970,16 +970,28 @@ class AppSession(
      */
     suspend fun probeAndRecoverIfNeeded(timeoutMs: Long = 5_000): Boolean {
         if (_mode.value !is Mode.Connected) return false
-        val fields = LinkedHashMap<String, JSONValue>()
-        fields["limit"] = JSONValue.Int(1)
         return try {
-            connection.call(
-                "zcode-agent",
-                "listSessions",
-                RPCValue.json(JSONValue.Obj(fields)),
-                timeout = timeoutMs.milliseconds,
-            )
+            val ws = connection.workspace
+            if (ws != null && ws.path.isNotEmpty()) {
+                val fields = LinkedHashMap<String, JSONValue>()
+                fields["workspacePath"] = JSONValue.Str(ws.path)
+                ws.workspaceIdentity?.takeIf { it.isNotEmpty() }?.let {
+                    fields["workspaceIdentity"] = JSONValue.Str(it)
+                }
+                fields["runtimePolicy"] = JSONValue.Str("existing-only")
+                fields["limit"] = JSONValue.Int(1)
+                connection.call(
+                    "zcode-agent",
+                    "listSessions",
+                    RPCValue.json(JSONValue.Obj(fields)),
+                    timeout = timeoutMs.milliseconds,
+                )
+            } else {
+                connection.call("system", "info", RPCValue.Undefined, timeout = timeoutMs.milliseconds)
+            }
             true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
             // 超时/传输错误 = 死连接（也可能桌面真慢）：一律重连——重连幂等，
             // 而「以为连着其实没连」是用户可见卡死

@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,12 +33,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material.icons.outlined.PermMedia
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -76,7 +97,9 @@ import cn.biuz.android.app.ui.chat.StagedNewAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
+import cn.biuz.android.app.ui.components.BiuzSearchField
 import cn.biuz.android.app.ui.chat.ChatViewModel
 import cn.biuz.android.app.ui.chat.ModelOptionSection
 import cn.biuz.android.app.ui.chat.ModelRefetchRow
@@ -129,17 +152,10 @@ private enum class SourceFilter(val raw: String) { ALL("all"), MAC("mac") }
 /** 来源过滤持久化（iOS UserDefaults 同词面键）。 */
 private const val SOURCE_FILTER_PREFS = "biuz_list_prefs"
 private const val SOURCE_FILTER_KEY = "list.sourceFilter.v1"
+private const val VIEW_MODE_KEY = "list.viewMode.v1"
 
 /**
  * 会话列表投影的**进程内缓存**（跨 composable 重建存活）。
- *
- * 用户 2026-11-29「左右切换 tab 不应该重新加载会话（返回也是，不要出现重新加载会话），
- * 就算我切换 tab 也应该在后台更新」——tab 切换 / 详情返回会重建
- * `SessionsScreen`，`remember(epoch)` 全部复位 → `rows` 空 → 必闪一屏
- * 「正在同步会话」。`remember` 无法跨重建存活，只能用进程内单例兜住。
- *
- * 纪律：**只做展示层加速，不是数据源**——`LaunchedEffect` 仍以 store 投影为准并覆盖；
- * 缓存为空（冷启/换工作区后清空）时行为与旧版一致。iOS `ListProjectionCache` 同构。
  */
 object ConversationListCache {
     /** 上次会话列表投影 */
@@ -150,14 +166,41 @@ object ConversationListCache {
     @Volatile
     var epoch: Int = -1
 
+    @Volatile
+    var lastLoadedAtMs: Long = 0L
+
+    @Volatile
+    var taskGroups: cn.biuz.android.connection.TaskGroupStructure? = null
+
+    @Volatile
+    var taskGroupsEpoch: Int = -1
+
+    @Volatile
+    var collapsedProjects: Set<String> = emptySet()
+
+    @Volatile
+    var collapsedTaskGroups: Set<String> = emptySet()
+
     /** 按世代取投影：世代不符返回空（跨工作区不得残留） */
     fun forEpoch(epoch: Int): List<Conversation> =
         if (this.epoch == epoch) conversations else emptyList()
+
+    fun isFresh(epoch: Int, maxAgeMs: Long = 45_000L): Boolean =
+        this.epoch == epoch && conversations.isNotEmpty() &&
+            (System.currentTimeMillis() - lastLoadedAtMs) < maxAgeMs
+
+    fun taskGroupsForEpoch(epoch: Int): cn.biuz.android.connection.TaskGroupStructure? =
+        if (this.taskGroupsEpoch == epoch) taskGroups else null
 
     /** 换工作区/断连时清空 */
     fun clear() {
         conversations = emptyList()
         epoch = -1
+        lastLoadedAtMs = 0L
+        taskGroups = null
+        taskGroupsEpoch = -1
+        collapsedProjects = emptySet()
+        collapsedTaskGroups = emptySet()
     }
 }
 
@@ -211,12 +254,11 @@ fun SessionsScreen(
     var cleanupTarget by remember { mutableStateOf<Conversation?>(null) }
     var moveGroupTarget by remember { mutableStateOf<Conversation?>(null) }
     var moveGroupName by remember { mutableStateOf("") }
-    var collapsedTaskGroups by rememberSaveable(
-        stateSaver = listSaver<Set<String>, String>(
-            save = { it.toList() },
-            restore = { it.toSet() },
-        ),
-    ) { mutableStateOf(emptySet<String>()) }
+    var collapsedTaskGroups by remember(surface.epoch) {
+        mutableStateOf(
+            if (ConversationListCache.epoch == surface.epoch) ConversationListCache.collapsedTaskGroups else emptySet(),
+        )
+    }
     var createGroupOpen by remember { mutableStateOf(false) }
     var createGroupTitle by remember { mutableStateOf("") }
     var renameGroupTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -225,6 +267,7 @@ fun SessionsScreen(
     var groupMenuOpenForId by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
     val appContext = LocalContext.current
+    val rowFailedGenericText = stringResource(R.string.row_action_failed)
 
     // Store 换源重绑：列表态/失败文案均以 epoch 为 key（实例级重建，防抱旧 Store）
     var conversations by remember(surface.epoch) {
@@ -243,18 +286,30 @@ fun SessionsScreen(
     // 列表会永久停在「正在同步」且无错误行/无重试入口。15s 无首屏 → 如实报错并给重试。
     var subscribeWatchdog by remember(surface.epoch) { mutableStateOf<String?>(null) }
     LaunchedEffect(surface.epoch) {
-        // conversations() 触发 sessions-index 订阅（帧 handler 先于 subscribe 注册由
-        // Store 内部保证）并取首屏投影；随后按事件流增量维护列表
-        conversations = surface.conversation.conversations()
-        ConversationListCache.epoch = surface.epoch
-        ConversationListCache.conversations = conversations
-        loadFailure = surface.sessionsIndex?.conversationsLoadFailure
+        val hadFreshCache = ConversationListCache.isFresh(surface.epoch)
+        if (!hadFreshCache) {
+            val refreshWork = suspend {
+                val loaded = surface.conversation.conversations()
+                conversations = loaded
+                ConversationListCache.epoch = surface.epoch
+                ConversationListCache.conversations = loaded
+                ConversationListCache.lastLoadedAtMs = System.currentTimeMillis()
+                loadFailure = surface.sessionsIndex?.conversationsLoadFailure
+            }
+            if (conversations.isEmpty()) {
+                refreshWork()
+            } else {
+                // 已有同 epoch 缓存，后台静默对齐，不阻断事件流挂载
+                launch { runCatching { refreshWork() } }
+            }
+        }
         surface.conversation.observeConversations().collect { event ->
             when (event) {
                 is ConversationEvent.ConversationsReplaced -> {
                     conversations = event.conversations
                     ConversationListCache.epoch = surface.epoch
                     ConversationListCache.conversations = event.conversations
+                    ConversationListCache.lastLoadedAtMs = System.currentTimeMillis()
                 }
                 is ConversationEvent.ConversationUpdated -> {
                     conversations = conversations.map { row ->
@@ -323,8 +378,15 @@ fun SessionsScreen(
         todayStart to cal.timeInMillis
     }
 
-    // 列表视图四档（对齐 web `ProjectSidebarListHeader.tsx:87-102`）
-    var viewMode by remember { mutableStateOf(ListViewMode.PROJECTS) }
+    // 列表视图四档（持久化到 biuz_list_prefs，跨页面重建/重启保持——web ProjectSidebarListHeader 同口径）
+    var viewMode by remember {
+        val prefs = appContext.getSharedPreferences(SOURCE_FILTER_PREFS, Context.MODE_PRIVATE)
+        val saved = prefs.getString(VIEW_MODE_KEY, null)
+        mutableStateOf(
+            ListViewMode.entries.firstOrNull { it.name.equals(saved, ignoreCase = true) }
+                ?: ListViewMode.PROJECTS,
+        )
+    }
     var showViewMenu by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     // A2 来源过滤（iOS ConversationListView.swift:68-100 SourceFilter 同构）：
@@ -365,8 +427,10 @@ fun SessionsScreen(
     val sourceFilteredEmpty = sourceFilter != SourceFilter.ALL &&
         rows.isEmpty() && conversations.isNotEmpty()
     val pinnedTitle = stringResource(R.string.group_pinned)
-    // P-013 按分组视图 task-groups 数据（viewMode 切 GROUPED 时加载）
-    var taskGroups by remember { mutableStateOf<TaskGroupStructure?>(null) }
+    // P-013 按分组视图 task-groups 数据（viewMode 切 GROUPED 时加载，同 epoch 复用缓存）
+    var taskGroups by remember(surface.epoch) {
+        mutableStateOf(ConversationListCache.taskGroupsForEpoch(surface.epoch))
+    }
     var taskGroupsLoading by remember { mutableStateOf(false) }
     var taskGroupsError by remember { mutableStateOf<String?>(null) }
     val ungroupedTitle = stringResource(R.string.sessions_section_tasks)
@@ -374,13 +438,16 @@ fun SessionsScreen(
     val unreadTitle = stringResource(R.string.sessions_view_unread_label)
     val unreadEmpty = stringResource(R.string.sessions_unread_empty)
     // P-013：切 GROUPED 视图时拉 task-groups.read
-    LaunchedEffect(viewMode, surface.conversation) {
+    LaunchedEffect(viewMode, surface.conversation, taskGroups) {
         if (viewMode == ListViewMode.GROUPED && taskGroups == null) {
             taskGroupsLoading = true
             taskGroupsError = null
             try {
                 val ws = session.storeSurface.value.workspace
-                taskGroups = session.readTaskGroups(ws?.path, ws?.workspaceIdentity)
+                val fetched = session.readTaskGroups(ws?.path, ws?.workspaceIdentity)
+                taskGroups = fetched
+                ConversationListCache.taskGroups = fetched
+                ConversationListCache.taskGroupsEpoch = surface.epoch
             } catch (e: Exception) {
                 taskGroupsError = e.message ?: e::class.simpleName
             } finally {
@@ -413,13 +480,12 @@ fun SessionsScreen(
     // 项目视图两级看板（web project-sidebar Projects/Tasks 同构）：置顶 → 项目节点（可折叠）→ 任务
     val board = remember(rows) { projectBoard(rows) }
     val projectsTitle = stringResource(R.string.sessions_section_projects)
-    // 折叠态（键 = 归属目录全路径）：默认全展开；进程内 + 配置变更内持久
-    var collapsedProjects by rememberSaveable(
-        stateSaver = listSaver<Set<String>, String>(
-            save = { it.toList() },
-            restore = { it.toSet() },
-        ),
-    ) { mutableStateOf(emptySet<String>()) }
+    // 折叠态（键 = 归属目录全路径）：跨返回恢复
+    var collapsedProjects by remember(surface.epoch) {
+        mutableStateOf(
+            if (ConversationListCache.epoch == surface.epoch) ConversationListCache.collapsedProjects else emptySet(),
+        )
+    }
     val onArchiveRow: (Conversation) -> Unit = { conversation ->
         scope.launch {
             rowActionError = null
@@ -550,14 +616,13 @@ fun SessionsScreen(
         )
     }
 
-    Scaffold(modifier = modifier) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(horizontal = BiuZSpacing.lg),
-        ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(cn.biuz.android.app.ui.theme.BiuZBg)
+            .statusBarsPadding()
+            .padding(horizontal = BiuZSpacing.lg),
+    ) {
             Spacer(Modifier.height(BiuZSpacing.lg))
             // G39 工作区切换（web main.tsx:1603-1613 switchWorkspace 桥重建移动对位；
             // iOS P3-10 工作区切换器同构）：设备行下挂工作区胶囊行，点开枚举
@@ -587,43 +652,58 @@ fun SessionsScreen(
                     .padding(vertical = BiuZSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 设备段（点按进设备列表）：💻 + 设备名 14sp medium + 展开箭头
+                // 设备段（点按进设备列表）：LaptopMac + 设备名 14sp medium + UnfoldMore
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(BiuZRadius.medium)
                         .clickable(onClick = onOpenDevices)
-                        // 水平不留缩进：与列表区同一左轨（真机实测原 8dp 让设备行比区头右移）
                         .padding(vertical = BiuZSpacing.tiny)
                         .testTag("04-device-row"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = "💻", fontSize = 13.sp)
+                    Icon(
+                        imageVector = Icons.Outlined.LaptopMac,
+                        contentDescription = null,
+                        tint = BiuZText2,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Spacer(Modifier.size(BiuZSpacing.sm))
                     Text(
                         text = serverName ?: stringResource(R.string.sessions_no_device),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = BiuZText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(text = "⌃⌄", fontSize = 10.sp, color = BiuZText3)
+                    Icon(
+                        imageVector = Icons.Outlined.UnfoldMore,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
-                // 工作区胶囊（身份行右端；未连接不渲染——iOS identityRow 同条件 :373）
+                // 工作区胶囊（iOS identityRow 胶囊同构）
                 if (mode is AppSession.Mode.Connected && currentWorkspace != null) {
                     Spacer(Modifier.size(BiuZSpacing.sm))
                     Row(
                         modifier = Modifier
-                            .clip(BiuZRadius.medium)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgInput)
                             .clickable(enabled = !workspaceSwitching) { workspaceSwitchOpen = true }
                             .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.tiny)
                             .testTag("04-workspace-chip"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(text = "📁", fontSize = 12.sp)
-                        Spacer(Modifier.size(BiuZSpacing.xxs))
+                        Icon(
+                            imageVector = Icons.Outlined.Folder,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.size(BiuZSpacing.xs))
                         Text(
                             text = currentWorkspace?.path?.split("/")?.lastOrNull { it.isNotEmpty() }
                                 ?: currentWorkspace?.path
@@ -635,25 +715,38 @@ fun SessionsScreen(
                             modifier = Modifier.widthIn(max = 120.dp),
                         )
                         Spacer(Modifier.size(BiuZSpacing.xxs))
-                        Text(
-                            text = if (workspaceSwitching) "切换中…" else "⌃⌄",
-                            fontSize = 10.sp,
-                            color = BiuZText3,
-                        )
+                        if (workspaceSwitching) {
+                            Text(
+                                text = "切换中…",
+                                fontSize = 10.sp,
+                                color = BiuZText3,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.UnfoldMore,
+                                contentDescription = null,
+                                tint = BiuZText3,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.size(BiuZSpacing.sm))
-                // ✎ 新建会话（44dp 热区，唯一常驻新建入口；testTag 沿用 04-act-new）
+                // 新建会话（44dp 热区，Icons.Outlined.EditNote）
                 Box(
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .clip(BiuZRadius.small)
+                        .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(CircleShape)
                         .clickable { showNewSheet = true }
-                        .padding(horizontal = BiuZSpacing.sm)
                         .testTag("04-act-new"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "✎", fontSize = 17.sp, color = BiuZText)
+                    Icon(
+                        imageVector = Icons.Outlined.EditNote,
+                        contentDescription = stringResource(R.string.new_session_title),
+                        tint = BiuZText,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
             }
             // G39 工作区切换弹层（AlertDialog 枚举全工作区；当前项勾标；跨工作区
@@ -663,7 +756,13 @@ fun SessionsScreen(
                     onDismissRequest = { workspaceSwitchOpen = false },
                     title = { Text("切换工作区") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                        ) {
                             if (allWorkspaces.isEmpty()) {
                                 Text(
                                     text = "桌面端未上报工作区清单（当前区即全部）",
@@ -679,9 +778,10 @@ fun SessionsScreen(
                                     fontSize = 13.sp,
                                     color = if (isCurrent) BiuZAccent else BiuZText,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    overflow = TextOverflow.MiddleEllipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
                                         .clip(BiuZRadius.small)
                                         .clickable(enabled = !workspaceSwitching && !isCurrent) {
                                             workspaceSwitching = true
@@ -702,7 +802,7 @@ fun SessionsScreen(
                                                 }
                                             }
                                         }
-                                        .padding(BiuZSpacing.xs)
+                                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
                                         .testTag("04-workspace-opt-${ws.path}"),
                                 )
                             }
@@ -711,7 +811,8 @@ fun SessionsScreen(
                             }
                         }
                     },
-                    confirmButton = {
+                    confirmButton = {},
+                    dismissButton = {
                         androidx.compose.material3.TextButton(
                             onClick = { workspaceSwitchOpen = false },
                         ) { Text("关闭") }
@@ -729,39 +830,31 @@ fun SessionsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
-                BasicTextField(
+                BiuzSearchField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 14.sp, color = BiuZText),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(BiuZRadius.medium)
-                        .background(BiuZBgInput)
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                        .testTag("04-search"),
-                    decorationBox = { inner ->
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.sessions_search_hint),
-                                fontSize = 14.sp,
-                                color = BiuZText3,
-                            )
-                        }
-                        inner()
-                    },
+                    placeholder = stringResource(R.string.sessions_search_hint),
+                    inputTag = "04-search",
+                    clearTag = "04-search-clear",
+                    modifier = Modifier.weight(1f),
                 )
                 Box {
-                    Text(
-                        text = "≣",
-                        fontSize = 14.sp,
-                        color = BiuZText2,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(BiuZRadius.small)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(BiuZBgInput)
                             .clickable { showViewMenu = true }
-                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.tiny)
                             .testTag("04-view-menu"),
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FilterList,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     DropdownMenu(expanded = showViewMenu, onDismissRequest = { showViewMenu = false }) {
                         listOf(
                             ListViewMode.PROJECTS to R.string.sessions_view_projects,
@@ -773,6 +866,11 @@ fun SessionsScreen(
                                 text = { Text(stringResource(labelRes)) },
                                 onClick = {
                                     viewMode = target
+                                    appContext
+                                        .getSharedPreferences(SOURCE_FILTER_PREFS, Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putString(VIEW_MODE_KEY, target.name)
+                                        .apply()
                                     showViewMenu = false
                                 },
                             )
@@ -798,7 +896,7 @@ fun SessionsScreen(
                         Box(
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .clip(BiuZRadius.medium)
+                                .clip(RoundedCornerShape(999.dp))
                                 .background(if (selected) BiuZAccent else BiuZBgInput)
                                 .clickable {
                                     if (sourceFilter != filter) {
@@ -1048,6 +1146,7 @@ fun SessionsScreen(
                                                         } else {
                                                             collapsedTaskGroups + entryId
                                                         }
+                                                        ConversationListCache.collapsedTaskGroups = collapsedTaskGroups
                                                     }
                                                 }
                                                 .padding(vertical = BiuZSpacing.xs)
@@ -1101,7 +1200,8 @@ fun SessionsScreen(
                                                             onClick = {
                                                                 groupMenuOpenForId = null
                                                                 scope.launch {
-                                                                    runCatching {
+                                                                    rowActionError = null
+                                                                    val res = runCatching {
                                                                         val wsTarget = session.storeSurface.value.workspace
                                                                         session.saveTaskGroup(
                                                                             wsTarget?.path, wsTarget?.workspaceIdentity,
@@ -1109,7 +1209,12 @@ fun SessionsScreen(
                                                                             color = nextGroupColor(groupEntry.color),
                                                                         )
                                                                     }
-                                                                    taskGroups = null
+                                                                    if (res.isFailure) {
+                                                                        rowActionError = res.exceptionOrNull()?.message ?: rowFailedGenericText
+                                                                    } else {
+                                                                        ConversationListCache.taskGroups = null
+                                                                        taskGroups = null
+                                                                    }
                                                                 }
                                                             },
                                                         )
@@ -1126,14 +1231,20 @@ fun SessionsScreen(
                                                             onClick = {
                                                                 groupMenuOpenForId = null
                                                                 scope.launch {
-                                                                    runCatching {
+                                                                    rowActionError = null
+                                                                    val res = runCatching {
                                                                         val wsTarget = session.storeSurface.value.workspace
                                                                         session.pinTaskGroupToTop(
                                                                             wsTarget?.path, wsTarget?.workspaceIdentity,
                                                                             groupId = entryId,
                                                                         )
                                                                     }
-                                                                    taskGroups = null
+                                                                    if (res.isFailure) {
+                                                                        rowActionError = res.exceptionOrNull()?.message ?: rowFailedGenericText
+                                                                    } else {
+                                                                        ConversationListCache.taskGroups = null
+                                                                        taskGroups = null
+                                                                    }
                                                                 }
                                                             },
                                                         )
@@ -1143,7 +1254,8 @@ fun SessionsScreen(
                                                                 onClick = {
                                                                     groupMenuOpenForId = null
                                                                     scope.launch {
-                                                                        runCatching {
+                                                                        rowActionError = null
+                                                                        val res = runCatching {
                                                                             val wsTarget = session.storeSurface.value.workspace
                                                                             session.moveTaskGroupUpOne(
                                                                                 wsTarget?.path, wsTarget?.workspaceIdentity,
@@ -1151,7 +1263,12 @@ fun SessionsScreen(
                                                                                 beforeGroupKey = predecessorKey,
                                                                             )
                                                                         }
-                                                                        taskGroups = null
+                                                                        if (res.isFailure) {
+                                                                            rowActionError = res.exceptionOrNull()?.message ?: rowFailedGenericText
+                                                                        } else {
+                                                                            ConversationListCache.taskGroups = null
+                                                                            taskGroups = null
+                                                                        }
                                                                     }
                                                                 },
                                                                 modifier = Modifier.testTag("04-group-move-up"),
@@ -1235,11 +1352,8 @@ fun SessionsScreen(
                                 }
                             }
                             if (board.projects.isNotEmpty()) {
-                                item(key = "hdr-projects") { SessionSectionHeader(projectsTitle) }
                                 board.projects.forEachIndexed { index, group ->
                                     val expanded = group.key !in collapsedProjects
-                                    // 项目节点之间的 8dp 分隔：否则「上一个项目的最后一个子行」与
-                                    // 「下一个项目节点」的行距和普通子行一致，读起来像同一个项目的子项
                                     if (index > 0) item(key = "proj-gap-${group.key}") {
                                         Spacer(Modifier.height(BiuZSpacing.sm))
                                     }
@@ -1251,12 +1365,13 @@ fun SessionsScreen(
                                                 collapsedProjects =
                                                     if (expanded) collapsedProjects + group.key
                                                     else collapsedProjects - group.key
+                                                ConversationListCache.collapsedProjects = collapsedProjects
                                             },
                                         )
                                     }
                                     if (expanded) {
                                         items(group.rows, key = { it.id }) { conversation ->
-                                            renderConversationRow(conversation, true)
+                                            renderConversationRow(conversation, false)
                                         }
                                     }
                                 }
@@ -1317,8 +1432,7 @@ fun SessionsScreen(
             // R4 D6：「工具」组撤除（iOS 会话列表无工具组）——统一搜索/文件收敛进
             // chat ⋯ 菜单（ChatScreen D21 对位扩项），设置由底栏设置 tab 承载；
             // CommandCenter/FILES 路由保留（⋯ 承载）
-            Spacer(Modifier.height(BiuZSpacing.lg))
-        }
+        Spacer(Modifier.height(BiuZSpacing.lg))
     }
 
     // 新建会话 sheet（工作区/模型/思考/附件/@提及//斜杠命令；创建成功导航进会话）
@@ -1394,7 +1508,6 @@ fun SessionsScreen(
 
     // A3 清理失败任务确认（iOS confirmationDialog :304-318 同构：取消/清理；
     // deleteTask RPC 行归属统一寻址，失败拒因上屏）
-    val rowFailedGenericText = stringResource(R.string.row_action_failed)
     cleanupTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { cleanupTarget = null },
@@ -1552,7 +1665,10 @@ fun SessionsScreen(
                             val failure = runCatching {
                                 surface.conversation.moveConversationToGroup(target.id, gName)
                             }.getOrElse { it.message ?: rowFailedGenericText }
-                            if (failure != null) rowActionError = failure else taskGroups = null
+                            if (failure != null) rowActionError = failure else {
+                                ConversationListCache.taskGroups = null
+                                taskGroups = null
+                            }
                         }
                     }
                 }) { Text("移入") }
@@ -1603,6 +1719,7 @@ fun SessionsScreen(
                             if (res.isFailure) {
                                 rowActionError = res.exceptionOrNull()?.message ?: rowFailedGenericText
                             } else {
+                                ConversationListCache.taskGroups = null
                                 taskGroups = null
                             }
                         }
@@ -1659,6 +1776,7 @@ fun SessionsScreen(
                             if (res.isFailure) {
                                 rowActionError = res.exceptionOrNull()?.message ?: rowFailedGenericText
                             } else {
+                                ConversationListCache.taskGroups = null
                                 taskGroups = null
                             }
                         }
@@ -1874,320 +1992,498 @@ private fun NewConversationSheet(
 
     LaunchedEffect(store) { reloadModelInfo() }
 
+    var settingsExpanded by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = BiuZBgElevated,
     ) {
+        val selectedLabel = workspaceOptions.firstOrNull { it.first == selectedWorkspacePath }?.second
+            ?: selectedWorkspacePath.ifEmpty { "默认工作区" }
+        val activeModelLabel = selectedModel ?: modelInfo?.activeModel ?: "默认模型"
+        val activeThoughtLabel = selectedThought ?: modelInfo?.activeThoughtLevel ?: "默认思考"
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = BiuZSpacing.lg)
-                .padding(bottom = BiuZSpacing.xl)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Text(
-                text = stringResource(R.string.new_session_title),
-                style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
-                color = BiuZText,
-            )
-            // 标题/首条指令（空 = draft 空会话）
-            BasicTextField(
-                value = title,
-                onValueChange = { title = it },
-                textStyle = TextStyle(fontSize = 15.sp, color = BiuZText, lineHeight = 20.sp),
+            // 粘性顶栏（iOS NewConversationSheet 同构：左侧标题「新建会话」+ 右侧「取消」）
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(BiuZRadius.medium)
-                    .background(BiuZBgInput)
-                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
-                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
-                maxLines = 5,
-                decorationBox = { inner ->
-                    if (title.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.new_session_input_hint),
-                            style = TextStyle(fontSize = 15.sp),
-                            color = BiuZText3,
-                        )
-                    }
-                    inner()
-                },
-            )
-            // 项目/工作区选择器
-            if (workspaceOptions.isNotEmpty()) {
-                val selectedLabel = workspaceOptions.firstOrNull { it.first == selectedWorkspacePath }?.second
-                    ?: selectedWorkspacePath.ifEmpty { "默认工作区" }
+                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
+            ) {
+                Text(
+                    text = stringResource(R.string.new_session_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BiuZText,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    fontSize = 14.sp,
+                    color = BiuZText3,
+                    modifier = Modifier
+                        .clip(BiuZRadius.small)
+                        .clickable { onDismiss() }
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+                )
+            }
+            HorizontalDivider(color = BiuZBorder)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+            ) {
+                // 顶部上下文胶囊（工作区 + 模型 + 设置折叠开关）
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(BiuZRadius.medium)
-                        .background(BiuZBgInput)
-                        .clickable { showWorkspacePicker = true }
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                        .testTag("04-new-workspace-picker"),
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = "📁", fontSize = 13.sp)
-                    Spacer(Modifier.size(BiuZSpacing.sm))
-                    Text(
-                        text = selectedLabel,
-                        fontSize = 13.sp,
-                        color = BiuZText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(text = "▾", fontSize = 12.sp, color = BiuZText3)
-                }
-            }
-            // / 斜杠命令候选（输入 / 前缀时呈现）
-            val trigger = remember(title) { ChatViewModel.parseComposerTrigger(title) }
-            if (trigger?.first == '/') {
-                val prefix = trigger.second.lowercase()
-                val builtins = listOf(
-                    "goal" to "设定会话持续目标",
-                    "plan" to "切换或发起 Plan 模式",
-                    "compact" to "压缩上下文历史",
-                )
-                val mergedSlash = remember(configSlashCommands) {
-                    buildList {
-                        addAll(builtins)
-                        configSlashCommands.forEach { cmd ->
-                            if (none { it.first == cmd.name }) add(cmd.name to cmd.description)
+                    if (workspaceOptions.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(BiuZBgInput)
+                                .clickable { showWorkspacePicker = true }
+                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
+                                .testTag("04-new-workspace-picker"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Folder,
+                                contentDescription = null,
+                                tint = BiuZText2,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = selectedLabel,
+                                fontSize = 12.sp,
+                                color = BiuZText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 140.dp),
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = BiuZText3,
+                                modifier = Modifier.size(13.dp),
+                            )
                         }
                     }
-                }.filter { prefix.isEmpty() || it.first.lowercase().startsWith(prefix) }
-                if (mergedSlash.isNotEmpty()) {
-                    Column(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(BiuZRadius.medium)
-                            .background(BiuZBgCard)
-                            .border(1.dp, BiuZBorderStrong, BiuZRadius.medium),
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgInput)
+                            .clickable { settingsExpanded = !settingsExpanded }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
                     ) {
-                        mergedSlash.take(6).forEach { (cmdName, cmdDesc) ->
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "$activeModelLabel · $activeThoughtLabel",
+                            fontSize = 12.sp,
+                            color = BiuZText2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 160.dp),
+                        )
+                    }
+                }
+
+                // 无描边大输入槽（iOS NewConversationSheet 同构：BiuZRadius.large + BiuZBgInput + 88dp 高）
+                BasicTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    textStyle = TextStyle(fontSize = 15.sp, color = BiuZText, lineHeight = 20.sp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 88.dp)
+                        .clip(BiuZRadius.large)
+                        .background(BiuZBgInput)
+                        .padding(BiuZSpacing.md),
+                    maxLines = 6,
+                    decorationBox = { inner ->
+                        if (title.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.new_session_input_hint),
+                                style = TextStyle(fontSize = 15.sp),
+                                color = BiuZText3,
+                            )
+                        }
+                        inner()
+                    },
+                )
+
+                // / 斜杠命令候选
+                val trigger = remember(title) { ChatViewModel.parseComposerTrigger(title) }
+                if (trigger?.first == '/') {
+                    val prefix = trigger.second.lowercase()
+                    val builtins = listOf(
+                        "goal" to "设定会话持续目标",
+                        "plan" to "切换或发起 Plan 模式",
+                        "compact" to "压缩上下文历史",
+                    )
+                    val mergedSlash = remember(configSlashCommands) {
+                        buildList {
+                            addAll(builtins)
+                            configSlashCommands.forEach { cmd ->
+                                if (none { it.first == cmd.name }) add(cmd.name to cmd.description)
+                            }
+                        }
+                    }.filter { prefix.isEmpty() || it.first.lowercase().startsWith(prefix) }
+                    if (mergedSlash.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BiuZRadius.medium)
+                                .background(BiuZBgCard)
+                                .border(1.dp, BiuZBorderStrong, BiuZRadius.medium),
+                        ) {
+                            mergedSlash.take(6).forEach { (cmdName, cmdDesc) ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { title = "/$cmdName " }
+                                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "/$cmdName",
+                                        fontSize = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = BiuZAccent,
+                                    )
+                                    Spacer(Modifier.size(BiuZSpacing.sm))
+                                    Text(
+                                        text = cmdDesc,
+                                        fontSize = 12.sp,
+                                        color = BiuZText3,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // @ 引用与附件胶囊栏
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgInput)
+                            .clickable { mentionOpen = true }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
+                            .testTag("04-new-mention"),
+                    ) {
+                        Text(text = "@ 引用文件", fontSize = 12.sp, color = BiuZText2)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgInput)
+                            .clickable {
+                                pickVisualMedia.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                )
+                            }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PermMedia,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(text = "图片", fontSize = 12.sp, color = BiuZText2)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(BiuZBgInput)
+                            .clickable { pickDocuments.launch(arrayOf("*/*")) }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(text = "文件", fontSize = 12.sp, color = BiuZText2)
+                    }
+                }
+                if (stagedFiles.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                    ) {
+                        stagedFiles.forEachIndexed { idx, att ->
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { title = "/$cmdName " }
-                                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+                                    .clip(BiuZRadius.small)
+                                    .background(BiuZBgCard)
+                                    .border(1.dp, BiuZBorderStrong, BiuZRadius.small)
+                                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "/$cmdName",
-                                    fontSize = 13.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = BiuZSeal,
-                                )
-                                Spacer(Modifier.size(BiuZSpacing.sm))
-                                Text(
-                                    text = cmdDesc,
-                                    fontSize = 12.sp,
-                                    color = BiuZText3,
+                                    text = att.name,
+                                    fontSize = 11.sp,
+                                    color = BiuZText2,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 120.dp),
+                                )
+                                Spacer(Modifier.size(BiuZSpacing.xs))
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = null,
+                                    tint = BiuZText3,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable {
+                                            stagedFiles = stagedFiles.toMutableList().apply { removeAt(idx) }
+                                        },
                                 )
                             }
                         }
                     }
                 }
-            }
-            // @ 引用 / 媒体 / 文件附件工具条
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-            ) {
-                Text(
-                    text = "@ 引用文件",
-                    fontSize = 12.sp,
-                    color = BiuZText2,
+                stagingHint?.let { err ->
+                    Text(text = err, fontSize = 11.sp, color = BiuZRed)
+                }
+
+                // 三行配置卡（工作区 / 模型 / 思考强度；默认折叠或点胶囊展开）
+                Column(
                     modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .background(BiuZBgInput)
-                        .clickable { mentionOpen = true }
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
-                        .testTag("04-new-mention"),
-                )
-                Text(
-                    text = "🖼 图片/视频",
-                    fontSize = 12.sp,
-                    color = BiuZText2,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .background(BiuZBgInput)
-                        .clickable {
-                            pickVisualMedia.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                            )
-                        }
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
-                )
-                Text(
-                    text = "📎 文件",
-                    fontSize = 12.sp,
-                    color = BiuZText2,
-                    modifier = Modifier
-                        .clip(BiuZRadius.small)
-                        .background(BiuZBgInput)
-                        .clickable { pickDocuments.launch(arrayOf("*/*")) }
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
-                )
-            }
-            if (stagedFiles.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                        .fillMaxWidth()
+                        .clip(BiuZRadius.large)
+                        .background(BiuZBgCard)
+                        .border(1.dp, BiuZBorder, BiuZRadius.large),
                 ) {
-                    stagedFiles.forEachIndexed { idx, att ->
+                    if (workspaceOptions.isNotEmpty()) {
                         Row(
-                            modifier = Modifier
-                                .clip(BiuZRadius.small)
-                                .background(BiuZBgCard)
-                                .border(1.dp, BiuZBorderStrong, BiuZRadius.small)
-                                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showWorkspacePicker = true }
+                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
                         ) {
+                            Text(text = "工作区", fontSize = 13.sp, color = BiuZText2, modifier = Modifier.weight(1f))
                             Text(
-                                text = att.name,
-                                fontSize = 11.sp,
-                                color = BiuZText2,
+                                text = selectedLabel,
+                                fontSize = 13.sp,
+                                color = BiuZText3,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 120.dp),
+                                modifier = Modifier.widthIn(max = 180.dp),
                             )
-                            Spacer(Modifier.size(BiuZSpacing.xs))
-                            Text(
-                                text = "✕",
-                                fontSize = 11.sp,
-                                color = BiuZText3,
-                                modifier = Modifier.clickable {
-                                    stagedFiles = stagedFiles.toMutableList().apply { removeAt(idx) }
-                                },
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = BiuZText3,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
+                        HorizontalDivider(color = BiuZBorder, modifier = Modifier.padding(start = BiuZSpacing.md))
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { settingsExpanded = !settingsExpanded }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.new_session_model_label),
+                            fontSize = 13.sp,
+                            color = BiuZText2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = activeModelLabel,
+                            fontSize = 13.sp,
+                            color = BiuZText3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp),
+                        )
+                        Icon(
+                            imageVector = if (settingsExpanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = BiuZText3,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    HorizontalDivider(color = BiuZBorder, modifier = Modifier.padding(start = BiuZSpacing.md))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { settingsExpanded = !settingsExpanded }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.new_session_thought_label),
+                            fontSize = 13.sp,
+                            color = BiuZText2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = activeThoughtLabel,
+                            fontSize = 13.sp,
+                            color = BiuZText3,
+                        )
+                        Icon(
+                            imageVector = if (settingsExpanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = BiuZText3,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
-            }
-            stagingHint?.let { err ->
-                Text(text = err, fontSize = 11.sp, color = BiuZRed)
-            }
-            // 模型选行（getView 词表分节 + 复合键勾选跟随点选 + 空清单「重新获取」）
-            Text(
-                text = stringResource(R.string.new_session_model_label),
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                color = BiuZText2,
-            )
-            val info = modelInfo
-            if (info == null || !info.hasSelectableModels) {
-                ModelRefetchRow(
-                    onRefetch = { scope.launch { reloadModelInfo() } },
-                )
-                if (modelLoadFailed) {
+
+                if (settingsExpanded) {
+                    val info = modelInfo
+                    if (info == null || !info.hasSelectableModels) {
+                        ModelRefetchRow(
+                            onRefetch = { scope.launch { reloadModelInfo() } },
+                        )
+                        if (modelLoadFailed) {
+                            Text(
+                                text = stringResource(R.string.new_session_model_load_failed),
+                                style = TextStyle(fontSize = 11.sp, lineHeight = 15.sp),
+                                color = BiuZOrange,
+                            )
+                        }
+                    } else {
+                        ModelOptionSection(
+                            info = info,
+                            pickedRowKey = selectedModelRowKey,
+                            onPickModel = { rowKey ->
+                                selectedModelRowKey = rowKey
+                                selectedModel = info.modelLabelForRowKey(rowKey)
+                                selectedThought = null
+                                scope.launch {
+                                    thoughtOptions = store.thoughtLevels(selectedModel ?: "")
+                                }
+                            },
+                        )
+                    }
+                    ThoughtOptionSection(
+                        levels = thoughtOptions.takeIf { it.isNotEmpty() }
+                            ?: info?.thoughtLevels?.takeIf { it.isNotEmpty() }
+                            ?: ChatViewModel.FALLBACK_THOUGHT_LEVELS,
+                        pickedLevel = selectedThought,
+                        activeLevel = info?.activeThoughtLevel,
+                        onPickThought = { selectedThought = it },
+                    )
+                    if (info?.modelProviders?.isEmpty() != false) {
+                        Text(
+                            text = stringResource(R.string.new_session_thought_footer),
+                            style = TextStyle(fontSize = 11.sp),
+                            color = BiuZText3,
+                        )
+                    }
+                }
+
+                createFailureDetail?.let { detail ->
                     Text(
-                        text = stringResource(R.string.new_session_model_load_failed),
+                        text = if (detail.isEmpty()) {
+                            stringResource(R.string.new_session_create_fail_generic)
+                        } else {
+                            stringResource(R.string.new_session_create_fail, detail)
+                        },
                         style = TextStyle(fontSize = 11.sp, lineHeight = 15.sp),
-                        color = BiuZOrange,
+                        color = BiuZRed,
                     )
                 }
-            } else {
-                ModelOptionSection(
-                    info = info,
-                    pickedRowKey = selectedModelRowKey,
-                    onPickModel = { rowKey ->
-                        // 选中勾跟随用户点选（selectedModelRowKey）；纯模型名落
-                        // selectedModel（思考档词表查询 + 行值展示）
-                        selectedModelRowKey = rowKey
-                        selectedModel = info.modelLabelForRowKey(rowKey)
-                        selectedThought = null
-                        scope.launch {
-                            thoughtOptions = store.thoughtLevels(selectedModel ?: "")
-                        }
-                    },
-                )
             }
-            // 思考等级选行（词表按当前模型查询，缺席退化 getView 词表 → 静态梯）
-            Text(
-                text = stringResource(R.string.new_session_thought_label),
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                color = BiuZText2,
-            )
-            ThoughtOptionSection(
-                levels = thoughtOptions.takeIf { it.isNotEmpty() }
-                    ?: info?.thoughtLevels?.takeIf { it.isNotEmpty() }
-                    ?: ChatViewModel.FALLBACK_THOUGHT_LEVELS,
-                pickedLevel = selectedThought,
-                activeLevel = info?.activeThoughtLevel,
-                onPickThought = { selectedThought = it },
-            )
-            // 思考档页脚（模型清单未就绪时如实标注——所选档位能否随会话下发取决于
-            // provider 映射，不静默假可选；iOS sheetFooter :509-513 同口径）
-            if (info?.modelProviders?.isEmpty() != false) {
-                Text(
-                    text = stringResource(R.string.new_session_thought_footer),
-                    style = TextStyle(fontSize = 11.sp),
-                    color = BiuZText3,
-                )
-            }
-            // 创建失败持久行（空 id + lastCreateFailureText 原文；禁假成功导航）
-            createFailureDetail?.let { detail ->
-                Text(
-                    text = if (detail.isEmpty()) {
-                        stringResource(R.string.new_session_create_fail_generic)
-                    } else {
-                        stringResource(R.string.new_session_create_fail, detail)
-                    },
-                    style = TextStyle(fontSize = 11.sp, lineHeight = 15.sp),
-                    color = cn.biuz.android.app.ui.theme.BiuZRed,
-                )
-            }
-            // 开始任务（提交门在 submit() 内；在途去重防双创建）
-            // 主 CTA = 朱磦实底 + 按压实 + 轻击触觉（用户裁决「主 CTA 用朱磦 / 只给主 CTA 轻击」）
-            val submitInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+
+            // 固定底栏：主 CTA「开始任务」（iOS NewConversationSheet 同构：BiuZAccent）
+            HorizontalDivider(color = BiuZBorder)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .ctaPress(submitInteraction)
-                    .clip(BiuZRadius.medium)
-                    .background(if (!submitting) BiuZSeal else BiuZBgInput)
-                    .clickable(
-                        interactionSource = submitInteraction,
-                        indication = null,
-                        enabled = !submitting,
-                    ) {
-                        val selection = ChatViewModel.resolveNewSessionSelection(
-                            info = modelInfo,
-                            selection = ChatViewModel.NewSessionDraftSelection(
-                                selectedModelRowKey = selectedModelRowKey,
-                                selectedModel = selectedModel,
-                                selectedThought = selectedThought,
-                            ),
-                        )
-                        if (ChatViewModel.submitGateBlocked(
-                                rowKey = selectedModelRowKey,
-                                thought = selectedThought,
-                                resolved = selection,
-                            )
-                        ) {
-                            // 提交门：明确做过选择但解析不出——禁静默裸发，弹确认
-                            showGateConfirm = true
-                        } else {
-                            scope.launch { performSubmit(selection) }
-                        }
-                    }
+                    .background(BiuZBgElevated)
                     .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.md),
-                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = if (submitting) {
-                        stringResource(R.string.new_session_submitting)
-                    } else {
-                        stringResource(R.string.new_session_submit)
-                    },
-                    style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                    color = if (!submitting) BiuZOnSeal else BiuZText3,
-                )
+                val submitInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .ctaPress(submitInteraction)
+                        .clip(BiuZRadius.medium)
+                        .background(if (!submitting) BiuZAccent else BiuZBgInput)
+                        .clickable(
+                            interactionSource = submitInteraction,
+                            indication = null,
+                            enabled = !submitting,
+                        ) {
+                            val selection = ChatViewModel.resolveNewSessionSelection(
+                                info = modelInfo,
+                                selection = ChatViewModel.NewSessionDraftSelection(
+                                    selectedModelRowKey = selectedModelRowKey,
+                                    selectedModel = selectedModel,
+                                    selectedThought = selectedThought,
+                                ),
+                            )
+                            if (ChatViewModel.submitGateBlocked(
+                                    rowKey = selectedModelRowKey,
+                                    thought = selectedThought,
+                                    resolved = selection,
+                                )
+                            ) {
+                                showGateConfirm = true
+                            } else {
+                                scope.launch { performSubmit(selection) }
+                            }
+                        }
+                        .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.md),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (submitting) {
+                            stringResource(R.string.new_session_submitting)
+                        } else {
+                            stringResource(R.string.new_session_submit)
+                        },
+                        style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (!submitting) BiuZOnAccent else BiuZText3,
+                    )
+                }
             }
         }
     }
@@ -2224,16 +2520,37 @@ private fun NewConversationSheet(
     }
 
     if (showWorkspacePicker) {
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showWorkspacePicker = false },
-            title = { Text("选择项目工作区") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+            containerColor = BiuZBgElevated,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = BiuZSpacing.lg)
+                    .padding(bottom = BiuZSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
+                Text(
+                    text = "选择项目工作区",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BiuZText,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                ) {
                     workspaceOptions.forEach { (path, label) ->
                         val picked = path == selectedWorkspacePath
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 44.dp)
                                 .clip(BiuZRadius.small)
                                 .clickable {
                                     selectedWorkspacePath = path
@@ -2245,22 +2562,25 @@ private fun NewConversationSheet(
                             Text(
                                 text = label,
                                 fontSize = 14.sp,
-                                color = if (picked) BiuZSeal else BiuZText,
+                                color = if (picked) BiuZAccent else BiuZText,
+                                fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             if (picked) {
-                                Text(text = "✓", fontSize = 14.sp, color = BiuZSeal)
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = BiuZAccent,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { showWorkspacePicker = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
+            }
+        }
     }
 
     if (mentionOpen) {
@@ -2350,7 +2670,12 @@ private fun SessionRow(
                     .padding(end = BiuZSpacing.xxs),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(text = "📌", fontSize = 10.sp)
+                Icon(
+                    imageVector = Icons.Outlined.PushPin,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(12.dp),
+                )
             }
             Spacer(Modifier.size(BiuZSpacing.tiny))
         }
@@ -2387,12 +2712,13 @@ private fun SessionRow(
                         Spacer(Modifier.size(BiuZSpacing.xs))
                     }
                 }
-                // G40 行元数据身份（web TaskListItem.tsx:759-779 同位——时间前；
-                // cron ⏰ / off-peak 🌙 两态互斥，不能占左侧状态槽）
+                // G40 行元数据身份：vector clock / bedtime icon
                 if (conversation.isCronTask || conversation.isOffPeakTask) {
-                    Text(
-                        text = if (conversation.isCronTask) "⏰" else "🌙",
-                        fontSize = 11.sp,
+                    Icon(
+                        imageVector = if (conversation.isCronTask) Icons.Outlined.Schedule else Icons.Outlined.Bedtime,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(12.dp),
                     )
                     Spacer(Modifier.size(BiuZSpacing.xs))
                 }
@@ -2580,45 +2906,25 @@ private fun NotConnectedEmpty(
     onConnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.sessions_avatar_glyph),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(BiuZSpacing.md))
-        Text(
-            text = stringResource(R.string.state_not_connected),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(BiuZSpacing.xs))
-        Text(
-            text = stringResource(R.string.sessions_not_connected_detail),
-            style = MaterialTheme.typography.bodySmall,
-            color = BiuZText3,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(BiuZSpacing.lg))
-        Button(
-            onClick = onConnect,
-            modifier = Modifier.height(44.dp),
-            shape = BiuZRadius.medium,
-        ) {
-            Text(stringResource(R.string.action_connect_desktop))
-        }
-    }
+    BiuzEmptyState(
+        title = stringResource(R.string.state_not_connected),
+        hint = stringResource(R.string.sessions_not_connected_detail),
+        icon = Icons.Outlined.LaptopMac,
+        modifier = modifier,
+        action = {
+            Button(
+                onClick = onConnect,
+                modifier = Modifier.height(44.dp),
+                shape = BiuZRadius.medium,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BiuZAccent,
+                    contentColor = BiuZOnAccent,
+                ),
+            ) {
+                Text(stringResource(R.string.action_connect_desktop))
+            }
+        },
+    )
 }
 
 /** 分组标题渲染（kind → 资源；zh 参考词面在 ConversationGrouping，禁按 label 匹配）。 */
@@ -2660,11 +2966,11 @@ private fun ArchivedSection(
                 .testTag("04-act-archived"),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (showArchived) "▾" else "▸",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText3,
+            Icon(
+                imageVector = if (showArchived) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.size(BiuZSpacing.xs))
             Text(
@@ -2831,32 +3137,39 @@ private fun ProjectNodeRow(
             .fillMaxWidth()
             .clip(BiuZRadius.small)
             .clickable(onClick = onToggle)
-            // 与区头/行前置槽同左缘（start=0 → 页边距 16 即基线）；原 md(12) 让它右移 12dp
             .padding(vertical = BiuZSpacing.sm)
             .testTag("04-project-node"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("📁", fontSize = 13.sp)
+        Icon(
+            imageVector = Icons.Outlined.Folder,
+            contentDescription = null,
+            tint = BiuZText2,
+            modifier = Modifier.size(15.dp),
+        )
         Spacer(Modifier.size(BiuZSpacing.sm))
         Text(
             text = group.title,
             fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = BiuZText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Text(
+            text = "${group.rows.size}",
+            fontSize = 11.sp,
+            color = BiuZText3,
+        )
+        Spacer(Modifier.size(BiuZSpacing.tiny))
         if (group.runningCount > 0) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary,
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(BiuZSeal, CircleShape),
             )
-            Spacer(Modifier.size(6.dp))
+            Spacer(Modifier.size(BiuZSpacing.tiny))
         }
-        // 折叠态未读点（web `ProjectNodeContent.tsx:290-298` 同构：`!isOpen && hasUnread`
-        // 才出蓝点 `size-1.5 rounded-full bg-icon-blue`；展开后子行自身带指示，节点不再重复）。
-        // 原实现无条件出未读**数字**——web 侧栏从不显示计数，且展开态重复提示。
         if (!expanded && group.unreadCount > 0) {
             Box(
                 modifier = Modifier
@@ -2864,12 +3177,13 @@ private fun ProjectNodeRow(
                     .background(BiuZBlue, CircleShape)
                     .testTag("04-project-unread-dot"),
             )
-            Spacer(Modifier.size(6.dp))
+            Spacer(Modifier.size(BiuZSpacing.tiny))
         }
-        Text(
-            text = if (expanded) "▾" else "▸",
-            fontSize = 12.sp,
-            color = BiuZText3,
+        Icon(
+            imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = BiuZText3,
+            modifier = Modifier.size(16.dp),
         )
     }
 }
@@ -2946,11 +3260,11 @@ internal fun nextGroupColor(current: String?): String {
 
 /** 色词 → 渲染色（web TASK_GROUP_COLOR_CLASS 移动端近似映射）。 */
 internal fun taskGroupColorValue(raw: String): androidx.compose.ui.graphics.Color = when (raw) {
-    "red" -> androidx.compose.ui.graphics.Color(0xFFFDA4AF)
-    "orange" -> androidx.compose.ui.graphics.Color(0xFFFDBA74)
-    "yellow" -> androidx.compose.ui.graphics.Color(0xFFFCD34D)
-    "green" -> androidx.compose.ui.graphics.Color(0xFF6EE7B7)
-    "blue" -> androidx.compose.ui.graphics.Color(0xFF7DD3FC)
-    "purple" -> androidx.compose.ui.graphics.Color(0xFFC4B5FD)
-    else -> androidx.compose.ui.graphics.Color(0xFFD4D4D8)
+    "red" -> androidx.compose.ui.graphics.Color(0xFFDC2626)
+    "orange" -> androidx.compose.ui.graphics.Color(0xFFEA580C)
+    "yellow" -> androidx.compose.ui.graphics.Color(0xFFCA8A04)
+    "green" -> androidx.compose.ui.graphics.Color(0xFF16A34A)
+    "blue" -> androidx.compose.ui.graphics.Color(0xFF2563EB)
+    "purple" -> androidx.compose.ui.graphics.Color(0xFF9333EA)
+    else -> androidx.compose.ui.graphics.Color(0xFF71717A)
 }

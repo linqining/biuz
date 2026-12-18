@@ -96,6 +96,7 @@ fun DiagnosticsScreen(
                 onClick = {
                     errorText = exportDiagnostics(session, mode, context)
                 },
+                shape = BiuZRadius.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BiuZAccent,
                     contentColor = BiuZOnAccent,
@@ -158,11 +159,9 @@ private fun exportDiagnostics(
     lines += ""
     lines += "--- connect.log ---"
     for (log in session.connectLogs) {
-        // 令牌不落盘：日志行再滤 token= 段（iOS :927-930 双保险同口径）
-        val sanitized = log.text.replace(Regex("token=[^\\s]*"), "token=***")
-        lines += "[${log.kind}] $sanitized"
+        lines += "[${log.kind}] ${sanitizeDiagnosticsText(log.text)}"
     }
-    val body = lines.joinToString("\n")
+    val body = sanitizeDiagnosticsText(lines.joinToString("\n"))
     return try {
         val send = Intent(Intent.ACTION_SEND)
         send.type = "text/plain"
@@ -174,3 +173,9 @@ private fun exportDiagnostics(
         e.message ?: e.javaClass.simpleName
     }
 }
+
+/** 诊断导出全文统一脱敏（token=/hash=/code=/jwt=/Bearer/Authorization），防凭据随分享文件外泄 */
+internal fun sanitizeDiagnosticsText(raw: String): String = raw
+    .replace(Regex("(?i)(token|hash|code|jwt)=[^\\s&\"']*"), "$1=***")
+    .replace(Regex("(?i)Bearer\\s+[^\\s\"']+"), "Bearer ***")
+    .replace(Regex("(?i)Authorization:\\s*[^\\r\\n]+"), "Authorization: ***")

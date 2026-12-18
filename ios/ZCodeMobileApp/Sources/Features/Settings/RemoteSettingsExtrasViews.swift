@@ -789,6 +789,7 @@ struct SubagentsPage: View {
                 store: store,
                 session: session,
                 onDone: { error, message in
+                    overrideRequest = nil
                     actionNotice = error ?? message
                     actionNoticeIsError = error != nil
                     Task { await load() }
@@ -1064,7 +1065,6 @@ struct SubagentEditSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "取消")) {
                         onCancel()
-                        dismiss()
                     }
                     .disabled(saving)
                 }
@@ -1081,7 +1081,6 @@ struct SubagentEditSheet: View {
                             Task {
                                 // 只回调不自 dismiss（§5-15）：关闭由父级置 nil 单路径
                                 await onSave(trimmedName, trimmedDescription, trimmedPrompt)
-                                dismiss()
                             }
                         }
                         .disabled(!canSave)
@@ -1202,7 +1201,7 @@ struct SubagentOverrideSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "取消")) { onCancel(); dismiss() }
+                    Button(String(localized: "取消")) { onCancel() }
                         .disabled(saving)
                 }
             }
@@ -1239,7 +1238,6 @@ struct SubagentOverrideSheet: View {
                 message = String(localized: "已恢复继承默认")
             }
             await onDone(error, message)
-            dismiss()
         }
     }
 }
@@ -1366,11 +1364,37 @@ struct ProjectsPage: View {
     // 写面（P-009 写面波次①）：移除/恢复——nil=成功；写面禁静默（成功/失败都上屏）
     @State private var actionNotice: String?
     @State private var actionNoticeIsError = false
-    @State private var pendingDelete: ProjectEntry?
     @State private var actionBusy = false
-    // 写面波次④：同时删除数据（measure nil=服务不可用隐藏选项，web 同口径）
+    // 写面波次④：同时删除数据（measure nil=服务不可用隐藏选项，web 同口径）；
+    // 二段确认打包 bytes 值，避免切换阶段时 .task 重置 measuredBytes 导致显示「删除 0 B」
     @State private var measuredBytes: Int?
-    @State private var pendingPurge: ProjectEntry?
+    @State private var deleteDialog: ProjectDeleteDialog?
+
+    enum ProjectDeleteDialog: Equatable {
+        case confirmRemove(ProjectEntry)
+        case confirmPurge(ProjectEntry, Int)
+
+        var project: ProjectEntry {
+            switch self {
+            case .confirmRemove(let p), .confirmPurge(let p, _): return p
+            }
+        }
+
+        var removeId: String? {
+            if case .confirmRemove(let p) = self { return p.id }
+            return nil
+        }
+    }
+
+    private var pendingDelete: ProjectEntry? {
+        get {
+            if case .confirmRemove(let p) = deleteDialog { return p }
+            return nil
+        }
+        nonmutating set {
+            deleteDialog = newValue.map { .confirmRemove($0) }
+        }
+    }
 
     enum Phase: Equatable { case loading, loaded, failed, notConnected }
 
@@ -1441,72 +1465,75 @@ struct ProjectsPage: View {
         .accessibilityIdentifier("18-projects-page")
         .task { await load() }
         .refreshable { await load() }
-        // 移除确认（软删可撤销）。写面波次④：hostId=local 时呈现「同时删除数据」
-        // 复选项（呈现时 measure 显示大小；nil=服务不可用隐藏——web 同口径）；
-        // 勾选后移除成功转二段破坏性确认（pendingPurge）。
+        // 移除确认（软删可撤销）与彻底删除二段确认（单 confirmationDialog 驱动，消除双修饰符竞态与「删除 0 B」）
         .confirmationDialog(
-            String(format: String(localized: "移除项目「%@」？"), pendingDelete?.name ?? ""),
+            deleteDialogTitle,
             isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }),
+                get: { deleteDialog != nil },
+                set: { if !$0 { deleteDialog = nil } }),
             titleVisibility: .visible) {
-            // 写面波次④：confirmationDialog 不支持复选控件——iOS 标准模式 =
-            // 双 destructive 按钮（canDeleteData 时多一个「移除并删除数据」项，
-            // 大小由呈现时 measure 提供；nil=服务不可用只给仅移除——web 同口径）
-            if let bytes = measuredBytes {
-                Button(String(format: String(localized: "移除并删除数据（%@）"), formatBytesLocal(bytes)),
+            switch deleteDialog {
+            case .confirmRemove(let target):
+                if let bytes = measuredBytes {
+                    Button(String(format: String(localized: "移除并删除数据（%@）"), formatBytesLocal(bytes)),
+                           role: .destructive) {
+                        deleteDialog = .confirmPurge(target, bytes)
+                    }
+                    .accessibilityIdentifier("18-act-remove-with-data")
+                }
+                Button(String(localized: "仅移除"), role: .destructive) {
+                    deleteDialog = nil
+                    Task {
+                        let error = await session.connection.deleteProject(id: target.id, hostId: target.hostId)
+                        actionNotice = error ?? String(format: String(localized: "已移除 %@"), target.name)
+                        actionNoticeIsError = error != nil
+                        await load()
+                    }
+                }
+                .accessibilityIdentifier("18-act-remove-confirm")
+                Button(String(localized: "取消"), role: .cancel) { deleteDialog = nil }
+            case .confirmPurge(let target, let bytes):
+                Button(String(format: String(localized: "删除 %@"), formatBytesLocal(bytes)),
                        role: .destructive) {
-                    guard let target = pendingDelete else { return }
-                    pendingDelete = nil
-                    measuredBytes = bytes
-                    pendingPurge = target
+                    deleteDialog = nil
+                    Task {
+                        let error = await session.connection.deleteProjectData(id: target.id, hostId: target.hostId)
+                        actionNotice = error ?? String(format: String(localized: "已删除 %@ 及其数据"), target.name)
+                        actionNoticeIsError = error != nil
+                        await load()
+                    }
                 }
-                .accessibilityIdentifier("18-act-remove-with-data")
+                .accessibilityIdentifier("18-act-purge-confirm")
+                Button(String(localized: "取消"), role: .cancel) { deleteDialog = nil }
+            case nil:
+                EmptyView()
             }
-            Button(String(localized: "仅移除"), role: .destructive) {
-                guard let target = pendingDelete else { return }
-                pendingDelete = nil
-                Task {
-                    let error = await session.connection.deleteProject(id: target.id, hostId: target.hostId)
-                    actionNotice = error ?? String(format: String(localized: "已移除 %@"), target.name)
-                    actionNoticeIsError = error != nil
-                    await load()
-                }
-            }
-            .accessibilityIdentifier("18-act-remove-confirm")
-            Button(String(localized: "取消"), role: .cancel) { pendingDelete = nil }
         } message: {
-            Text(String(localized: "它会从侧栏和项目选择器中移除，会话仍保留在最近和搜索中，磁盘上的文件不受影响。"))
+            switch deleteDialog {
+            case .confirmRemove:
+                Text(String(localized: "它会从侧栏和项目选择器中移除，会话仍保留在最近和搜索中，磁盘上的文件不受影响。"))
+            case .confirmPurge:
+                Text(String(localized: "将永久删除该项目在桌面端磁盘上的会话与数据，此操作无法撤销（项目本身保持已移除状态）。"))
+            case nil:
+                EmptyView()
+            }
         }
-        .task(id: pendingDelete?.id) {
+        .task(id: deleteDialog?.removeId) {
             measuredBytes = nil
-            guard let target = pendingDelete, target.hostId == "local" else { return }
+            guard case .confirmRemove(let target) = deleteDialog, target.hostId == "local" else { return }
             measuredBytes = await session.connection.measureProjectData(
                 ids: [target.id], hostId: target.hostId)?.bytes
         }
-        // 彻底删除数据二段确认（破坏性不可恢复——web confirm.data.word「删除」
-        // 强确认口径；拒绝三态由 deleteProjectData 文案上屏）
-        .confirmationDialog(
-            String(format: String(localized: "删除「%@」的数据？"), pendingPurge?.name ?? ""),
-            isPresented: Binding(
-                get: { pendingPurge != nil },
-                set: { if !$0 { pendingPurge = nil } }),
-            titleVisibility: .visible) {
-            Button(String(format: String(localized: "删除 %@"), formatBytesLocal(measuredBytes ?? 0)),
-                   role: .destructive) {
-                guard let target = pendingPurge else { return }
-                pendingPurge = nil
-                Task {
-                    let error = await session.connection.deleteProjectData(id: target.id, hostId: target.hostId)
-                    actionNotice = error ?? String(format: String(localized: "已删除 %@ 及其数据"), target.name)
-                    actionNoticeIsError = error != nil
-                    await load()
-                }
-            }
-            .accessibilityIdentifier("18-act-purge-confirm")
-            Button(String(localized: "取消"), role: .cancel) { pendingPurge = nil }
-        } message: {
-            Text(String(localized: "将永久删除该项目在桌面端磁盘上的会话与数据，此操作无法撤销（项目本身保持已移除状态）。"))
+    }
+
+    private var deleteDialogTitle: String {
+        switch deleteDialog {
+        case .confirmRemove(let target):
+            return String(format: String(localized: "移除项目「%@」？"), target.name)
+        case .confirmPurge(let target, _):
+            return String(format: String(localized: "删除「%@」的数据？"), target.name)
+        case nil:
+            return ""
         }
     }
 

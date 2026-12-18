@@ -114,27 +114,10 @@ fun ProjectsScreen(
     val connected = mode is AppSession.Mode.Connected
     LaunchedEffect(connected) { if (connected) reload() }
 
-    Column(modifier = Modifier.fillMaxSize().background(BiuZBg).statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(horizontal = BiuZSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "‹",
-                fontSize = 26.sp,
-                color = BiuZText,
-                modifier = Modifier
-                    .clip(BiuZRadius.small)
-                    .clickable { onBack() }
-                    .padding(horizontal = BiuZSpacing.md),
-            )
-            Text(
-                text = stringResource(R.string.projects_title),
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-            )
-        }
+    SettingsPageScaffold(
+        title = stringResource(R.string.projects_title),
+        onBack = onBack,
+    ) {
         HorizontalDivider(color = BiuZBorder)
 
         when {

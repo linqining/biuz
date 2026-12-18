@@ -156,24 +156,26 @@ internal fun RemoteConversationStore.parseInteractionImpl(json: JSONValue): Remo
         val prompt = payload["prompt"]?.stringValue ?: dict["prompt"]?.stringValue
         if (!prompt.isNullOrBlank()) title = prompt
     }
+    val detailObj = payload["detail"]?.objectValue
     val command = dict["command"]?.stringValue
         ?: dict["inputText"]?.stringValue
         ?: payload["command"]?.stringValue
         ?: payload["inputText"]?.stringValue
+        ?: detailObj?.get("command")?.stringValue
         ?: payload["text"]?.stringValue
     val path = dict["path"]?.stringValue
         ?: dict["workspacePath"]?.stringValue
         ?: payload["path"]?.stringValue
         ?: payload["workspacePath"]?.stringValue
+        ?: detailObj?.get("file_path")?.stringValue
+        ?: detailObj?.get("path")?.stringValue
     val impact = dict["impact"]?.stringValue
         ?: dict["description"]?.stringValue
         ?: payload["impact"]?.stringValue
+        ?: payload["summary"]?.stringValue
         ?: payload["description"]?.stringValue
     val options = (dict["options"]?.arrayValue ?: payload["options"]?.arrayValue ?: emptyList())
         .mapNotNull { element ->
-            // A-3：options 保留 (id,label) 对——应答时原样回传 optionId，label 仅作展示。
-            // 服务端 options 元素形状【未取证】，宽容链：对象取 id/optionId + label/title，
-            // 裸字符串 id=label=该串。
             val text = element.stringValue
             if (!text.isNullOrEmpty()) {
                 return@mapNotNull RemoteInteractionOption(id = text, label = text)
@@ -183,8 +185,9 @@ internal fun RemoteConversationStore.parseInteractionImpl(json: JSONValue): Remo
             if (optionId.isNullOrEmpty()) return@mapNotNull null
             RemoteInteractionOption(
                 id = optionId,
-                label = obj["label"]?.stringValue ?: optionId,
+                label = obj["label"]?.stringValue ?: obj["title"]?.stringValue ?: optionId,
                 description = obj["description"]?.stringValue,
+                kind = obj["kind"]?.stringValue,
             )
         }
     // G-017：plan_approval 计划文本。宽容链：renderContext.plan / 顶层 plan /

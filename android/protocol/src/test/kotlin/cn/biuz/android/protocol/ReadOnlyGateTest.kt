@@ -72,18 +72,13 @@ class ReadOnlyGateTest {
         assertEquals(V4CommandClassification.command, verdict.classification)
     }
 
-    // 断言口径注记：iOS 原文此处断言 draft 分类为 .command（ReadOnlyGateTests.swift:43），
-    // 与 iOS 实现代码一致（ReadOnlyGate.swift:294 末行 return .command；:293 注释却写
-    // 「保留 session 语义」——注释与代码矛盾在 iOS 原文即存在）。上游佐证：firstInput
-    // 缺省 → phase=draft 空会话不驱动 turn【实证·上游仓 command.ts:45】。本测试按 iOS
-    // 测试原文断言 .command，Kotlin 实现（ReadOnlyGate.kt:334）行为逐字对应。
     @Test
     fun testConversationEnvelopeCreateSessionDraftAllowed() {
         val envelope = envelope(type = "createSession", firstInput = null)
         val verdict = ReadOnlyGate.inspect(
             channel = "zcode-agent", command = "sendConversationCommandV4", arg = envelope)
         assertFalse(verdict.isBlocked, "createSession 无 firstInput（draft）应放行")
-        assertEquals(V4CommandClassification.command, verdict.classification)
+        assertEquals(V4CommandClassification.session, verdict.classification)
     }
 
     @Test
@@ -147,17 +142,26 @@ class ReadOnlyGateTest {
 
     @Test
     fun testGitCheckpointCreateRestoreAllowed() {
-        // P3-11 检查点（2026-10-06 前置裁决）：创建/恢复与 web 对齐桌面
-        // 代执行（gitCheckpointService 四方法词表，立项报告 §8.1:579，gitCheckpoint.ts:14-17）；
-        // 移动端恢复入口硬要求 destructive 确认弹层。deleteCheckpoint 无 UI 入口维持拦截。
-        for (command in listOf("diffCheckpoints", "createCheckpoint", "restoreBetweenCheckpoints")) {
+        // 2026-12-18 边界裁决：restoreBetweenCheckpoints 直接覆盖工作区文件，收紧为拦截；
+        // diffCheckpoints/createCheckpoint 放行；deleteCheckpoint 维持拦截。
+        for (command in listOf("diffCheckpoints", "createCheckpoint")) {
             val verdict = ReadOnlyGate.inspect(
                 channel = "git-checkpoint", command = command, arg = RPCValue.Undefined)
-            assertFalse(verdict.isBlocked, "git-checkpoint.$command 应放行（桌面代执行）")
+            assertFalse(verdict.isBlocked, "git-checkpoint.$command 应放行")
         }
-        val deleteVerdict = ReadOnlyGate.inspect(
-            channel = "git-checkpoint", command = "deleteCheckpoint", arg = RPCValue.Undefined)
-        assertTrue(deleteVerdict.isBlocked, "git-checkpoint.deleteCheckpoint 无 UI 入口应拦截")
+        for (command in listOf("deleteCheckpoint", "restoreBetweenCheckpoints")) {
+            val verdict = ReadOnlyGate.inspect(
+                channel = "git-checkpoint", command = command, arg = RPCValue.Undefined)
+            assertTrue(verdict.isBlocked, "git-checkpoint.$command 属直写工作区/危险操作应拦截")
+        }
+        // setting.saveUserInstructions 直写 ~/.zcode/AGENTS.md → 拦截
+        val saveInst = ReadOnlyGate.inspect(
+            channel = "setting", command = "saveUserInstructions", arg = RPCValue.Undefined)
+        assertTrue(saveInst.isBlocked, "setting.saveUserInstructions 直写宿主机文件应拦截")
+        // mcp-sync.listWorkspaceMcpServerStatuses 为只读查询 → 放行
+        val mcpList = ReadOnlyGate.inspect(
+            channel = "mcp-sync", command = "listWorkspaceMcpServerStatuses", arg = RPCValue.Undefined)
+        assertFalse(mcpList.isBlocked, "mcp-sync.listWorkspaceMcpServerStatuses 只读查询应放行")
     }
 
     @Test

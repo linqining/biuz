@@ -259,4 +259,19 @@ class ProjectBoardTest {
         val group = projectBoard(rows).projects.single()
         assertEquals(2, group.unreadCount, "未读汇总 = 组内有未读行数")
     }
+
+    @Test
+    fun conversationListCachePreservesSameEpochAndClearsOnEpochChange() {
+        ConversationListCache.clear()
+        val sample = listOf(row("c1", "/Users/mac/projects/alpha", 500))
+        ConversationListCache.epoch = 7
+        ConversationListCache.conversations = sample
+        ConversationListCache.lastLoadedAtMs = System.currentTimeMillis()
+        assertEquals(1, ConversationListCache.forEpoch(7).size)
+        assertEquals(true, ConversationListCache.isFresh(7))
+        assertEquals(emptyList<cn.biuz.android.protocol.Conversation>(), ConversationListCache.forEpoch(8))
+        assertEquals(false, ConversationListCache.isFresh(8))
+        ConversationListCache.clear()
+        assertEquals(false, ConversationListCache.isFresh(7))
+    }
 }

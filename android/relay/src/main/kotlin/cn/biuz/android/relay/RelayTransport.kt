@@ -1196,14 +1196,20 @@ class RelayTransport(
         // 重组完成的字节随 withLock 返回值带出（iOS `case .completed(let bytes, …)` 枚举携带值的等价承载）
         var handler: ((ByteArray) -> Unit)? = null
         var completedBytes: ByteArray? = null
+        var degradedCallback: ((String) -> Unit)? = null
+        var degradedReason: String? = null
         mutex.withLock {
             when (val result = assembler.accept(fragment)) {
                 is RelayFrameAssembler.AcceptResult.Incomplete ->
                     result.ackMessageSeq?.let { sendAckLocked(it) }
                 is RelayFrameAssembler.AcceptResult.Duplicate -> sendAckLocked(result.ackMessageSeq)
                 is RelayFrameAssembler.AcceptResult.Fault -> {
-                    log(RelayLogKind.error, "下行帧丢弃 · ${result.reason}")
-                    sendAckLocked(fragment.messageSeq) // 防桌面端无限重传（:874）
+                    // 上游 webRemoteControlAcknowledgedRelayProtocol.ts:281-284：
+                    // 校验失败绝不回 ACK，直接置桥降级触发重建
+                    log(RelayLogKind.error, "下行帧校验失败（${result.reason}）· 通道 degraded")
+                    frameDegraded = true
+                    degradedReason = "rpcFrame.${result.reason}"
+                    degradedCallback = bridgeDegradedHandler
                 }
                 is RelayFrameAssembler.AcceptResult.Completed -> {
                     sendAckLocked(result.messageSeq)
@@ -1211,6 +1217,10 @@ class RelayTransport(
                     handler = rpcMessageHandler
                 }
             }
+        }
+        degradedReason?.let { reason ->
+            degradedCallback?.invoke(reason)
+            return
         }
         handler?.invoke(completedBytes ?: return)
     }

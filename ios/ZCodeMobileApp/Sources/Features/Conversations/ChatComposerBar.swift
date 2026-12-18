@@ -245,8 +245,9 @@ struct ComposerBar: View {
                 pendingAttachmentSource = source
                 showAttachmentSource = false
             }
-            .presentationDetents([.height(560)])
+            .presentationDetents([.height(560), .large])
             .presentationDragIndicator(.hidden)
+            .presentationBackground(T.bgElevated)
         }
         // 五选择器自绘面板（协作/投递/执行目标/思考；模型已迁二级选择器）：行按钮
         // label=项名——test07 以 app.buttons label 精确匹配「云端沙盒 / E2E-Relay-Mac」、
@@ -827,8 +828,9 @@ struct ComposerBar: View {
 
     /// 模型兜底 pill：重取 getView，成功开模型面板、失败提示（05-chip-* identifier
     /// 与 remoteChips 同名——两支互斥渲染，同屏不重复）
-    /// G16 粘贴附件：剪贴板图片 → jpeg 入待发；文件 URL → 按扩展名猜 mime 读字节；
-    /// 纯文本 → 追加草稿（web 粘贴文本即输入同语义）；无可粘内容如实提示不静默。
+    /// G16 粘贴附件：剪贴板图片 → jpeg 入待发并立即触发上传；本地文件 URL（`isFileURL`）→
+    /// 后台线程读字节入待发并触发上传（避免非文件 https URL 触发主线程同步网络请求）；
+    /// 纯文本 / 网页链接 → 追加草稿；无可粘内容如实提示不静默。
     private func pasteAttachment() {
         let board = UIPasteboard.general
         if let image = board.image {
@@ -840,31 +842,33 @@ struct ComposerBar: View {
             }
             if viewModel.uploads.add(name: String(localized: "粘贴图片.jpg"), mediaType: "image/jpeg", data: data) {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                Task { await startUploadIfNeeded() }
             }
             return
         }
-        if let url = board.url {
+        if let url = board.url, url.isFileURL {
             let name = url.lastPathComponent
-            let ext = url.pathExtension.lowercased()
-            let mime: String
-            switch ext {
-            case "png": mime = "image/png"
-            case "jpg", "jpeg": mime = "image/jpeg"
-            case "gif": mime = "image/gif"
-            case "webp": mime = "image/webp"
-            case "pdf": mime = "application/pdf"
-            case "mp4", "mov": mime = "video/mp4"
-            case "mp3", "m4a": mime = "audio/mpeg"
-            default: mime = "application/octet-stream"
-            }
-            if let data = try? Data(contentsOf: url) {
-                if viewModel.uploads.add(name: name, mediaType: mime, data: data) {
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+            let mime = AttachmentUploadService.mediaType(forFileExtension: url.pathExtension)
+            Task {
+                let data: Data? = await Task.detached(priority: .userInitiated) {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    return try? Data(contentsOf: url)
+                }.value
+                await MainActor.run {
+                    guard let data else {
+                        viewModel.uploads.setHint(String(localized: "《\(name)》读取失败，已跳过"))
+                        return
+                    }
+                    if viewModel.uploads.add(name: name, mediaType: mime, data: data) {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        Task { await startUploadIfNeeded() }
+                    }
                 }
-                return
             }
+            return
         }
-        if let text = board.string, !text.isEmpty {
+        if let text = board.string ?? board.url?.absoluteString, !text.isEmpty {
             let current = viewModel.draft
             viewModel.draft = current.isEmpty ? text : current + "\n" + text
             return
@@ -1437,25 +1441,33 @@ struct ComposerBar: View {
 
     private func importFiles(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result else { return }
-        var addedAny = false
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                viewModel.uploads.setHint(String(localized: "《\(url.lastPathComponent)》读取失败，已跳过"))
-                continue
+        Task {
+            let loaded: [(name: String, mime: String, data: Data?)] = await Task.detached(priority: .userInitiated) {
+                urls.map { url in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let data = try? Data(contentsOf: url)
+                    let mime = AttachmentUploadService.mediaType(forFileExtension: url.pathExtension)
+                    return (url.lastPathComponent, mime, data)
+                }
+            }.value
+            var addedAny = false
+            await MainActor.run {
+                for item in loaded {
+                    guard let data = item.data else {
+                        viewModel.uploads.setHint(String(localized: "《\(item.name)》读取失败，已跳过"))
+                        continue
+                    }
+                    if viewModel.uploads.add(name: item.name, mediaType: item.mime, data: data) {
+                        addedAny = true
+                    }
+                }
             }
-            if viewModel.uploads.add(
-                name: url.lastPathComponent,
-                mediaType: AttachmentUploadService.mediaType(forFileExtension: url.pathExtension),
-                data: data) {
-                addedAny = true
+            // 单路批量补传（§11.2 并发治理：此前每 URL 一路 Task，多选 N 个文件即
+            // N 路并发上传事务，可击穿服务端 staged 64MB 预算）
+            if addedAny {
+                await startUploadIfNeeded()
             }
-        }
-        // 单路批量补传（§11.2 并发治理：此前每 URL 一路 Task，多选 N 个文件即
-        // N 路并发上传事务，可击穿服务端 staged 64MB 预算）
-        if addedAny {
-            Task { await startUploadIfNeeded() }
         }
     }
 

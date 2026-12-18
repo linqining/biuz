@@ -23,6 +23,7 @@ import cn.biuz.android.protocol.Conversation
 import cn.biuz.android.protocol.ExecutorKind
 import cn.biuz.android.protocol.JSONValue
 import cn.biuz.android.protocol.RPCError
+import kotlinx.coroutines.launch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -317,7 +318,7 @@ class RemoteConversationCommandTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 4, toSeq = 4,
+                fromSeq = 3, toSeq = 4,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -334,7 +335,7 @@ class RemoteConversationCommandTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 5, toSeq = 5,
+                fromSeq = 4, toSeq = 5,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -368,7 +369,7 @@ class RemoteConversationCommandTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 6, toSeq = 6,
+                fromSeq = 5, toSeq = 6,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -697,6 +698,130 @@ class RemoteConversationCommandTest {
         assertEquals("", failed.id, "空 provider 创建如实失败（空 id）")
         assertTrue(f.store.lastCreateFailureText().contains("模型选择不完整"))
         assertEquals(before, f.transport.sendCallCount, "空选拦截不上线缆")
+    }
+
+    // MARK: Batch 1 回归门（P7 两步式启动工作流 + P8 taskGroupHostId + M4 多块 base64 + M5 状态刷新）
+
+    @Test
+    fun startSavedWorkflow_twoStepCreateAndLaunch_andRollsBackOnReject() = runTest {
+        val f = Fixture(this)
+        // ① 成功路径：createSession → startSavedWorkflow(createdSessionId)，回执携带 sessionId
+        f.transport.sendReplyScript.addLast(
+            testObj(
+                "status" to JSONValue.Str("accepted"),
+                "result" to testObj("type" to JSONValue.Str("createSession"), "sessionId" to JSONValue.Str("wf-sess-1")),
+            ),
+        )
+        f.transport.sendReplyScript.addLast(
+            testObj(
+                "status" to JSONValue.Str("accepted"),
+                "result" to testObj(
+                    "type" to JSONValue.Str("startSavedWorkflow"),
+                    "runId" to JSONValue.Str("run-1"),
+                    "toolCallId" to JSONValue.Str("launch-1"),
+                ),
+            ),
+        )
+        val okAck = f.store.startSavedWorkflow(conversationId = null, name = "deploy", scope = "project", args = null)
+        advanceUntilIdle()
+        assertEquals("accepted", okAck?.get("status")?.stringValue)
+        assertEquals("wf-sess-1", okAck?.get("sessionId")?.stringValue, "成功回执应附新建 sessionId 供导航")
+        assertEquals(2, f.transport.sendArgs.size)
+        assertEquals("createSession", f.transport.sendArgs[0]["envelope"]!!.objectValue!!["type"]?.stringValue)
+        val startEnv = f.transport.sendArgs[1]["envelope"]!!.objectValue!!
+        assertEquals("startSavedWorkflow", startEnv["type"]?.stringValue)
+        assertEquals("wf-sess-1", startEnv["sessionId"]?.stringValue)
+
+        // ② 失败回滚：createSession 成功但 startSavedWorkflow 被拒 → 自动发 deleteSession 回收空会话
+        f.transport.sendReplyScript.addLast(
+            testObj(
+                "status" to JSONValue.Str("accepted"),
+                "result" to testObj("type" to JSONValue.Str("createSession"), "sessionId" to JSONValue.Str("wf-sess-orphan")),
+            ),
+        )
+        f.transport.sendReplyScript.addLast(
+            ack("rejected", reasonCode = "fault.command.savedWorkflowStartRejected.notFound", message = "not found"),
+        )
+        f.transport.sendReplyScript.addLast(ack("accepted"))
+        val failAck = f.store.startSavedWorkflow(conversationId = null, name = "missing", scope = "project", args = null)
+        advanceUntilIdle()
+        assertEquals("rejected", failAck?.get("status")?.stringValue)
+        assertEquals(5, f.transport.sendArgs.size, "createSession + startSavedWorkflow + deleteSession 三连")
+        val deleteEnv = f.transport.sendArgs[4]["envelope"]!!.objectValue!!
+        assertEquals("deleteSession", deleteEnv["type"]?.stringValue)
+        assertEquals("wf-sess-orphan", deleteEnv["sessionId"]?.stringValue)
+    }
+
+    @Test
+    fun taskGroupHostId_stripsRemotePrefixMatchingUpstream() = runTest {
+        val f = Fixture(this)
+        assertEquals("local", f.store.taskGroupHostId(null))
+        assertEquals("local", f.store.taskGroupHostId("local:/Users/mac/repo"))
+        assertEquals("remote:ssh:host:22:alice", f.store.taskGroupHostId("remote:ssh:host:22:alice:/home/alice/repo"))
+        assertEquals("remote:wsl:Ubuntu", f.store.taskGroupHostId("remote:wsl:Ubuntu:/home/u/repo"))
+        assertEquals("remote:docker:ctr1", f.store.taskGroupHostId("remote:docker:ctr1:/workspace"))
+    }
+
+    @Test
+    fun decodeChunks_multiChunk512KiBPreservesExactBytes() = runTest {
+        val f = Fixture(this)
+        val chunkSize = 512 * 1024 // % 3 == 2 → 块 0 结尾带 '=' padding
+        val tailSize = 64 * 1024
+        val original = ByteArray(chunkSize + tailSize) { (it % 251).toByte() }
+        val encoder = java.util.Base64.getEncoder()
+        val b64Chunk0 = encoder.encodeToString(original.copyOfRange(0, chunkSize))
+        val b64Chunk1 = encoder.encodeToString(original.copyOfRange(chunkSize, original.size))
+        assertTrue(b64Chunk0.endsWith("="))
+
+        val decoded = f.store.decodeChunks(listOf(b64Chunk0, b64Chunk1))
+        assertNotNull(decoded)
+        assertEquals(original.size, decoded.size)
+        assertTrue(decoded.contentEquals(original))
+    }
+
+    @Test
+    fun stateUpdatedNonPanelKey_emitsPanelStateUpdatedEvent() = runTest {
+        val f = Fixture(this)
+        f.store.messages("sess-m5")
+        advanceUntilIdle()
+        f.frameSurface.emit(
+            "conversation/sess-m5",
+            frame(
+                topic = "conversation/sess-m5", subscriptionId = "sub-c-1",
+                fromSeq = 0, toSeq = 1,
+                snapshot = snapshotJson(revision = 1),
+            ),
+        )
+        advanceUntilIdle()
+        val allEvents = mutableListOf<ConversationEvent>()
+        val collectJob = backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            f.store.observeConversations().collect { event ->
+                allEvents.add(event)
+            }
+        }
+        // modelSelection 此前不在硬编码键列表里，改完 M5 后必须发出 PanelStateUpdated
+        f.frameSurface.emit(
+            "conversation/sess-m5",
+            frame(
+                topic = "conversation/sess-m5", subscriptionId = "sub-c-1",
+                fromSeq = 1, toSeq = 2,
+                deltas = listOf(
+                    testObj(
+                        "op" to JSONValue.Str("state.updated"),
+                        "patch" to testObj(
+                            "modelSelection" to testObj("modelId" to JSONValue.Str("glm-new")),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        val panelEvents = allEvents.filterIsInstance<ConversationEvent.PanelStateUpdated>().map { it.conversationId }
+        assertTrue(
+            panelEvents.contains("sess-m5"),
+            "任意非空 state.updated 必须广播 PanelStateUpdated; model=${f.store.sessionModelSelection("sess-m5")?.model} events=$allEvents",
+        )
+        collectJob.cancel()
     }
 }
 

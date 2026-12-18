@@ -30,12 +30,12 @@ class StaleSnapshotGuardTest {
 
     @Test
     fun snapshotOlderThanWatermarkIsDropped() {
-        assertTrue(drop(toSeq = 2, watermarkSeq = 7), "toSeq 落后水位 → 旧帧")
-        assertTrue(drop(toSeq = 7, watermarkSeq = 7), "toSeq 相等 → 已应用过")
+        assertTrue(drop(toSeq = 2, watermarkSeq = 7), "toSeq 严格落后水位 → 旧帧")
     }
 
     @Test
     fun snapshotAtOrAheadOfWatermarkIsApplied() {
+        assertFalse(drop(toSeq = 7, watermarkSeq = 7), "toSeq 等于水位 → 合法（空闲 resync/换订快照）")
         assertFalse(drop(toSeq = 8, watermarkSeq = 7), "水位之后 → 新帧")
         assertFalse(drop(toSeq = 1, watermarkSeq = null), "首次快照（无水位）→ 应用")
     }

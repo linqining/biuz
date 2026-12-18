@@ -66,9 +66,24 @@ object ConnectURLParser {
         return parseRelayLinkToken(trimmed)
     }
 
+    /**
+     * 受信任云中继域名白名单（防恶意二维码/链接外泄 ZCode JWT）：
+     * 官方 zcode.z.ai 与本地回环地址（E2E/开发替身）。
+     */
+    fun isTrustedRelayHost(host: String, extraTrustedHosts: Set<String> = emptySet()): Boolean {
+        val lower = host.trim().lowercase()
+        if (lower.isEmpty()) return false
+        if (lower == "zcode.z.ai" || lower == "127.0.0.1" || lower == "localhost" || lower == "::1") {
+            return true
+        }
+        return extraTrustedHosts.any { it.trim().lowercase() == lower }
+    }
+
     private fun parseRelayLinkToken(piece: String): RelayLinkConfig? {
         val components = UrlComponents.parse(piece) ?: return null
         if (components.scheme?.lowercase() != "https") return null
+        val host = components.host ?: return null
+        if (!isTrustedRelayHost(host)) return null
         if (!components.path.orEmpty().lowercase().startsWith("/remote/")) return null
         if (piece.lowercase().contains("token=")) return null
         val query = components.queryItems
@@ -78,7 +93,6 @@ object ConnectURLParser {
         val hash = value("hash")
         val mid = value("mid")
 
-        val host = components.host ?: return null
         // V1（有 hash）：wss://host/ws?mid=…
         // V2（无 hash，3.16.2 起）：wss://host/api/v1/remote/ws2，token 在建连时追加
         //   （iOS RelayLink.swift:9-24 / relay-v2-pairing.md §WebSocket）

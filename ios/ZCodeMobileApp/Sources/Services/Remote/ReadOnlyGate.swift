@@ -119,15 +119,10 @@ enum ReadOnlyGate {
     /// 窗口级 mutation（window-controller.mutateTask）。
     private static let channelDirectWriteCommands: [String: Set<String>] = [
         "terminal": ["create", "write", "resize", "dispose"],
-        // setting.update 放行（P3-11 桌面设置同步：桌面代执行写，移动端「桌面设置」
-        // 页修改入口，UI 带 confirmationDialog 确认后下发；与 git 写族同分类）。
-        // updateDataBaseDir（桌面数据库目录迁移写）不属远控面，维持拦截。
-        "setting": ["updateDataBaseDir"],
-        // settingService：上游 channels.ts:106 实证真实频道为 `setting`（上一行），
-        // 「settingService」只是 web main.tsx 的 TS 服务对象名、从不是 wire 频道。
-        // 本条目保留为防御性补拦（若某桌面暴露同名频道，updateDataBaseDir 仍拦截，
-        // 拦截面从严）；客户端 DesktopSettingsPage.settingCall 已只探 `setting`。
-        "settingService": ["updateDataBaseDir"],
+        // setting.update 放行（桌面设置同步）；updateDataBaseDir（目录迁移）与
+        // saveUserInstructions（直写 ~/.zcode/AGENTS.md，2026-12-18 边界裁决）维持拦截。
+        "setting": ["updateDataBaseDir", "saveUserInstructions"],
+        "settingService": ["updateDataBaseDir", "saveUserInstructions"],
         "onboarding-record": [
             "appendRecord", "dismissOnboarding", "claimAnonymousRecord",
             "syncSettingsFromRecord", "updateRecordPreferences", "clearRecords",
@@ -136,11 +131,9 @@ enum ReadOnlyGate {
             "copyClaudeAgentsFileToZcodeAgentsFile", "importSelected",
             "markFirstRunPromptHandled",
         ],
-        // P3-11 放行（2026-10-06 前置裁决）：createCheckpoint/
-        // restoreBetweenCheckpoints 与 web 对齐桌面代执行（gitCheckpointService 四方法
-        // 词表见立项报告 §8.1，gitCheckpoint.ts:14-17）；移动端恢复入口硬要求
-        // destructive 确认弹层。deleteCheckpoint 无 UI 入口，维持拦截。
-        "git-checkpoint": ["deleteCheckpoint"],
+        // 2026-12-18 边界裁决：restoreBetweenCheckpoints 直接覆盖工作区文件（与 applyFileRewind
+        // 等价）收紧为拦截；deleteCheckpoint 维持拦截。
+        "git-checkpoint": ["deleteCheckpoint", "restoreBetweenCheckpoints"],
         "credential": ["save", "delete"],
         "oauth": [
             "startOAuth", "startOAuthWithPolling", "handleCallback", "refreshToken",
@@ -173,7 +166,9 @@ enum ReadOnlyGate {
         ],
         "skills": ["setEnabled", "copyToCommon", "removeFromCommon", "deleteSkill"],
         "skill-sync": ["importSkillsArchive"],
-        "mcp-sync": ["listWorkspaceMcpServerStatuses", "saveMcpToUserDirectory", "importMcpServers"],
+        // 2026-12-18 边界裁决：listWorkspaceMcpServerStatuses 为上游手机白名单放行的只读查询，
+        // 移出黑名单；saveMcpToUserDirectory / importMcpServers 写面维持拦截。
+        "mcp-sync": ["saveMcpToUserDirectory", "importMcpServers"],
         "plugin-sync": ["importPluginsArchive", "importMarketplaceSourceArchive"],
         "plugins": [
             "addMarketplace", "removeMarketplace", "updateMarketplace",
@@ -287,14 +282,13 @@ enum ReadOnlyGate {
                 classification: .directWrite,
                 reason: String(localized: "sendConversationCommandV4→\(type)（文件回退直写）"))
         }
-        if firstInputDependentTypes.contains(type),
-           payload?.objectValue?["firstInput"] != nil {
+        if firstInputDependentTypes.contains(type) {
+            let hasFirstInput = payload?.objectValue?["firstInput"] != nil
             return Verdict(
-                classification: .command,
-                reason: nil) // createSession+firstInput：首条指令随建会话下发，桌面开跑
+                classification: hasFirstInput ? .command : .session,
+                reason: nil) // 带 firstInput=command；无 firstInput=空 draft 会话（session）
         }
-        // sendText/stop/resolveInteraction/队列/compact/goal 等全部 command 放行；
-        // 无 firstInput 的 createSession（draft）保留 session 语义。
+        // sendText/stop/resolveInteraction/队列/compact/goal 等全部 command 放行。
         return Verdict(classification: .command, reason: nil)
     }
 }

@@ -227,9 +227,9 @@ final class RelayLinkTests: XCTestCase {
         XCTAssertEqual(frames?.count, 2)
         let fragments = frames!.compactMap { RelayFrameCodec.decode(.object($0)) }
 
-        // 先到 index=1
+        // 先到 index=1：分片未凑齐整条消息前不得回 ACK（防上游丢弃重传缓冲）
         if case .incomplete(let ack) = assembler.accept(fragments[1]) {
-            XCTAssertEqual(ack, 2, "未凑齐也需回 ack（防桌面端重传）")
+            XCTAssertNil(ack, "分片未凑齐前 ackMessageSeq 必须为 nil")
         } else {
             XCTFail("分片未齐应返回 incomplete")
         }
@@ -351,6 +351,48 @@ final class RelayLinkTests: XCTestCase {
             ServerConfig.self, from: JSONEncoder().encode(relayed))
         XCTAssertEqual(roundTrip.relay, link)
         XCTAssertEqual(roundTrip.displayName, "MacBook-Pro-8.local")
+    }
+
+    // MARK: S1 中继可信主机校验 & P5 重组器 reset 水位清零
+
+    func testTrustedRelayHostRejectsUntrustedAndAllowsOfficialAndLoopback() {
+        XCTAssertTrue(ConnectURLParser.isTrustedRelayHost("zcode.z.ai"))
+        XCTAssertTrue(ConnectURLParser.isTrustedRelayHost("127.0.0.1"))
+        XCTAssertTrue(ConnectURLParser.isTrustedRelayHost("localhost"))
+        XCTAssertFalse(ConnectURLParser.isTrustedRelayHost("attacker.example"))
+        XCTAssertFalse(ConnectURLParser.isTrustedRelayHost("zcode.z.ai.evil.com"))
+
+        let badLink = "https://attacker.example/remote/v4?token=eyJ3c3NVcmwiOiJ3c3M6Ly9hdHRhY2tlci5leGFtcGxlL3dzIn0"
+        XCTAssertNil(ConnectURLParser.parseRelayLink(badLink), "不受信任中继主机链接必须拒收")
+    }
+
+    func testAssemblerResetClearsHighestCompletedMessageSeq() {
+        var assembler = RelayFrameAssembler()
+        let data5 = Data("hello-5".utf8)
+        let frag5 = RelayFrameCodec.InboundFragment(
+            bridgeSessionId: "abc123", bridgeGeneration: 1, recoveryId: nil,
+            messageSeq: 5, fragmentIndex: 0, fragmentCount: 1,
+            messageBytes: data5.count, crcValue: RelayFrameCodec.crc32Hex(of: data5), data: data5)
+        if case .completed(let out, let seq) = assembler.accept(frag5) {
+            XCTAssertEqual(out, data5)
+            XCTAssertEqual(seq, 5)
+        } else {
+            XCTFail("首条 seq=5 应完成")
+        }
+
+        // 重连 reset() 必须把 highestCompletedMessageSeq 归零，否则新代际 seq=1 会被误判成 duplicate 丢弃
+        assembler.reset()
+        let data1 = Data("hello-1".utf8)
+        let frag1 = RelayFrameCodec.InboundFragment(
+            bridgeSessionId: "abc123", bridgeGeneration: 2, recoveryId: nil,
+            messageSeq: 1, fragmentIndex: 0, fragmentCount: 1,
+            messageBytes: data1.count, crcValue: RelayFrameCodec.crc32Hex(of: data1), data: data1)
+        if case .completed(let out, let seq) = assembler.accept(frag1) {
+            XCTAssertEqual(out, data1)
+            XCTAssertEqual(seq, 1)
+        } else {
+            XCTFail("reset() 后新连接 seq=1 必须完成，不得误判 duplicate")
+        }
     }
 }
 

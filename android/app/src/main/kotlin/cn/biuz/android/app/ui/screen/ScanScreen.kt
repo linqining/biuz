@@ -20,23 +20,34 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,9 +74,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.settings.AppSettingsStore
 import cn.biuz.android.app.ui.scan.QrAnalyzer
+import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAlpha
+import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgTerm
+import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
+import cn.biuz.android.app.ui.theme.BiuZOrange
+import cn.biuz.android.app.ui.theme.BiuZOrangeDim
 import cn.biuz.android.app.ui.theme.BiuZRadius
+import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.protocol.ConnectURLParser
@@ -209,7 +229,7 @@ fun ScanScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(BiuZBgTerm),
     ) {
         // MARK: 相机预览（互操作层；触摸被下方拦截层全量消费，View 永不收到事件）
         if (permissionGranted && cameraError == null) {
@@ -281,30 +301,30 @@ fun ScanScreen(
             }
 
             else -> {
-                // MARK: 取景框（四角括号 + 扫描线 + 目标格式 mono 提示）与内联红字
+                // MARK: 取景框（iOS ScanView 同构：216dp 框 + BiuZAccent 四角括号 + 居中标题）
+                val accentColor = BiuZAccent
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.align(Alignment.Center),
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(260.dp)
+                            .width(216.dp)
                             .aspectRatio(1f),
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
-                            val corner = size.minDimension * 0.16f
+                            val corner = size.minDimension * 0.14f
                             val bracketWidth = 3.dp.toPx()
-                            val accent = Color(0xFF32F08C)
                             fun cornerPath(x: Float, y: Float, dx: Float, dy: Float) {
                                 drawLine(
-                                    accent,
+                                    accentColor,
                                     Offset(x, y),
                                     Offset(x + dx * corner, y),
                                     strokeWidth = bracketWidth,
                                     cap = StrokeCap.Round,
                                 )
                                 drawLine(
-                                    accent,
+                                    accentColor,
                                     Offset(x, y),
                                     Offset(x, y + dy * corner),
                                     strokeWidth = bracketWidth,
@@ -318,18 +338,27 @@ fun ScanScreen(
                             // 扫描线
                             val y = size.height * scanLineY
                             drawLine(
-                                accent.copy(alpha = BiuZAlpha.nearSolid),
+                                accentColor.copy(alpha = BiuZAlpha.dense),
                                 Offset(size.width * 0.06f, y),
                                 Offset(size.width * 0.94f, y),
-                                strokeWidth = 1.5.dp.toPx(),
+                                strokeWidth = 2.dp.toPx(),
                             )
                         }
                     }
                     Spacer(Modifier.height(BiuZSpacing.md))
                     Text(
+                        text = "对准桌面端出示的连接二维码",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(BiuZSpacing.xs))
+                    Text(
                         text = stringResource(R.string.scan_viewfinder_hint),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = Color.White.copy(alpha = BiuZAlpha.nearSolid),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color.White.copy(alpha = BiuZAlpha.dense),
                         textAlign = TextAlign.Center,
                     )
                     inlineError?.let { error ->
@@ -337,27 +366,41 @@ fun ScanScreen(
                         Text(
                             // l1-s-err-inline：取景框下内联红字（不弹系统弹窗）
                             text = error,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFFF5D5D),
+                            fontSize = 11.sp,
+                            color = BiuZRed,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = BiuZSpacing.lg),
                         )
                     }
                 }
 
-                IconButton(
-                    onClick = onClose,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(BiuZSpacing.sm)
-                        .size(44.dp),
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
                 ) {
-                    Icon(
-                        painter = androidx.compose.ui.res.painterResource(R.drawable.ic_close),
-                        contentDescription = stringResource(R.string.scan_close_cd),
-                        tint = Color.White,
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_close),
+                            contentDescription = stringResource(R.string.scan_close_cd),
+                            tint = Color.White,
+                        )
+                    }
+                    Text(
+                        text = "扫描连接二维码",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.size(44.dp))
                 }
             }
         }
@@ -388,17 +431,36 @@ private fun CameraDeniedCard(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = BiuZSpacing.xl)
+            .clip(BiuZRadius.large)
+            .background(BiuZBgCard)
+            .border(1.dp, BiuZBorder, BiuZRadius.large)
             .padding(BiuZSpacing.lg),
     ) {
-        // l1-s-card-denied：相机权限拒绝引导卡（主 CTA 不死路）
+        // l1-s-card-denied：相机权限拒绝引导卡（iOS ScanView.deniedCard 同构）
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(BiuZOrangeDim),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.QrCodeScanner,
+                contentDescription = null,
+                tint = BiuZOrange,
+                modifier = Modifier.size(22.dp),
+            )
+        }
         Text(
             text = stringResource(R.string.scan_denied_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = BiuZText,
         )
-        Spacer(Modifier.height(BiuZSpacing.sm))
         Text(
             text = stringResource(
                 R.string.scan_denied_body_fmt,
@@ -407,34 +469,48 @@ private fun CameraDeniedCard(
                     else R.string.scan_denied_default_suffix,
                 ),
             ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.White.copy(alpha = BiuZAlpha.nearSolid),
+            fontSize = 12.sp,
+            color = BiuZText3,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(BiuZSpacing.lg))
         Button(
             onClick = onOpenSystemSettings,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
+                .heightIn(min = 44.dp),
             shape = BiuZRadius.medium,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = BiuZAccent,
+                contentColor = BiuZOnAccent,
+            ),
         ) {
-            Text(stringResource(R.string.scan_open_settings))
+            Text(
+                text = stringResource(R.string.scan_open_settings),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
-        Spacer(Modifier.height(BiuZSpacing.xs))
         OutlinedButton(
             onClick = onFallback,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
+                .heightIn(min = 44.dp),
             shape = BiuZRadius.medium,
         ) {
             // l1-s-btn-manual 逃生口（两态共用语义）：回连接页（剪贴板横幅/开发者模式手输）
-            Text(stringResource(R.string.scan_fallback_manual))
+            Text(
+                text = stringResource(R.string.scan_fallback_manual),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZText,
+            )
         }
-        Spacer(Modifier.height(BiuZSpacing.xs))
         androidx.compose.material3.TextButton(onClick = onRetryPermission) {
-            Text(stringResource(R.string.scan_retry_permission), color = Color.White.copy(alpha = BiuZAlpha.dense))
+            Text(
+                text = stringResource(R.string.scan_retry_permission),
+                fontSize = 12.sp,
+                color = BiuZText3,
+            )
         }
     }
 }

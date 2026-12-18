@@ -12,23 +12,40 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.theme.BiuZAlpha
+import cn.biuz.android.app.ui.theme.BiuZBgElevated
+import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBlue
 import cn.biuz.android.app.ui.theme.BiuZBlueDim
 import cn.biuz.android.app.ui.theme.BiuZGreen
@@ -64,6 +81,8 @@ fun BiuzEmptyState(
     title: String,
     modifier: Modifier = Modifier,
     hint: String? = null,
+    icon: ImageVector? = Icons.Outlined.Inbox,
+    iconTint: Color = BiuZText3,
     tag: String? = null,
     action: (@Composable () -> Unit)? = null,
 ) {
@@ -75,11 +94,142 @@ fun BiuzEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
-        Text(text = title, color = BiuZText, fontSize = 15.sp, textAlign = TextAlign.Center)
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .background(BiuZBgInput, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Text(
+            text = title,
+            color = BiuZText,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
         if (hint != null) {
-            Text(text = hint, color = BiuZText3, fontSize = 13.sp, textAlign = TextAlign.Center)
+            Text(text = hint, color = BiuZText3, fontSize = 12.sp, textAlign = TextAlign.Center)
         }
         action?.invoke()
+    }
+}
+
+/** 胶囊搜索框（iOS SearchField 对位：无边框、BiuZBgInput 实底、搜索/清除图标、44dp 高）。 */
+@Composable
+fun BiuzSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    inputTag: String? = null,
+    clearTag: String? = null,
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(BiuZBgInput)
+            .padding(start = BiuZSpacing.md, end = BiuZSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Search,
+            contentDescription = null,
+            tint = BiuZText3,
+            modifier = Modifier.size(16.dp),
+        )
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    fontSize = 15.sp,
+                    color = BiuZText3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 15.sp, color = BiuZText),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .let { if (inputTag != null) it.testTag(inputTag) else it },
+            )
+        }
+        if (value.isNotEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                    .clip(CircleShape)
+                    .clickable { onValueChange("") }
+                    .let { if (clearTag != null) it.testTag(clearTag) else it },
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 分段选择器（iOS ZSegmentedPicker 对位：BiuZBgInput 滑槽 + BiuZBgElevated 滑块）。 */
+@Composable
+fun <T> BiuzSegmentedPicker(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String? = null,
+    tagForOption: ((Int, T) -> String)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(BiuZRadius.medium)
+            .background(BiuZBgInput)
+            .padding(BiuZSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+    ) {
+        options.forEachIndexed { idx, (value, label) ->
+            val isSelected = value == selected
+            val itemTag = tagForOption?.invoke(idx, value) ?: tagPrefix?.let { "$it-$idx" }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp)
+                    .clip(BiuZRadius.small)
+                    .background(if (isSelected) BiuZBgElevated else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                    .let { if (itemTag != null) it.testTag(itemTag) else it },
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) BiuZText else BiuZText2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -117,12 +267,12 @@ fun BiuzLoadingState(
         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
         CircularProgressIndicator(
-            modifier = Modifier.size(20.dp),
-            color = BiuZText2,
-            strokeWidth = 2.dp,
+            modifier = Modifier.size(28.dp),
+            color = BiuZText3,
+            strokeWidth = 3.dp,
         )
         if (text != null) {
-            Text(text = text, color = BiuZText3, fontSize = 13.sp)
+            Text(text = text, color = BiuZText3, fontSize = 12.sp)
         }
     }
 }
@@ -182,18 +332,16 @@ fun BiuzInlineNotice(
 }
 
 /**
- * 品牌主印「批」（brand/seal/png/mark-pi-960.png 按密度分桶 → `drawable/brand_seal`）。
- * 印系规则（brand/seal/README.md + brand-sheet Do/Don't）：印是平的——不加渐变 / 投影 / 描边；
- * 落印之外的场合统一旋转 −2.5°；右下残边是品牌签名，不得修复或裁切。装饰性图形，
- * contentDescription 置空（相邻的「朱批」文字已承载可读名称）。
+ * 品牌主印「批」（brand/seal/png/mark-pi-960.png）。
+ * 默认端正放置与 iOS ZCodeBrandMark 一致；tilted = true 时保留 −2.5° 印角。
  */
 @Composable
-fun SealBrandMark(modifier: Modifier = Modifier, size: Dp = 84.dp) {
+fun SealBrandMark(modifier: Modifier = Modifier, size: Dp = 84.dp, tilted: Boolean = false) {
     Image(
         painter = painterResource(R.drawable.brand_seal),
         contentDescription = null,
         modifier = modifier
             .size(size)
-            .rotate(-2.5f),
+            .let { if (tilted) it.rotate(-2.5f) else it },
     )
 }

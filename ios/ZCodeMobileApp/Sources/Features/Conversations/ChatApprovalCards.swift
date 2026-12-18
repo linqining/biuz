@@ -279,25 +279,8 @@ struct ApprovalInteractionCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("05-approval-decision-error")
             }
-            // P2-7B「稍后处理」（批准/拒绝行下方第三动作，text3 居中行，
-            // 样式照抄 ApprovalSheetView 同名动作）。成功后卡片由桌面 pendingInteractions
-            // 回流撤下（>1s 未至 viewModel 本地遮罩兜底）；hint 走 viewModel.snoozeFeedback
-            // 通道（卡片可能随即收起，提示不能挂在卡片内）。命令不存在（旧桌面端）时
-            // 降级为纯关闭——仅本地收起，不改桌面挂起态
-            TextActionButton(
-                title: snoozeUnsupported
-                    ? "关闭"
-                    : (snoozing ? "稍后中…" : "稍后处理"),
-                tint: T.text3,
-                action: {
-                    if snoozeUnsupported {
-                        Task { await viewModel.dismissInteractionLocally(interaction) }
-                    } else {
-                        snooze()
-                    }
-                },
-                identifier: "05-approval-act-later")
-                .disabled(snoozing)
+            // P4 纠偏：权限请求无自动决议倒计时（CLI 对 permission 发 snooze 是空操作），
+            // 绝不提供「稍后处理」或本地隐藏，防止桌面 Agent 永久阻塞且无入口找回。
         }
         .padding(T.sp3)
         .background(T.bgCard)
@@ -975,6 +958,7 @@ struct UserInputInteractionCard: View {
     @State private var submitting = false
     @State private var snoozing = false
     @State private var snoozeUnsupported = false
+    @State private var autoSnoozeSent = false
     @State private var errorText: String?
     /// G22 多题向导索引（questions.count>1 时逐题呈现；selections/texts 按 qid 键
     /// 天然保留——上游「drafts 引用不重置，回退不清已答」同语义，ElicitationDialog
@@ -1015,6 +999,7 @@ struct UserInputInteractionCard: View {
                     // G22「上一题」按钮（hasPrevious = index>0——上游 :686 同判）
                     if index > 0 {
                         Button(String(localized: "上一题")) {
+                            snoozeAutoResolutionOnInteract()
                             questionIndex = index - 1
                         }
                         .font(T.font(13, .medium))
@@ -1031,6 +1016,7 @@ struct UserInputInteractionCard: View {
                         .accessibilityIdentifier("05-userinput-skip")
                     Button {
                         if index < questions.count - 1 {
+                            snoozeAutoResolutionOnInteract()
                             questionIndex = index + 1
                         } else {
                             submitQuestions()
@@ -1085,20 +1071,15 @@ struct UserInputInteractionCard: View {
                     .foregroundColor(T.red)
                     .accessibilityIdentifier("05-userinput-error")
             }
-            TextActionButton(
-                title: snoozeUnsupported
-                    ? LocalizedStringKey("关闭")
-                    : (snoozing ? LocalizedStringKey("稍后中…") : LocalizedStringKey("稍后处理")),
-                tint: T.text3,
-                action: {
-                    if snoozeUnsupported {
-                        Task { await viewModel.dismissInteractionLocally(interaction) }
-                    } else {
-                        snooze()
-                    }
-                },
-                identifier: "05-userinput-act-later")
-                .disabled(snoozing || submitting)
+            // P4 纠偏：仅在提问处于自动提交倒计时且未暂停时呈现「暂停倒计时」，绝不隐藏卡片
+            if interaction.autoResolutionState == "visibleCountdown", !autoSnoozeSent, !snoozeUnsupported {
+                TextActionButton(
+                    title: snoozing ? LocalizedStringKey("暂停中…") : LocalizedStringKey("暂停倒计时"),
+                    tint: T.text3,
+                    action: { snooze() },
+                    identifier: "05-userinput-act-later")
+                    .disabled(snoozing || submitting)
+            }
         }
         .card()
         .accessibilityElement(children: .contain)
@@ -1251,10 +1232,14 @@ struct UserInputInteractionCard: View {
     private func binding(for questionID: String) -> Binding<String> {
         Binding(
             get: { texts[questionID] ?? "" },
-            set: { texts[questionID] = $0 })
+            set: {
+                if !$0.isEmpty { snoozeAutoResolutionOnInteract() }
+                texts[questionID] = $0
+            })
     }
 
     private func toggle(question: RemoteInteractionQuestion, value: String) {
+        snoozeAutoResolutionOnInteract()
         var current = selections[question.id] ?? []
         if question.multiSelect {
             if current.contains(value) { current.remove(value) } else { current.insert(value) }
@@ -1262,6 +1247,23 @@ struct UserInputInteractionCard: View {
             current = current.contains(value) ? [] : [value]
         }
         selections[question.id] = current
+    }
+
+    /// 对齐 Web ElicitationDialog：用户开始交互（点选/输入/翻题）时静默暂停 5 分钟自动提交定时器
+    private func snoozeAutoResolutionOnInteract() {
+        guard !autoSnoozeSent,
+              !snoozeUnsupported,
+              let state = interaction.autoResolutionState,
+              state != "snoozed" else { return }
+        autoSnoozeSent = true
+        Task {
+            let failure = await viewModel.snoozeInteraction(interaction)
+            await MainActor.run {
+                if failure != nil, viewModel.snoozeUnsupported {
+                    snoozeUnsupported = true
+                }
+            }
+        }
     }
 
     private func submitQuestions() {

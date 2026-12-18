@@ -154,15 +154,14 @@ final class ApprovalSessionModel: InteractionDeciding {
 
     @discardableResult
     func decidePlan(_ interaction: RemotePendingInteraction, action: String, feedback: String? = nil) async -> String? {
-        var answer: [String: JSONValue] = ["action": .string(action)]
-        if let feedback = feedback?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !feedback.isEmpty {
-            answer["freeText"] = .string(feedback)
-        }
+        let answer = ChatViewModel.buildPlanApprovalAnswer(
+            action: action,
+            feedback: feedback,
+            question: interaction.questions.first?.question)
         let ack = await store.resolveInteractionRaw(
             conversationID,
             interactionId: interaction.id,
-            answer: .object(answer))
+            answer: answer)
         beginStampIfAuthoritative(interaction, ack: ack, approved: action == "accept")
         await refreshPendingInteractions()
         return Self.controlFeedback(ack, verb: "计划决议")
@@ -183,28 +182,19 @@ final class ApprovalSessionModel: InteractionDeciding {
 
     @discardableResult
     func snoozeInteraction(_ interaction: RemotePendingInteraction) async -> String? {
+        guard interaction.isUserInput else { return nil }
         let ack = await store.snoozeInteractionAutoResolution(
             conversationID, interactionId: interaction.id)
         if let failure = Self.controlFeedback(ack, verb: "snooze") {
             let reason = (ack?["reasonCode"]?.stringValue ?? "")
                 + " " + (ack?["message"]?.stringValue ?? "")
             snoozeUnsupported = reason.lowercased().contains("unknown")
-            showSnoozeFeedback(String(localized: "稍后失败 · \(failure)"))
+            showSnoozeFeedback(String(localized: "暂停倒计时失败 · \(failure)"))
             return failure
         }
-        showSnoozeFeedback(String(localized: "已稍后 · 桌面端稍后会再次提醒"))
+        showSnoozeFeedback(String(localized: "已暂停自动提交倒计时"))
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         await refreshPendingInteractions()
-        if pendingInteractions.contains(where: { $0.id == interaction.id }) {
-            Task {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                await refreshPendingInteractions()
-                if pendingInteractions.contains(where: { $0.id == interaction.id }) {
-                    snoozedInteractionIds.insert(interaction.id)
-                    await refreshPendingInteractions()
-                }
-            }
-        }
         return nil
     }
 
@@ -271,18 +261,28 @@ struct PendingApprovalsView: View {
     static let inlineLimit = 8
 
     var body: some View {
+        let storeID = ObjectIdentifier(store)
+        let cacheMatches = ListProjectionCache.shared.matches(storeID: storeID)
+        let showingLoading = isLoading && !cacheMatches
+        let cachedPending = cacheMatches
+            ? ListProjectionCache.shared.conversations
+                .filter { $0.pendingApprovalCount > 0 && !$0.isArchived }
+                .sorted { $0.updatedAt > $1.updatedAt }
+            : []
+        // 仅在首屏加载尚未落地前用缓存占位；加载完成后信任权威 pendingConversations（即使为空也不复活旧项）
+        let displayRows = isLoading ? cachedPending : pendingConversations
         Group {
-            if isLoading {
+            if showingLoading {
                 CenterLoadingView(text: "正在同步待批操作…")
                     .accessibilityIdentifier("09-loading-center")
-            } else if pendingConversations.isEmpty {
+            } else if displayRows.isEmpty {
                 EmptyStateView(
                     icon: "checkmark.seal",
                     title: "没有待你批准的操作",
                     detail: "桌面端在执行中需要你确认的命令或问题，会出现在这里")
                     .accessibilityIdentifier("09-approvals-empty")
             } else {
-                list
+                list(displayRows)
             }
         }
         // 铺满 + 忽略安全区（2026-11-25 用户报「审批页是白底，设计不符」）：此前
@@ -308,22 +308,37 @@ struct PendingApprovalsView: View {
                 }
             }
         }
-        // store 换源重绑（mock→remote）：与 ConversationListView 同口径
+        // store 换源重绑（mock→remote）：与 ConversationListView 同口径；同 store 返回时
+        // 复用 ListProjectionCache 与增量事件流，不重复全量拉 conversations()
         .task(id: ObjectIdentifier(store)) {
-            await reload()
+            let storeID = ObjectIdentifier(store)
+            if ListProjectionCache.shared.matches(storeID: storeID) {
+                apply(ListProjectionCache.shared.conversations)
+            } else {
+                await reload()
+            }
             for await event in store.observeConversations() {
                 if case .conversationsReplaced(let list) = event {
+                    ListProjectionCache.shared.record(list, for: storeID)
                     apply(list)
+                } else if case .conversationUpdated(let updated) = event,
+                          ListProjectionCache.shared.matches(storeID: storeID) {
+                    var current = ListProjectionCache.shared.conversations
+                    if let idx = current.firstIndex(where: { $0.id == updated.id }) {
+                        current[idx] = updated
+                        ListProjectionCache.shared.record(current, for: storeID)
+                    }
+                    apply(current)
                 }
             }
         }
         .onDisappear { teardownModels() }
     }
 
-    private var list: some View {
+    private func list(_ rows: [Conversation]) -> some View {
         ScrollView {
             LazyVStack(spacing: T.sp3) {
-                ForEach(Array(pendingConversations.enumerated()), id: \.element.id) { index, conversation in
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, conversation in
                     VStack(alignment: .leading, spacing: T.sp2) {
                         if index < Self.inlineLimit {
                             sessionSection(conversation)
@@ -345,6 +360,7 @@ struct PendingApprovalsView: View {
             .padding(.vertical, T.sp3)
         }
         .scrollIndicators(.hidden)
+        .refreshable { await reload() }
     }
 
     /// 会话段：头行（手风琴开关）+ 展开时的决议卡（与会话页同一套组件与落印）。
@@ -394,33 +410,33 @@ struct PendingApprovalsView: View {
         return kinds
     }
 
-    /// 展开态：载入行 / 决议卡 / snooze 反馈行
+    /// 展开态：常显跳转行 / 载入行 / 决议卡 / snooze 反馈行
     @ViewBuilder
     private func expandedCards(_ conversation: Conversation, model: ApprovalSessionModel) -> some View {
-        if model.isLoading {
-            HStack(spacing: T.sp2) {
+        HStack(spacing: T.sp2) {
+            if model.isLoading {
                 SpinnerView(size: 13)
                 Text(model.loadSlow
                     ? String(localized: "详情加载较慢（桌面忙）…")
                     : String(localized: "正在载入待批详情…"))
                     .font(T.font(12))
                     .foregroundColor(T.text3)
-                Spacer(minLength: 0)
-                // 出口常显：这是从会话来的条目，随时可跳过去看完整上下文
-                Button {
-                    router.openChatFromApprovals(conversationID: conversation.id)
-                } label: {
-                    Text(String(localized: "在会话中查看"))
-                        .font(T.font(12, .semibold))
-                        .foregroundColor(T.seal)
-                        .frame(minHeight: 32)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("09-approvals-open-chat-\(conversation.id)")
             }
-            .padding(.vertical, 6)
-            .accessibilityIdentifier("09-approvals-loading-\(conversation.id)")
+            Spacer(minLength: 0)
+            // 出口常显：无论加载中还是已载入决议卡，均可直达原会话查看上下文
+            Button {
+                router.openChatFromApprovals(conversationID: conversation.id)
+            } label: {
+                Text(String(localized: "在会话中查看"))
+                    .font(T.font(12, .semibold))
+                    .foregroundColor(T.seal)
+                    .frame(minHeight: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("09-approvals-open-chat-\(conversation.id)")
         }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier(model.isLoading ? "09-approvals-loading-\(conversation.id)" : "09-approvals-header-\(conversation.id)")
         ForEach(model.pendingInteractions) { interaction in
             Group {
                 if interaction.isPlanApproval {

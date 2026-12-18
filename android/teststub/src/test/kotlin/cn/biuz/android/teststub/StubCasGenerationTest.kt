@@ -151,11 +151,12 @@ class StubCasGenerationTest {
                 "zcode-agent",
                 E2EStubServer.EVENT_CONVERSATION_FRAME,
                 RPCValue.json(stubObj("workspacePath" to JSONValue.Str(server.workspacePath))),
-            ) { payload ->
-                val env = payload.jsonValue?.let { cn.biuz.android.protocol.TopicWireFrame.parse(it) }
-                val logical = env?.completeFrame?.let { cn.biuz.android.protocol.V4TopicFrame.parse(it) }
-                if (logical != null) received.add(logical)
-            }
+                handler = { payload ->
+                    val env = payload.jsonValue?.let { cn.biuz.android.protocol.TopicWireFrame.parse(it) }
+                    val logical = env?.completeFrame?.let { cn.biuz.android.protocol.V4TopicFrame.parse(it) }
+                    if (logical != null) received.add(logical)
+                },
+            )
             awaitUntil("服务端登记 conversation 帧监听") {
                 server.hasEventListener(E2EStubServer.EVENT_CONVERSATION_FRAME)
             }

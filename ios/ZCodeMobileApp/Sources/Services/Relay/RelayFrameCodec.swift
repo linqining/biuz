@@ -221,7 +221,9 @@ struct RelayFrameAssembler {
         pending[fragment.messageSeq] = item
 
         guard item.received == fragment.fragmentCount else {
-            return .incomplete(ackMessageSeq: fragment.messageSeq)
+            // 上游 webRemoteControlAcknowledgedRelayProtocol.ts:285-288：
+            // 分片未齐绝不提前回 ACK（提前回 ACK 会撞桌面端 futureAck 直接炸桥或过早释放重放缓冲）
+            return .incomplete(ackMessageSeq: nil)
         }
         pending.removeValue(forKey: fragment.messageSeq)
         var logical = Data()
@@ -242,5 +244,7 @@ struct RelayFrameAssembler {
 
     mutating func reset() {
         pending.removeAll()
+        // 新桥/切区后服务端下行 messageSeq 从 1 起重新编号，必须同步归零否则前 N 条全被误丢
+        highestCompletedMessageSeq = 0
     }
 }

@@ -532,8 +532,17 @@ struct BotDetailView: View {
     let botID: String
     @Bindable var store: BotStore
 
-    enum ConfirmKind: Equatable {
+    enum ConfirmKind: Equatable, Identifiable {
         case unbind, delete, removeSecret, resetState(String)
+
+        var id: String {
+            switch self {
+            case .unbind: return "unbind"
+            case .delete: return "delete"
+            case .removeSecret: return "removeSecret"
+            case .resetState(let key): return "resetState-\(key)"
+            }
+        }
 
         var icon: String {
             switch self {
@@ -589,22 +598,20 @@ struct BotDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
         .refreshable { await refresh() }
-        .overlay {
-            if let kind = confirmKind {
-                ConfirmSheet(
-                    title: Self.confirmTitle(kind),
-                    message: Self.confirmMessage(kind),
-                    confirmTitle: Self.confirmActionTitle(kind),
-                    confirmIcon: kind.icon,
-                    identifierPrefix: "12-bot-confirm",
-                    onCancel: {
-                        confirmKind = nil // 二次确认取消：不产生任何 RPC
-                    },
-                    onConfirmAction: {
-                        confirmKind = nil
-                        Task { await perform(kind) }
-                    })
-            }
+        .sheet(item: $confirmKind) { kind in
+            ConfirmSheet(
+                title: Self.confirmTitle(kind),
+                message: Self.confirmMessage(kind),
+                confirmTitle: Self.confirmActionTitle(kind),
+                confirmIcon: kind.icon,
+                identifierPrefix: "12-bot-confirm",
+                onCancel: {
+                    confirmKind = nil // 二次确认取消：不产生任何 RPC
+                },
+                onConfirmAction: {
+                    confirmKind = nil
+                    Task { await perform(kind) }
+                })
         }
     }
 

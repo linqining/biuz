@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
@@ -25,7 +27,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,11 +77,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.settings.AppSettingsStore
 import cn.biuz.android.app.ui.components.SealBrandMark
+import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgElevated
+import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZBlue
 import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
+import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZRed
@@ -119,6 +133,8 @@ fun ConnectScreen(
     onOpenSessions: () -> Unit,
     onOpenLogin: () -> Unit = {},
     onOpenDevices: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val mode by session.mode.collectAsStateWithLifecycle()
@@ -208,81 +224,133 @@ fun ConnectScreen(
                 .padding(horizontal = BiuZSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(BiuZSpacing.xxl))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = BiuZSpacing.sm),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (onClose != null && mode is AppSession.Mode.Connected) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(CircleShape)
+                            .clickable { onClose() }
+                            .testTag("l1-act-close"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                            tint = BiuZText2,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenSettings() }
+                            .testTag("l1-btn-settings"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = null,
+                            tint = BiuZText2,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(BiuZSpacing.sm))
 
-            // MARK: 剪贴板横幅（banner-clip：检测到连接链接即出现，一键填充直发连接）
+            // MARK: 剪贴板横幅（iOS clipboardBanner 同构：单行内联，朱磦「使用」文字链）
             if (clipboardLink != null && clipboardRaw != null &&
                 mode !is AppSession.Mode.Connecting && mode !is AppSession.Mode.Connected
             ) {
-                Column(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh, BiuZRadius.medium)
-                        .padding(BiuZSpacing.md)
+                        .clip(BiuZRadius.medium)
+                        .background(BiuZBgInput)
+                        .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                         .testTag("l1-banner-clip"),
                 ) {
-                    Text(
-                        text = stringResource(R.string.connect_clip_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Icon(
+                        imageVector = Icons.Outlined.ContentPaste,
+                        contentDescription = null,
+                        tint = BiuZSeal,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(Modifier.height(BiuZSpacing.xs))
-                    Text(
-                        text = when (val link = clipboardLink) {
-                            is ConnectURLParser.ParsedLink.Relay -> link.relaySummary
-                            is ConnectURLParser.ParsedLink.Direct ->
-                                "${link.directHost}:${link.directPort}"
-                            null -> ""
-                        },
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = BiuZText3,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.height(BiuZSpacing.sm))
-                    Button(
-                        onClick = {
-                            val raw = clipboardRaw ?: return@Button
-                            scope.launch {
-                                manualError = ConnectFlow.connectFromText(
-                                    context,
-                                    session,
-                                    raw,
-                                )
-                            }
-                        },
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.connect_clip_title),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when (val link = clipboardLink) {
+                                is ConnectURLParser.ParsedLink.Relay -> link.relaySummary
+                                is ConnectURLParser.ParsedLink.Direct ->
+                                    "${link.directHost}:${link.directPort}"
+                                null -> ""
+                            },
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = BiuZText3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp),
-                        shape = BiuZRadius.medium,
+                            .heightIn(min = 44.dp)
+                            .clip(BiuZRadius.small)
+                            .clickable {
+                                val raw = clipboardRaw ?: return@clickable
+                                scope.launch {
+                                    manualError = ConnectFlow.connectFromText(
+                                        context,
+                                        session,
+                                        raw,
+                                    )
+                                }
+                            }
+                            .padding(horizontal = BiuZSpacing.sm),
                     ) {
-                        Text(stringResource(R.string.connect_clip_fill))
+                        Text(
+                            text = "使用",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZSeal,
+                        )
                     }
                 }
                 Spacer(Modifier.height(BiuZSpacing.xl))
             }
 
-            // MARK: 品牌区（84dp 主印 + 名称 + 标语）。主印「批」是品牌位的
-            // 唯一图形，名称取印色朱磦（Color.kt：印色 = 品牌/盖章/审批位专用）；works with
-            // ZCode 为商标红线的描述性表述，保留。开发者模式切换手势唯一落位在设置页品牌行。
-            SealBrandMark(modifier = Modifier.testTag("l1-brand-seal"))
+            // MARK: 品牌区（iOS ZCodeBrandMark(76) + 墨色字标 + 单行副标）
+            SealBrandMark(size = 76.dp, modifier = Modifier.testTag("l1-brand-seal"))
             Spacer(Modifier.height(BiuZSpacing.md))
             Text(
                 text = stringResource(R.string.app_wordmark),
                 style = MaterialTheme.typography.displayLarge.copy(letterSpacing = 0.44.sp),
-                color = BiuZSeal,
+                color = BiuZText,
                 modifier = Modifier.testTag("l1-brand"),
             )
             Spacer(Modifier.height(BiuZSpacing.xs))
             Text(
                 text = stringResource(R.string.app_tagline),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(BiuZSpacing.xs))
-            Text(
-                text = stringResource(R.string.app_works_with),
-                style = MaterialTheme.typography.labelMedium,
                 color = BiuZText3,
                 textAlign = TextAlign.Center,
             )
@@ -332,7 +400,11 @@ fun ConnectScreen(
                 }
 
                 AppSession.Mode.Demo -> if (savedServer != null) {
-                    RememberedServerCard(server = savedServer, probe = probe)
+                    RememberedServerCard(
+                        server = savedServer,
+                        probe = probe,
+                        onConnect = { scope.launch { session.connect(savedServer) } },
+                    )
                     Spacer(Modifier.height(BiuZSpacing.lg))
                 }
             }
@@ -370,15 +442,43 @@ fun ConnectScreen(
                         scope.launch { session.connect(target) }
                     }
                 }
-                val accountPrimary = recovery == null || recovery == ConnectRecovery.LOGIN
+                val accountPrimary = recovery == ConnectRecovery.LOGIN
+                val connectIsScan = target == null || rescan
+                val connectIcon = if (connectIsScan) Icons.Outlined.QrCodeScanner else null
                 if (accountPrimary) {
-                    ConnectActionButton(accountLabel, primary = true, tag = accountTag, onClick = onAccount)
+                    ConnectActionButton(
+                        label = accountLabel,
+                        primary = true,
+                        useSeal = true,
+                        tag = accountTag,
+                        onClick = onAccount,
+                    )
                     Spacer(Modifier.height(BiuZSpacing.md))
-                    ConnectActionButton(connectLabel, primary = false, tag = connectTag, onClick = onConnect)
+                    ConnectActionButton(
+                        label = connectLabel,
+                        primary = false,
+                        useSeal = false,
+                        tag = connectTag,
+                        leadingIcon = connectIcon,
+                        onClick = onConnect,
+                    )
                 } else {
-                    ConnectActionButton(connectLabel, primary = true, tag = connectTag, onClick = onConnect)
+                    ConnectActionButton(
+                        label = connectLabel,
+                        primary = true,
+                        useSeal = true,
+                        tag = connectTag,
+                        leadingIcon = connectIcon,
+                        onClick = onConnect,
+                    )
                     Spacer(Modifier.height(BiuZSpacing.md))
-                    ConnectActionButton(accountLabel, primary = false, tag = accountTag, onClick = onAccount)
+                    ConnectActionButton(
+                        label = accountLabel,
+                        primary = false,
+                        useSeal = false,
+                        tag = accountTag,
+                        onClick = onAccount,
+                    )
                 }
             }
 
@@ -529,27 +629,61 @@ private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.the
 // MARK: - 记住的电脑卡 + 断线横幅
 // 2026-11-24 交互重构：卡内不再放「连接」钮——页面动作区只有两个按钮，重连是其中之一。
 
-/** 名称 + mono 地址 + 中性探测点 + 上次连接时间（信息位）。 */
+/** 记住的电脑卡（iOS ConnectFlowView.recentCard 同构：44dp 电脑块 + 探测点 + 连接胶囊）。 */
 @Composable
-private fun RememberedServerCard(server: ServerConfig, probe: ServerInfoClient.ProbeResult?) {
-    Column(
+private fun RememberedServerCard(
+    server: ServerConfig,
+    probe: ServerInfoClient.ProbeResult?,
+    onConnect: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
         modifier = Modifier
             .fillMaxWidth()
-            .background(BiuZBgCard, BiuZRadius.medium)
+            .clip(BiuZRadius.medium)
+            .background(BiuZBgCard)
             .border(1.dp, BiuZBorder, BiuZRadius.medium)
+            .clickable { onConnect() }
             .padding(BiuZSpacing.md),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // 中性探测点（在线状态与任务状态胶囊解耦）：绿=可达 / 灰=不可达 / 半透明=未探测
-            ProbeDot(
-                reachable = if (probe == null) null else probe.error == null && probe.info != null,
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(BiuZRadius.small)
+                .background(BiuZBgInput),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (server.relay != null) Icons.Outlined.CloudQueue else Icons.Outlined.LaptopMac,
+                contentDescription = null,
+                tint = if (server.relay != null) BiuZBlue else BiuZText2,
+                modifier = Modifier.size(18.dp),
             )
-            Spacer(Modifier.size(BiuZSpacing.sm))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
+            ) {
+                ProbeDot(
+                    reachable = if (probe == null) null else probe.error == null && probe.info != null,
+                )
+                Text(
+                    text = server.displayName,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(BiuZSpacing.xxs))
             Text(
-                text = server.displayName,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
+                text = server.displayAddress,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = BiuZText3,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -563,17 +697,25 @@ private fun RememberedServerCard(server: ServerConfig, probe: ServerInfoClient.P
                         R.string.connect_recent_last_seen_fmt,
                         format.format(Date(last)),
                     ),
-                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
                     color = BiuZText3,
                 )
             }
         }
-        Spacer(Modifier.height(BiuZSpacing.xs))
-        Text(
-            text = server.displayAddress,
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-            color = BiuZText3,
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(BiuZAccent)
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
+        ) {
+            Text(
+                text = "连接",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZOnAccent,
+            )
+        }
     }
 }
 
@@ -823,8 +965,23 @@ internal fun connectFailureHintText(hint: ConnectFailureHint): String = when (hi
  * 显式指定印系令牌，不取 Material 缺省 outline。
  */
 @Composable
-private fun ConnectActionButton(label: String, primary: Boolean, tag: String, onClick: () -> Unit) {
-    val text: @Composable RowScope.() -> Unit = {
+private fun ConnectActionButton(
+    label: String,
+    primary: Boolean,
+    useSeal: Boolean = true,
+    tag: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    val content: @Composable RowScope.() -> Unit = {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(BiuZSpacing.sm))
+        }
         Text(
             text = label,
             fontSize = 15.sp,
@@ -841,7 +998,11 @@ private fun ConnectActionButton(label: String, primary: Boolean, tag: String, on
                 .height(48.dp)
                 .testTag(tag),
             shape = BiuZRadius.medium,
-            content = text,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (useSeal) BiuZSeal else BiuZAccent,
+                contentColor = if (useSeal) BiuZOnSeal else BiuZOnAccent,
+            ),
+            content = content,
         )
     } else {
         OutlinedButton(
@@ -853,7 +1014,7 @@ private fun ConnectActionButton(label: String, primary: Boolean, tag: String, on
             shape = BiuZRadius.medium,
             border = BorderStroke(1.dp, BiuZBorderStrong),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = BiuZText),
-            content = text,
+            content = content,
         )
     }
 }

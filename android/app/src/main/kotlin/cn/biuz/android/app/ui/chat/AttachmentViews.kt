@@ -41,8 +41,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -567,9 +573,8 @@ fun PendingAttachmentThumb(
                 }
                 PendingAttachment.State.pending -> CircularProgressIndicator(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(BiuZSpacing.xs)
-                        .size(14.dp),
+                        .align(Alignment.Center)
+                        .size(16.dp),
                     strokeWidth = 2.dp,
                     color = BiuZText3,
                 )
@@ -578,18 +583,28 @@ fun PendingAttachmentThumb(
             // 状态角标（committed 勾 / failed 橙叹号；左上角）
             when (item.state) {
                 PendingAttachment.State.committed -> StatusBadge {
-                    Text(text = "✓", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BiuZAccent)
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = null,
+                        tint = BiuZAccent,
+                        modifier = Modifier.size(12.dp),
+                    )
                 }
                 PendingAttachment.State.failed -> StatusBadge {
-                    Text(text = "!", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BiuZOrange)
+                    Icon(
+                        imageVector = Icons.Outlined.PriorityHigh,
+                        contentDescription = null,
+                        tint = BiuZOrange,
+                        modifier = Modifier.size(12.dp),
+                    )
                 }
                 else -> Unit
             }
-            // ✕ 移除（32dp 热区包 18dp 圆底；右上角；iOS 44pt 热区口径）
+            // ✕ 移除（44dp 命中热区；右上角；iOS 44pt 热区口径）
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(32.dp)
+                    .size(44.dp)
                     .combinedClickableSafe(onClick = onRemove)
                     .testTag("05-attach-remove"),
                 contentAlignment = Alignment.TopEnd,
@@ -597,11 +612,16 @@ fun PendingAttachmentThumb(
                 Box(
                     modifier = Modifier
                         .padding(BiuZSpacing.xs)
-                        .size(18.dp)
+                        .size(20.dp)
                         .background(BiuZBgCard.copy(alpha = BiuZAlpha.nearSolid), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "✕", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BiuZText2)
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = null,
+                        tint = BiuZText2,
+                        modifier = Modifier.size(12.dp),
+                    )
                 }
             }
         }
@@ -680,7 +700,9 @@ fun AttachmentFullscreenHost(state: AttachmentFullscreenState) {
 /** 全屏图片查看（黑底 scaledToFit + 关闭；iOS AttachmentFullscreenView 同构——保存相册面 Android scoped storage 权限差异挂账另轮）。 */
 @Composable
 private fun AttachmentImageFullscreen(preview: AttachmentPreview, onClose: () -> Unit) {
+    val context = LocalContext.current
     var bitmap by remember(preview.ref) { mutableStateOf<ImageBitmap?>(null) }
+    var saveNotice by remember(preview.ref) { mutableStateOf<String?>(null) }
     LaunchedEffect(preview.ref) {
         if (bitmap == null) {
             bitmap = withContext(Dispatchers.IO) { decodeSampledBitmap(preview.data, maxDim = 2048) }?.asImageBitmap()
@@ -709,6 +731,66 @@ private fun AttachmentImageFullscreen(preview: AttachmentPreview, onClose: () ->
             )
         }
         FullscreenCloseButton(onClose = onClose, modifier = Modifier.align(Alignment.TopEnd))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = BiuZSpacing.xxl),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = BiuZAlpha.faint))
+                    .clickable {
+                        val saved = runCatching {
+                            val values = android.content.ContentValues().apply {
+                                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "zhupi_${System.currentTimeMillis()}.png")
+                                put(android.provider.MediaStore.Images.Media.MIME_TYPE, preview.mediaType.ifBlank { "image/png" })
+                            }
+                            val resolver = context.contentResolver
+                            val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            uri?.let { target ->
+                                resolver.openOutputStream(target)?.use { out ->
+                                    out.write(preview.data)
+                                }
+                            } != null
+                        }.getOrDefault(false)
+                        saveNotice = if (saved) "已保存到相册" else "保存失败"
+                    }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = saveNotice ?: "保存相册",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = BiuZAlpha.faint))
+                    .clickable { onClose() }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+            ) {
+                Text(
+                    text = "关闭",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                )
+            }
+        }
     }
 }
 
@@ -869,11 +951,11 @@ private fun FullscreenCloseButton(onClose: () -> Unit, modifier: Modifier = Modi
                 .background(Color.White.copy(alpha = BiuZAlpha.faint), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = "✕",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
             )
         }
     }

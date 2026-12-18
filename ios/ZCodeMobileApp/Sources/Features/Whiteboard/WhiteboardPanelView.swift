@@ -41,7 +41,8 @@ struct WhiteboardPanelView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(T.text)
-                        .frame(width: 30, height: 30)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("36-act-close")
                 TextField(String(localized: "白板"), text: Binding(
@@ -50,7 +51,11 @@ struct WhiteboardPanelView: View {
                 ))
                 .font(T.font(14, .semibold))
                 .foregroundColor(T.text)
-                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, T.sp2)
+                .padding(.vertical, 6)
+                .background(T.bgInput)
+                .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
                 .accessibilityIdentifier("36-name-field")
                 Spacer(minLength: 0)
                 Button {
@@ -63,10 +68,12 @@ struct WhiteboardPanelView: View {
                     Text(String(localized: "添加到聊天"))
                         .font(T.font(12, .medium))
                         .foregroundColor(T.accentText)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("36-act-add-to-chat")
             }
-            .padding(.horizontal, T.sp3)
+            .padding(.horizontal, T.sp2)
             .frame(minHeight: 48)
             Divider().overlay(T.border)
 
@@ -80,10 +87,15 @@ struct WhiteboardPanelView: View {
                     .accessibilityIdentifier("36-export-notice")
             }
 
-            // 画布（1280×800 文档空间按宽适配；笔迹文档坐标存，渲染 ×scale）
+            // 画布（1280×800 文档空间扣除双侧安全边距按等比最小轴缩放）
             GeometryReader { geo in
-                let scale = geo.size.width / CGFloat(WhiteboardDocument.canvasWidth)
+                let availW = max(1, geo.size.width - T.sp4 * 2)
+                let availH = max(1, geo.size.height - T.sp4 * 2)
+                let scale = min(availW / CGFloat(WhiteboardDocument.canvasWidth),
+                                availH / CGFloat(WhiteboardDocument.canvasHeight))
                 canvas(scale: scale)
+                    .frame(width: CGFloat(WhiteboardDocument.canvasWidth) * scale,
+                           height: CGFloat(WhiteboardDocument.canvasHeight) * scale)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.border, lineWidth: 1))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,17 +108,23 @@ struct WhiteboardPanelView: View {
                 toolButton(symbol: "eraser.fill", tool: .eraser, id: "36-tool-eraser")
                 Spacer(minLength: 0)
                 ForEach(WhiteboardDocument.swatches, id: \.self) { swatch in
-                    Circle()
-                        .fill(Color(hex: swatch))
-                        .frame(width: 22, height: 22)
-                        .overlay(
-                            Circle().stroke(
-                                color == swatch ? T.accent : T.border,
-                                lineWidth: color == swatch ? 2 : 1
+                    Button {
+                        color = swatch
+                    } label: {
+                        Circle()
+                            .fill(Color(hex: swatch))
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Circle().stroke(
+                                    color == swatch ? T.accent : T.border,
+                                    lineWidth: color == swatch ? 2 : 1
+                                )
                             )
-                        )
-                        .onTapGesture { color = swatch }
-                        .accessibilityIdentifier("36-swatch-\(swatch)")
+                            .frame(minWidth: 36, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("36-swatch-\(swatch)")
                 }
             }
             .padding(.horizontal, T.sp4)
@@ -225,9 +243,10 @@ struct WhiteboardPanelView: View {
             Image(systemName: symbol)
                 .font(.system(size: 13))
                 .foregroundColor(tool == target ? T.text : T.text3)
-                .frame(width: 34, height: 30)
+                .frame(minWidth: 44, minHeight: 36)
                 .background(tool == target ? T.bgCard : Color.clear)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(tool == target ? T.accent : T.border, lineWidth: 1))
+                .contentShape(Rectangle())
         }
         .accessibilityIdentifier(id)
     }
@@ -242,8 +261,8 @@ struct WhiteboardPanelView: View {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(enabled ? T.text : T.text3)
-                .padding(.horizontal, T.sp2)
-                .padding(.vertical, 6)
+                .frame(minWidth: 44, minHeight: 36)
+                .contentShape(Rectangle())
         }
         .disabled(!enabled)
         .accessibilityIdentifier(id)

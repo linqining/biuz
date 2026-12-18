@@ -653,6 +653,9 @@ class ZCodeServerConnection(
                 if (hello.capabilities["workflowRunDeltas"] == true) {
                     caps["workflowRunDeltas"] = JSONValue.Bool(true)
                 }
+                if (hello.capabilities["pluginDiscovery"] == true) {
+                    caps["pluginDiscoveryUi"] = JSONValue.Bool(true)
+                }
                 set("capabilities", JSONValue.Obj(caps))
             }
             client.call("zcode-agent", "initializeConversationV4", clientHello, timeout = 5.seconds)
@@ -752,6 +755,9 @@ class ZCodeServerConnection(
                 caps["workspaceHookReviewUi"] = JSONValue.Bool(true)
                 if (hello.capabilities["workflowRunDeltas"] == true) {
                     caps["workflowRunDeltas"] = JSONValue.Bool(true)
+                }
+                if (hello.capabilities["pluginDiscovery"] == true) {
+                    caps["pluginDiscoveryUi"] = JSONValue.Bool(true)
                 }
                 set("capabilities", JSONValue.Obj(caps))
             }

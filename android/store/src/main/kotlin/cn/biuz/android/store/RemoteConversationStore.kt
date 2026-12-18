@@ -1204,7 +1204,9 @@ class RemoteConversationStore(
             }
         }
         if (targetGroupId.isNullOrEmpty()) {
-            val saveFields = LinkedHashMap<String, JSONValue>(envFields)
+            // 【实证·上游仓 task-groups/index.ts:49-56】save 为 .strict()，仅接受 {id?, title?, color?}，
+            // 不得混入 workspacePath/workspaceIdentity。
+            val saveFields = LinkedHashMap<String, JSONValue>()
             saveFields["title"] = JSONValue.Str(title)
             val saved = try {
                 transport.call("task-groups", "save", RPCValue.json(JSONValue.Obj(saveFields))).jsonValue
@@ -1249,8 +1251,11 @@ class RemoteConversationStore(
         }
     }
 
-    private fun taskGroupHostId(identity: String?): String {
-        if (identity.isNullOrEmpty()) return "local"
+    internal fun taskGroupHostId(rawIdentity: String?): String {
+        // 【实证·上游仓 remote-workspace-identity.ts:166】远程 identity 形如 "remote:ssh:host:port:user:/path"；
+        // 先剥离 "remote:" 前缀再按 scheme 解析（与 iOS RemoteConversationStore+Actions.swift:922-949 同构）。
+        if (rawIdentity.isNullOrEmpty() || !rawIdentity.startsWith("remote:")) return "local"
+        val identity = rawIdentity.removePrefix("remote:")
         val colonIdx = identity.indexOf(':')
         if (colonIdx <= 0) return "local"
         val scheme = identity.substring(0, colonIdx)
@@ -1367,6 +1372,9 @@ class RemoteConversationStore(
     }
 
     override fun observeConversations(): Flow<ConversationEvent> = events.asSharedFlow()
+
+    override suspend fun cachedMessages(conversationId: String): List<ChatMessage> =
+        mutex.withLock { messages[conversationId] ?: emptyList() }
 
     /** P0 缓存先行：纯内存会话摘要（无 RPC——首屏标题等元数据即时投影）。 */
     override suspend fun cachedConversation(conversationId: String): Conversation? =

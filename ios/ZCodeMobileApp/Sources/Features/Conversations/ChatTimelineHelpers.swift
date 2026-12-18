@@ -406,12 +406,16 @@ struct WorkspaceMcpPendingBanner: View {
                 Text("去审核")
                     .font(T.font(12, .semibold))
                     .foregroundColor(T.seal)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("05-mcp-banner-review")
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10))
                     .foregroundColor(T.text3)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("05-mcp-banner-dismiss")
         }

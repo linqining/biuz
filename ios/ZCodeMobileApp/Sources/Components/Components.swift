@@ -39,7 +39,8 @@ struct StatusPill: View {
                 .lineLimit(1)
         }
         .padding(.horizontal, compact ? 7 : 9)
-        .frame(height: compact ? 18 : 22)
+        .padding(.vertical, compact ? 2 : 3)
+        .frame(minHeight: compact ? 18 : 22)
         .background(kind.bg)
         .clipShape(Capsule())
     }
@@ -316,11 +317,14 @@ struct SearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14))
                         .foregroundColor(T.text3)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
             }
         }
         .padding(.horizontal, T.sp3)
-        .frame(height: 44)
+        .padding(.vertical, 4)
+        .frame(minHeight: 44)
         .background(T.bgInput)
         .clipShape(Capsule())
         // 容器声明为「包含子元素」：否则整行被合成为单一可访问性元素，

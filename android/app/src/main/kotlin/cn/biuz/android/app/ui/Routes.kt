@@ -30,7 +30,7 @@ object Routes {
     fun filesWithSession(sessionId: String): String =
         "files?source=session&sessionId=${android.net.Uri.encode(sessionId)}"
 
-    fun chat(sessionId: String): String = "chat/$sessionId"
+    fun chat(sessionId: String): String = "chat/${android.net.Uri.encode(sessionId)}"
 
     /** 能力清单（记忆 / 技能 / MCP / 插件）：{kind} ∈ memory|skills|mcp|plugins */
     const val CAPABILITY = "capability/{kind}"
@@ -73,7 +73,7 @@ object Routes {
     /** 执行输出（模型轨迹） */
     const val TASK_OUTPUT = "taskOutput/{sessionId}"
 
-    fun taskOutput(sessionId: String): String = "taskOutput/$sessionId"
+    fun taskOutput(sessionId: String): String = "taskOutput/${android.net.Uri.encode(sessionId)}"
 
     fun share(code: String): String = "share/" + android.net.Uri.encode(code)
 

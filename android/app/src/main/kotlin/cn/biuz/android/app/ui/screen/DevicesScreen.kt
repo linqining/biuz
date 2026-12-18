@@ -1,6 +1,7 @@
 package cn.biuz.android.app.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,8 +20,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.LaptopMac
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +49,12 @@ import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
 import cn.biuz.android.app.ui.components.BiuzLoadingState
+import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.ui.theme.BiuZAlpha
+import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZBgElevated
+import cn.biuz.android.app.ui.theme.BiuZBgInput
+import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
@@ -181,32 +191,40 @@ fun DevicesScreen(
                 .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "‹",
-                fontSize = 22.sp,
-                color = MaterialTheme.colorScheme.onSurface,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(BiuZRadius.small)
                     .clickable(onClick = onBack)
-                    .padding(horizontal = BiuZSpacing.md)
                     .testTag("03-back"),
-            )
+            ) {
+                Text(
+                    text = "‹",
+                    fontSize = 22.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(R.string.devices_title),
                 fontSize = 17.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = "↻",
-                fontSize = 20.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(BiuZRadius.small)
                     .clickable(enabled = !loading) { refresh() }
-                    .padding(horizontal = BiuZSpacing.md)
                     .testTag("03-refresh"),
-            )
+            ) {
+                Text(
+                    text = "↻",
+                    fontSize = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         // 账号行
@@ -221,14 +239,23 @@ fun DevicesScreen(
             Box(
                 modifier = Modifier
                     .size(20.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                    .background(BiuZBgInput, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = account?.displayName?.take(1) ?: "·",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                if (account != null) {
+                    Text(
+                        text = account.displayName.take(1),
+                        fontSize = 11.sp,
+                        color = BiuZText,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Person,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
             }
             Text(
                 text = account?.let { "${it.displayName} · Z.ai" }
@@ -296,7 +323,10 @@ fun DevicesScreen(
                 }
             }
 
-            else -> LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = BiuZSpacing.lg)) {
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f).padding(horizontal = BiuZSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
                 // ① 本机已配对（注册表持久化项；扫码/手动录入恒在此）
                 if (pairedServers.isNotEmpty()) {
                     item(key = "header-paired") {
@@ -391,11 +421,12 @@ fun DevicesScreen(
         instanceSheetGroup?.let { group ->
             androidx.compose.material3.ModalBottomSheet(
                 onDismissRequest = { instanceSheetGroup = null },
+                containerColor = BiuZBgElevated,
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(BiuZSpacing.lg)) {
                     Text(
                         text = stringResource(R.string.devices_sheet_title),
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = BiuZText,
                         modifier = Modifier.testTag("006-sheet-title"),
@@ -431,7 +462,14 @@ fun DevicesScreen(
                                 .testTag("006-sheet-row-${instance.deviceSid}"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("🖥", fontSize = 20.sp, modifier = Modifier.padding(end = BiuZSpacing.md))
+                            Icon(
+                                imageVector = Icons.Outlined.LaptopMac,
+                                contentDescription = null,
+                                tint = BiuZText,
+                                modifier = Modifier
+                                    .padding(end = BiuZSpacing.md)
+                                    .size(20.dp),
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.devices_sheet_instance),
@@ -444,7 +482,12 @@ fun DevicesScreen(
                                     color = BiuZText3,
                                 )
                             }
-                            Text("›", fontSize = 16.sp, color = BiuZText3)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = BiuZText3,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                     TextButton(
@@ -523,12 +566,18 @@ private fun PairedServerRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(BiuZRadius.medium)
+            .background(BiuZBgCard)
+            .border(
+                1.dp,
+                if (isConnected) BiuZAccent.copy(alpha = BiuZAlpha.half) else BiuZBorder,
+                BiuZRadius.medium,
+            )
             .combinedClickable(
                 enabled = !connecting,
                 onClick = onClick,
                 onLongClick = onLongPress,
             )
-            .padding(vertical = BiuZSpacing.md)
+            .padding(BiuZSpacing.md)
             .testTag("03-paired-${server.id}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
@@ -536,28 +585,36 @@ private fun PairedServerRow(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, BiuZRadius.medium),
+                .background(BiuZBgInput, BiuZRadius.small),
             contentAlignment = Alignment.Center,
         ) {
-            // 中继项 = 电脑+手机语义；局域网 = 机架（iOS DevicesPage deviceRow 同源分叉）。
-            // 2026-11-27：原用 🖧 emoji —— Android 系统字体无此字形（渲染成豆腐块），
-            // 改为 Material Outlined 单色描边（与设置页图标统一口径）。
             Icon(
                 imageVector = if (server.relay != null) Icons.Outlined.LaptopMac
                 else Icons.Outlined.Dns,
                 contentDescription = null,
-                tint = BiuZText3,
+                tint = BiuZText,
                 modifier = Modifier.size(18.dp),
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = server.displayName,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isConnected) BiuZAccent else BiuZText3),
+                )
+                Text(
+                    text = server.displayName,
+                    fontSize = 15.sp,
+                    color = BiuZText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = server.displayAddress + if (server.relay != null) " · 云中继" else "",
                 fontSize = 12.sp,
@@ -571,9 +628,15 @@ private fun PairedServerRow(
             isConnected -> Text(
                 text = stringResource(R.string.devices_state_online),
                 fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZAccent,
             )
-            else -> Text(text = "›", fontSize = 16.sp, color = BiuZText3)
+            else -> Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -588,8 +651,10 @@ private fun DeviceRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(BiuZRadius.medium)
+            .background(BiuZBgCard)
+            .border(1.dp, BiuZBorder, BiuZRadius.medium)
             .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(vertical = BiuZSpacing.md)
+            .padding(BiuZSpacing.md)
             .testTag("03-device-${device.deviceSid}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
@@ -597,19 +662,35 @@ private fun DeviceRow(
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, BiuZRadius.medium),
+                .background(BiuZBgInput, BiuZRadius.small),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = "💻", fontSize = 16.sp)
+            Icon(
+                imageVector = Icons.Outlined.LaptopMac,
+                contentDescription = null,
+                tint = if (device.online) BiuZText else BiuZText3,
+                modifier = Modifier.size(18.dp),
+            )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = device.displayName,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (device.online) BiuZAccent else BiuZText3),
+                )
+                Text(
+                    text = device.displayName,
+                    fontSize = 15.sp,
+                    color = BiuZText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = buildString {
                     append(device.platform ?: "")
@@ -625,7 +706,15 @@ private fun DeviceRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (connecting) Text(text = "…", fontSize = 14.sp, color = BiuZText3)
-        else if (onClick != null) Text(text = "›", fontSize = 16.sp, color = BiuZText3)
+        if (connecting) {
+            Text(text = "…", fontSize = 14.sp, color = BiuZText3)
+        } else if (onClick != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }

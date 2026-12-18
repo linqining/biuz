@@ -1,11 +1,35 @@
 package cn.biuz.android.app.ui
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Badge
-import androidx.compose.ui.Modifier
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,6 +47,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.res.stringResource
@@ -125,11 +150,11 @@ fun BiuZApp(
         androidx.compose.runtime.LaunchedEffect(mode) {
             if (mode is AppSession.Mode.Connected) allowOfflineBrowsing = false
         }
-        // 连接引导页（Routes.CONNECT）自带上手流程，闸门不接管它
-        // 2026-11-26 裁决：令牌失效主 CTA 跳登录页——LOGIN 也视为连接引导族路由
-        // （闸门不接管，否则登录页永远到不了）
-        val onConnectRoute = navController.currentDestination?.route == Routes.CONNECT ||
-            navController.currentDestination?.route == Routes.LOGIN
+        val tabRoutes = setOf(Routes.SESSIONS, Routes.PENDING_APPROVALS, Routes.SETTINGS)
+        val currentRoute by navController.currentBackStackEntryAsState()
+        val currentRouteName = currentRoute?.destination?.route
+        val bypassGateRoutes = setOf(Routes.CONNECT, Routes.LOGIN, Routes.SCAN, Routes.SHARE)
+        val onConnectRoute = currentRouteName in bypassGateRoutes
         val gateActive = !allowOfflineBrowsing && !onConnectRoute && when (mode) {
             is AppSession.Mode.Disconnected, is AppSession.Mode.ConnectFailed -> true
             is AppSession.Mode.Connecting -> true
@@ -155,39 +180,7 @@ fun BiuZApp(
                 else -> Unit
             }
         }
-        // 008-版本提示：桌面版本与链接声明不一致 → 阻断式提示（web 同口径，确认后重连）
         val versionMismatch by session.versionMismatch.collectAsStateWithLifecycle()
-        versionMismatch?.let { desktopVersion ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { /* 阻断式：只能重新加载 */ },
-                confirmButton = {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            session.confirmVersionReload()
-                            uiScope.launch { session.reconnect() }
-                        },
-                        modifier = androidx.compose.ui.Modifier.testTag("08-version-reload"),
-                    ) {
-                        androidx.compose.material3.Text(
-                            androidx.compose.ui.res.stringResource(cn.biuz.android.app.R.string.version_notice_reload),
-                        )
-                    }
-                },
-                title = {
-                    androidx.compose.material3.Text(
-                        androidx.compose.ui.res.stringResource(cn.biuz.android.app.R.string.version_notice_title),
-                    )
-                },
-                text = {
-                    androidx.compose.material3.Text(
-                        androidx.compose.ui.res.stringResource(
-                            cn.biuz.android.app.R.string.version_notice_body,
-                            desktopVersion,
-                        ),
-                    )
-                },
-            )
-        }
         // tab 角标（2026-11-25 Android↔iOS 一致性轮；iOS RootView.swift:218-219/:501-509
         // 同构）：会话 tab = 未读合计（橙）、待批 tab = 待批合计（朱磦——印色只给
         // 「要你落笔」的位置）。数据 = sessions-index 装配面只读快照 3s 轻轮询
@@ -221,144 +214,214 @@ fun BiuZApp(
             (surfaceForThinking.conversation as? cn.biuz.android.store.RemoteConversationStore)
                 ?.setShowThinkingProcessInPlace(settings.showThinkingProcess.value)
         }
-        // APP-DIFF[D002] platform: 系统返回由 NavController 默认 pop 承接（web 为
-        // history.pushState + popstate，浏览器历史无原生对应，映射为系统返回语义）
-        // R1 底部导航壳（2026-11-25 与 iOS 三 tab 对位——会话/待批/设置；web ⌘K
-        // CommandCenter + sidebar 三主面的移动对位）。tab 路由集合内才显示底栏，
-        // CONNECT/LOGIN/CHAT 等内容页隐藏（单页沉浸 + 返回栈不叠底栏）。
-        val tabRoutes = setOf(Routes.SESSIONS, Routes.PENDING_APPROVALS, Routes.SETTINGS)
-        val currentRoute by navController.currentBackStackEntryAsState()
-        val currentRouteName = currentRoute?.destination?.route
-        if (gateActive) {
-            // 闸门优先于整个 tab 壳（含底栏）——连不上时功能面一律不可达
-            cn.biuz.android.app.ui.screen.ReconnectGateScreen(
-                session = session,
-                mode = mode,
-                onBrowseOffline = { allowOfflineBrowsing = true },
-                onOpenLogin = {
-                    navController.navigate(Routes.LOGIN) { launchSingleTop = true }
-                },
-                onScanPair = {
-                    navController.navigate(Routes.SCAN) { launchSingleTop = true }
-                },
-            )
-            return@CompositionLocalProvider
-        }
+        // R1 底部导航壳（2026-11-25 与 iOS 三 tab 对位——会话/待批/设置）。
+        // 保持 Scaffold / NavHost 常驻不因重连闸门销毁栈状态；闸门激活时以覆盖层承接，
+        // 同时对扫码/登录/分享路由放行。
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier.fillMaxSize(),
+        ) {
+        val showBottomTabs = !gateActive &&
+            currentRouteName in tabRoutes &&
+            (mode is AppSession.Mode.Connected || allowOfflineBrowsing)
         androidx.compose.material3.Scaffold(
             bottomBar = {
-                if (currentRouteName in tabRoutes) {
-                    androidx.compose.material3.NavigationBar {
-                        NavigationBarItem(
-                            selected = currentRouteName == Routes.SESSIONS,
-                            onClick = {
-                                navController.navigate(Routes.SESSIONS) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (unreadBadge > 0) {
-                                            Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZOrange) {
-                                                androidx.compose.material3.Text(
-                                                    unreadBadge.toString(),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = cn.biuz.android.app.ui.theme.BiuZOnOrange,
-                                                )
+                if (showBottomTabs) {
+                    val tabColors = NavigationBarItemDefaults.colors(
+                        indicatorColor = Color.Transparent,
+                        selectedIconColor = cn.biuz.android.app.ui.theme.BiuZAccent,
+                        selectedTextColor = cn.biuz.android.app.ui.theme.BiuZAccent,
+                        unselectedIconColor = cn.biuz.android.app.ui.theme.BiuZText3,
+                        unselectedTextColor = cn.biuz.android.app.ui.theme.BiuZText3,
+                    )
+                    Column {
+                        if (allowOfflineBrowsing) {
+                            BiuZConnectionBanner(
+                                session = session,
+                                mode = mode,
+                                onAction = {
+                                    if (mode is AppSession.Mode.Connecting) {
+                                        session.cancelConnecting()
+                                    } else {
+                                        uiScope.launch { session.reconnect() }
+                                    }
+                                },
+                            )
+                        }
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = cn.biuz.android.app.ui.theme.BiuZBorder,
+                        )
+                        androidx.compose.material3.NavigationBar(
+                            containerColor = cn.biuz.android.app.ui.theme.BiuZTabbarBg,
+                            tonalElevation = 0.dp,
+                        ) {
+                            NavigationBarItem(
+                                selected = currentRouteName == Routes.SESSIONS,
+                                onClick = {
+                                    navController.navigate(Routes.SESSIONS) {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                colors = tabColors,
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (unreadBadge > 0) {
+                                                Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZOrangeBright) {
+                                                    androidx.compose.material3.Text(
+                                                        unreadBadge.toString(),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = cn.biuz.android.app.ui.theme.BiuZBadgeFg,
+                                                    )
+                                                }
                                             }
-                                        }
-                                    },
-                                ) {
+                                        },
+                                    ) {
+                                        androidx.compose.material3.Icon(
+                                            imageVector = if (currentRouteName == Routes.SESSIONS) {
+                                                Icons.Filled.ChatBubble
+                                            } else {
+                                                Icons.Outlined.ChatBubbleOutline
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                },
+                                label = {
+                                    androidx.compose.material3.Text(
+                                        "会话",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRouteName == Routes.SESSIONS) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Medium
+                                        },
+                                    )
+                                },
+                                modifier = androidx.compose.ui.Modifier.testTag("14-tab-sessions"),
+                            )
+                            NavigationBarItem(
+                                selected = currentRouteName == Routes.PENDING_APPROVALS,
+                                onClick = {
+                                    navController.navigate(Routes.PENDING_APPROVALS) {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                colors = tabColors,
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (pendingBadge > 0) {
+                                                Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZSeal) {
+                                                    androidx.compose.material3.Text(
+                                                        pendingBadge.toString(),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = cn.biuz.android.app.ui.theme.BiuZBadgeFg,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        // 待批 tab 用品牌印形（iOS ZCodeTabBar 同构：20dp 选中实印/未选半透）
+                                        androidx.compose.foundation.Image(
+                                            painter = androidx.compose.ui.res.painterResource(
+                                                cn.biuz.android.app.R.drawable.brand_seal,
+                                            ),
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .alpha(
+                                                    if (currentRouteName == Routes.PENDING_APPROVALS) {
+                                                        1f
+                                                    } else {
+                                                        cn.biuz.android.app.ui.theme.BiuZAlpha.half
+                                                    },
+                                                ),
+                                        )
+                                    }
+                                },
+                                label = {
+                                    androidx.compose.material3.Text(
+                                        "待批",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRouteName == Routes.PENDING_APPROVALS) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Medium
+                                        },
+                                    )
+                                },
+                                modifier = androidx.compose.ui.Modifier.testTag("14-tab-pending"),
+                            )
+                            NavigationBarItem(
+                                selected = currentRouteName == Routes.SETTINGS,
+                                onClick = {
+                                    navController.navigate(Routes.SETTINGS) {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                colors = tabColors,
+                                icon = {
                                     androidx.compose.material3.Icon(
-                                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                                        imageVector = if (currentRouteName == Routes.SETTINGS) {
+                                            Icons.Filled.Settings
+                                        } else {
+                                            Icons.Outlined.Settings
+                                        },
                                         contentDescription = null,
                                         modifier = Modifier.size(22.dp),
                                     )
-                                }
-                            },
-                            label = { androidx.compose.material3.Text("会话") },
-                            modifier = androidx.compose.ui.Modifier.testTag("14-tab-sessions"),
-                        )
-                        NavigationBarItem(
-                            selected = currentRouteName == Routes.PENDING_APPROVALS,
-                            onClick = {
-                                navController.navigate(Routes.PENDING_APPROVALS) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (pendingBadge > 0) {
-                                            Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZSeal) {
-                                                androidx.compose.material3.Text(
-                                                    pendingBadge.toString(),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = cn.biuz.android.app.ui.theme.BiuZOnSeal,
-                                                )
-                                            }
-                                        }
-                                    },
-                                ) {
-                                    // 待批 tab 用品牌印形（iOS tab seal-check 同语义；
-                                    // emoji 🖊 与单色描边系风格不符——真机反馈 2026-11-26）
-                                    androidx.compose.foundation.Image(
-                                        painter = androidx.compose.ui.res.painterResource(
-                                            cn.biuz.android.app.R.drawable.brand_seal,
-                                        ),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp),
+                                },
+                                label = {
+                                    androidx.compose.material3.Text(
+                                        "设置",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (currentRouteName == Routes.SETTINGS) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Medium
+                                        },
                                     )
-                                }
-                            },
-                            label = { androidx.compose.material3.Text("待批") },
-                            modifier = androidx.compose.ui.Modifier.testTag("14-tab-pending"),
-                        )
-                        NavigationBarItem(
-                            selected = currentRouteName == Routes.SETTINGS,
-                            onClick = {
-                                navController.navigate(Routes.SETTINGS) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                androidx.compose.material3.Icon(
-                                    imageVector = Icons.Outlined.Settings,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            },
-                            label = { androidx.compose.material3.Text("设置") },
-                            modifier = androidx.compose.ui.Modifier.testTag("14-tab-settings"),
-                        )
+                                },
+                                modifier = androidx.compose.ui.Modifier.testTag("14-tab-settings"),
+                            )
+                        }
                     }
                 }
             },
-        ) {
-            androidx.compose.foundation.layout.PaddingValues(
-                bottom = if (currentRouteName in tabRoutes) {
-                    80f.dp
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = Routes.CONNECT,
+                modifier = if (showBottomTabs) {
+                    Modifier.padding(bottom = innerPadding.calculateBottomPadding())
                 } else {
-                    0f.dp
+                    Modifier
                 },
-            )
-            NavHost(navController = navController, startDestination = Routes.CONNECT) {
+            ) {
             composable(Routes.CONNECT) {
                 ConnectScreen(
                     session = session,
                     settings = settings,
                     onOpenScan = { navController.navigate(Routes.SCAN) },
-                    onOpenSessions = { navController.navigate(Routes.SESSIONS) },
+                    onOpenSessions = {
+                        navController.navigate(Routes.SESSIONS) {
+                            popUpTo(Routes.CONNECT) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
                     onOpenLogin = { navController.navigate(Routes.LOGIN) },
                     onOpenDevices = { navController.navigate(Routes.DEVICES) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 )
             }
             // 001-登录（Relay V2 账户层：拿 JWT → 设备目录自动落点）
@@ -530,19 +593,12 @@ fun BiuZApp(
                     // 文件 = 会话内嵌 sheet 的等效承载（全页文件树，显式带 sessionId）；
                     // 统一搜索 = CommandCenter（当前能力无会话上下文入参，按现状承载）
                     onOpenFiles = {
-                        navController.navigate("files?sessionId=${android.net.Uri.encode(sessionId)}")
+                        navController.navigate(Routes.FILES_TREE)
                     },
                     onOpenCommandCenter = { navController.navigate(Routes.COMMAND_CENTER) },
-                    // G24 MCP 待审核「去审核」（iOS 同口径：切设置 tab 纯导航不发 RPC
-                    // ——MCP 信任审核面在桌面/设置能力清单，导航即达意）。tab 同款
-                    // 导航语义（saveState/restoreState）落设置 tab；R5 复检补线——
-                    // 此前漏接，横幅「去审核」点按无响应（假 affordance）
+                    // G24 MCP 待审核「去审核」：直达 capability/mcp（返回键原路回当前会话）
                     onOpenMcpReview = {
-                        navController.navigate(Routes.SETTINGS) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                        navController.navigate(Routes.capability("mcp"))
                     },
                 )
             }
@@ -550,7 +606,9 @@ fun BiuZApp(
                 cn.biuz.android.app.ui.screen.CommandCenterScreen(
                     session = session,
                     onBack = { navController.popBackStack() },
-                    onOpenChat = { sessionId -> navController.navigate(Routes.chat(sessionId)) },
+                    onOpenChat = { sessionId ->
+                        navController.navigate(Routes.chat(sessionId)) { launchSingleTop = true }
+                    },
                     onOpenFile = { node ->
                         navController.navigate(
                             Routes.filesPreview(path = node.path, name = node.name, size = node.size?.toLong()),
@@ -583,6 +641,7 @@ fun BiuZApp(
                     session = session,
                     settings = settings,
                     onBack = { navController.popBackStack() },
+                    showBack = !showBottomTabs,
                     onOpenLanguage = { navController.navigate(Routes.LANGUAGE) },
                     onOpenUsage = { navController.navigate(Routes.USAGE) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
@@ -602,9 +661,7 @@ fun BiuZApp(
                     onOpenLogin = { navController.navigate(Routes.LOGIN) },
                     onOpenDevices = { navController.navigate(Routes.DEVICES) },
                     onOpenConnect = {
-                        navController.navigate(Routes.CONNECT) {
-                            popUpTo(0) { inclusive = true }
-                        }
+                        navController.navigate(Routes.CONNECT) { launchSingleTop = true }
                     },
                 )
             }
@@ -652,13 +709,202 @@ fun BiuZApp(
                     session = session,
                     onBack = { navController.popBackStack() },
                     onGoConnect = {
-                        navController.navigate(Routes.CONNECT) {
-                            popUpTo(0) { inclusive = true }
-                        }
+                        navController.navigate(Routes.CONNECT) { launchSingleTop = true }
                     },
                 )
             }
         }
         } // R1 Scaffold 闭合
+        if (gateActive) {
+            cn.biuz.android.app.ui.screen.ReconnectGateScreen(
+                session = session,
+                mode = mode,
+                onBrowseOffline = { allowOfflineBrowsing = true },
+                onOpenLogin = {
+                    navController.navigate(Routes.LOGIN) { launchSingleTop = true }
+                },
+                onScanPair = {
+                    navController.navigate(Routes.SCAN) { launchSingleTop = true }
+                },
+            )
+        }
+        versionMismatch?.let { desktopVersion ->
+            BiuZVersionNoticeOverlay(
+                desktopVersion = desktopVersion,
+                onReload = {
+                    session.confirmVersionReload()
+                    uiScope.launch { session.reconnect() }
+                },
+            )
+        }
+        } // Box 闭合
+    }
+}
+
+@Composable
+private fun BiuZConnectionBanner(
+    session: AppSession,
+    mode: AppSession.Mode,
+    onAction: () -> Unit,
+) {
+    val (icon, tint, title, detail, action, tag) = when (mode) {
+        is AppSession.Mode.Connecting -> BannerSpec(
+            Icons.Outlined.Sync,
+            cn.biuz.android.app.ui.theme.BiuZAccent,
+            "正在连接桌面端…",
+            mode.server.displayName,
+            "取消",
+            "13-banner-connecting",
+        )
+        is AppSession.Mode.ConnectFailed -> BannerSpec(
+            Icons.Outlined.WarningAmber,
+            cn.biuz.android.app.ui.theme.BiuZRed,
+            "桌面端连接失败",
+            (mode.error as? cn.biuz.android.connection.ConnectError)?.friendlyLine ?: mode.server.displayName,
+            "重试",
+            "13-banner-connection",
+        )
+        is AppSession.Mode.Disconnected -> BannerSpec(
+            Icons.Outlined.WarningAmber,
+            cn.biuz.android.app.ui.theme.BiuZOrange,
+            "已断开 · 显示断线前的数据",
+            mode.server.displayName,
+            "重连",
+            "13-banner-connection",
+        )
+        else -> return
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(cn.biuz.android.app.ui.theme.BiuZTabbarBg)
+            .testTag(tag),
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = tint.copy(alpha = cn.biuz.android.app.ui.theme.BiuZAlpha.half),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = cn.biuz.android.app.ui.theme.BiuZSpacing.md,
+                    end = cn.biuz.android.app.ui.theme.BiuZSpacing.xs,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(cn.biuz.android.app.ui.theme.BiuZSpacing.sm),
+        ) {
+            androidx.compose.material3.Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                androidx.compose.material3.Text(
+                    text = title,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cn.biuz.android.app.ui.theme.BiuZText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                androidx.compose.material3.Text(
+                    text = detail,
+                    fontSize = 11.sp,
+                    color = cn.biuz.android.app.ui.theme.BiuZText3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = cn.biuz.android.app.ui.theme.BiuZSpacing.sm),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.material3.Text(
+                    text = action,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cn.biuz.android.app.ui.theme.BiuZAccent,
+                )
+            }
+        }
+    }
+}
+
+private data class BannerSpec(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val tint: Color,
+    val title: String,
+    val detail: String,
+    val action: String,
+    val tag: String,
+)
+
+@Composable
+private fun BiuZVersionNoticeOverlay(
+    desktopVersion: String,
+    onReload: () -> Unit,
+) {
+    val blockInteraction = androidx.compose.runtime.remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = cn.biuz.android.app.ui.theme.BiuZAlpha.half))
+            .clickable(
+                interactionSource = blockInteraction,
+                indication = null,
+                onClick = { /* 阻断式：点遮罩不关闭 */ },
+            )
+            .padding(horizontal = cn.biuz.android.app.ui.theme.BiuZSpacing.lg)
+            .testTag("08-version-notice"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 340.dp)
+                .fillMaxWidth()
+                .clip(cn.biuz.android.app.ui.theme.BiuZRadius.large)
+                .background(cn.biuz.android.app.ui.theme.BiuZBgElevated)
+                .padding(cn.biuz.android.app.ui.theme.BiuZSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(cn.biuz.android.app.ui.theme.BiuZSpacing.md),
+        ) {
+            androidx.compose.material3.Text(
+                text = stringResource(cn.biuz.android.app.R.string.version_notice_title),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = cn.biuz.android.app.ui.theme.BiuZText,
+            )
+            androidx.compose.material3.Text(
+                text = stringResource(cn.biuz.android.app.R.string.version_notice_body, desktopVersion),
+                fontSize = 13.sp,
+                color = cn.biuz.android.app.ui.theme.BiuZText2,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Button(
+                    onClick = onReload,
+                    shape = cn.biuz.android.app.ui.theme.BiuZRadius.medium,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cn.biuz.android.app.ui.theme.BiuZAccent,
+                        contentColor = cn.biuz.android.app.ui.theme.BiuZOnAccent,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .testTag("08-version-reload"),
+                ) {
+                    androidx.compose.material3.Text(
+                        text = stringResource(cn.biuz.android.app.R.string.version_notice_reload),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }

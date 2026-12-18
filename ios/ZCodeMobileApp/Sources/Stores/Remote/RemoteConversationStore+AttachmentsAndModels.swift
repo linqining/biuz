@@ -124,26 +124,29 @@ extension RemoteConversationStore {
             return nil
         }
         guard let mediaType else { return nil }
-        // 分块 base64 各自带 padding/可能夹杂空白：整串解码失败时按块独立解码拼接
-        let joined = chunks.joined()
-        var data = Data(base64Encoded: joined, options: [.ignoreUnknownCharacters])
-        if data == nil || data?.isEmpty == true {
-            var assembled = Data()
-            for chunk in chunks {
-                guard let part = Data(base64Encoded: chunk, options: [.ignoreUnknownCharacters]) else {
-                    assembled = Data(); break
-                }
-                assembled.append(part)
-            }
-            data = assembled.isEmpty ? nil : assembled
-        }
-        guard let data else {
+        guard let data = Self.decodeAttachmentChunks(chunks) else {
             if DiagnosticAttachmentFlag.enabled {
-                UserDefaults.standard.set("base64 decode failed len=\(joined.count) chunks=\(chunks.count)", forKey: "diag.attachment.err")
+                let totalLen = chunks.reduce(0) { $0 + $1.count }
+                UserDefaults.standard.set("base64 decode failed len=\(totalLen) chunks=\(chunks.count)", forKey: "diag.attachment.err")
             }
             return nil
         }
         return AttachmentPreview(ref: ref, data: data, mediaType: mediaType, totalBytes: totalBytes)
+    }
+
+    /// 分块 base64 解码（§5-8 实证：512 KiB 分块 % 3 == 2，每块尾部自带 '=' padding；
+    /// Apple Foundation `Data(base64Encoded:options:)` 遇到串中 '=' 会静默截断后续字节而非
+    /// 返回 nil，因此必须逐块独立解码后拼接，严禁先 `joined()` 再整串解码）。
+    static func decodeAttachmentChunks(_ chunks: [String]) -> Data? {
+        guard !chunks.isEmpty else { return nil }
+        var assembled = Data()
+        for chunk in chunks {
+            guard let part = Data(base64Encoded: chunk, options: [.ignoreUnknownCharacters]) else {
+                return nil
+            }
+            assembled.append(part)
+        }
+        return assembled.isEmpty ? nil : assembled
     }
 
     // MARK: 附件上传事务（A-4 对齐 web：Begin/Chunk/Commit/Abort 四条 channel RPC）

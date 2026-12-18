@@ -221,7 +221,7 @@ class RemoteConversationSendTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 2, toSeq = 2,
+                fromSeq = 1, toSeq = 2,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("row.appended"),
@@ -251,7 +251,7 @@ class RemoteConversationSendTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 3, toSeq = 3,
+                fromSeq = 2, toSeq = 3,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -274,7 +274,7 @@ class RemoteConversationSendTest {
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 4, toSeq = 4,
+                fromSeq = 3, toSeq = 4,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -562,7 +562,7 @@ class RemoteConversationSendTest {
             "conversation/sess-e2e-1",
             frame(
                 topic = "conversation/sess-e2e-1", subscriptionId = "sub-c-1",
-                fromSeq = 1, toSeq = 1,
+                fromSeq = 0, toSeq = 1,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("row.appended"),
@@ -587,7 +587,7 @@ class RemoteConversationSendTest {
             "conversation/sess-e2e-1",
             frame(
                 topic = "conversation/sess-e2e-1", subscriptionId = "sub-c-1",
-                fromSeq = 2, toSeq = 2,
+                fromSeq = 1, toSeq = 2,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),

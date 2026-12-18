@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,6 +39,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -64,12 +68,14 @@ import cn.biuz.android.app.ui.components.BiuzInlineNotice
 import cn.biuz.android.app.ui.components.SealBrandMark
 import cn.biuz.android.app.ui.components.BiuzNoticeKind
 import cn.biuz.android.app.ui.theme.BiuZAlpha
+import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
 import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
+import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.connection.OAuthException
@@ -178,8 +184,38 @@ fun LoginScreen(
                 .fillMaxSize()
                 .padding(horizontal = BiuZSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.Top,
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = BiuZSpacing.sm),
+            ) {
+                Box(modifier = Modifier.size(44.dp))
+                Text(
+                    text = "登录朱批",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BiuZText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clickable { onClose() },
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.login_close),
+                        tint = BiuZText2,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(BiuZSpacing.xl))
             SealBrandMark(size = 84.dp)
             Spacer(Modifier.height(BiuZSpacing.md))
             Text(
@@ -214,21 +250,32 @@ fun LoginScreen(
 
             Spacer(Modifier.height(BiuZSpacing.sm))
             // 2026-11-26 用户裁决「登录页改成 登录 Z.ai 账号 和 扫码配对 两个选项」
-            // （与 iOS O1 双入口同构）：描边次钮 = 扫码配对第二入口，不走账号授权
-            Text(
-                text = stringResource(R.string.login_scan_pair),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BiuZText,
-                textAlign = TextAlign.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
+                    .clip(BiuZRadius.medium)
+                    .background(BiuZBgCard)
                     .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
                     .clickable { onScanPair() }
-                    .padding(top = BiuZSpacing.md)
                     .testTag("01-login-scan-pair"),
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.QrCodeScanner,
+                    contentDescription = null,
+                    tint = BiuZText,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(BiuZSpacing.sm))
+                Text(
+                    text = stringResource(R.string.login_scan_pair),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZText,
+                )
+            }
 
             errorText?.let { message ->
                 Spacer(Modifier.height(BiuZSpacing.md))
@@ -291,7 +338,7 @@ fun LoginScreen(
                 confirmButton = {
                     Text(
                         text = "保存并继续",
-                        color = MaterialTheme.colorScheme.primary,
+                        color = BiuZSeal,
                         fontSize = 14.sp,
                         modifier = Modifier
                             .clickable {
@@ -353,8 +400,8 @@ private fun LoginProviderButton(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .background(container, BiuZRadius.medium)
                 .clip(BiuZRadius.medium)
+                .background(container, BiuZRadius.medium)
                 .clickable(enabled = enabled, onClick = onLogin)
                 .testTag("01-btn-zai"),
             verticalAlignment = Alignment.CenterVertically,
@@ -372,14 +419,15 @@ private fun LoginProviderButton(
                 color = content.copy(alpha = BiuZAlpha.dense),
                 fontSize = 12.sp,
             )
-            // 平台切换箭头（独立热区 44dp，不触发登录）：分隔线在纸色字上取 30% 透明
-            Box(
+            // 平台切换箭头（独立热区 48dp，不触发登录；Row 横排分隔线 + 图标防重叠）
+            Row(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(44.dp)
+                    .width(48.dp)
                     .clickable(enabled = enabled) { onMenuExpandedChange(true) }
                     .testTag("01-btn-provider-switch"),
-                contentAlignment = Alignment.Center,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
             ) {
                 Box(
                     modifier = Modifier
@@ -421,7 +469,12 @@ private fun LoginProviderButton(
                             )
                             if (option == provider) {
                                 Spacer(Modifier.weight(1f))
-                                Text("✓", fontSize = 13.sp, color = BiuZSeal)
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = BiuZSeal,
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                     },
@@ -661,12 +714,5 @@ private fun statusBarHeight(context: Context): Int {
  * 只按路径判会漏拦，WebView 会把回调页自己跑完（换 token 后跳到官方域），App 永远拿不到 code。
  * 因此判据以**参数形状**为准：`state` 在场且 `code|authCode|error` 任一在场即回调。
  */
-internal fun isOAuthCallback(url: String): Boolean {
-    val lower = url.lowercase()
-    if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
-    val query = lower.substringAfter('?', "")
-    if (query.isEmpty()) return false
-    fun has(name: String): Boolean = query.split('&').any { it.startsWith("$name=") && it.length > name.length + 1 }
-    val hasState = has("state")
-    return hasState && (has("code") || has("authcode") || has("error"))
-}
+internal fun isOAuthCallback(url: String): Boolean =
+    cn.biuz.android.connection.ZaiOAuthClient().isCallbackUrl(url)

@@ -257,10 +257,15 @@ struct LoginFlowView: View {
         exchangeLogs.append(ConnectLogLine(kind: .working, text: "POST /api/v1/oauth/token · provider=\(provider.rawValue) · code=***"))
         Task {
             do {
-                // 授权 WebView 会话 cookie 透传（web 参考在浏览器同源上下文交换）
-                let tokenHost = oauth.tokenOriginHost
+                // 授权 WebView 会话 cookie 透传（严格按域名边界匹配，防 evilzcode.z.ai 匹配）
+                let tokenHost = oauth.tokenOriginHost.lowercased()
                 let webCookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
-                    .filter { $0.domain.hasSuffix(tokenHost) }
+                    .filter { cookie in
+                        let domain = cookie.domain.lowercased()
+                        return domain == tokenHost
+                            || domain == ".\(tokenHost)"
+                            || (domain.hasPrefix(".") && tokenHost.hasSuffix(domain))
+                    }
                 let (tokenSet, userInfo) = try await oauth.exchangeToken(provider: provider, code: code, state: state, cookies: webCookies)
                 do {
                     try OAuthCredentialStore.save(tokenSet: tokenSet, userInfo: userInfo)
@@ -305,7 +310,7 @@ struct LoginFlowView: View {
     }
 
     private static func randomState() -> String {
-        var bytes = [UInt8](repeating: 0, count: 6)
+        var bytes = [UInt8](repeating: 0, count: 16)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         return bytes.map { String(format: "%02x", $0) }.joined()
     }

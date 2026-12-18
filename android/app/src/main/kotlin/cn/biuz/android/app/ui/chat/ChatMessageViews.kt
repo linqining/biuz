@@ -8,6 +8,12 @@ package cn.biuz.android.app.ui.chat
 // 应答形状（A-3）：answer 恒为对象按交互族分形——权限 {optionId} / 计划 {action} / 提问
 // {freeText}|{optionId}；决议失败如实上屏不撤卡。
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,8 +23,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,20 +41,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,6 +112,7 @@ import cn.biuz.android.app.ui.theme.BiuZBgCode
 import cn.biuz.android.app.ui.theme.BiuZBgElevated
 import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBlue
+import cn.biuz.android.app.ui.theme.BiuZBlueDim
 import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
 import cn.biuz.android.app.ui.theme.BiuZGreen
@@ -124,7 +147,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 权限族 optionId 词表（web 实证四族 allowOnce/allowAlways/rejectOnce/rejectAlways，降级口径）。 */
-private val FOUR_FAMILY_IDS = setOf("allowOnce", "allowAlways", "rejectOnce", "rejectAlways")
+private val FOUR_FAMILY_IDS = setOf(
+    "allowOnce", "allowAlways", "allowSession", "allow_once", "allow_always", "allow_project",
+    "rejectOnce", "rejectAlways", "deny",
+)
 
 // MARK: - 消息行路由（iOS MessageView :44-133 同构）
 
@@ -392,9 +418,9 @@ private fun UserMessageRow(
                 Box(
                     modifier = Modifier
                         .widthIn(max = 320.dp)
-                        .clip(userBubbleShape)
-                        .background(BiuZAccentDim)
-                        .border(1.dp, BiuZBorder, userBubbleShape)
+                        .clip(BiuZRadius.large)
+                        .background(BiuZBgCard)
+                        .border(1.dp, BiuZBorder, BiuZRadius.large)
                         .combinedClickable(
                             onClick = {},
                             onLongClick = { menuOpen = true },
@@ -669,26 +695,27 @@ internal fun MessageActionRow(
             .padding(start = BiuZSpacing.xxl)
             .testTag("05-msg-actions-" + message.id),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
-        Text(
-            text = if (copied) "已复制" else "复制",
-            fontSize = 11.sp,
-            color = BiuZText3,
+        Icon(
+            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+            contentDescription = if (copied) "已复制" else "复制",
+            tint = if (copied) BiuZAccent else BiuZText3,
             modifier = Modifier
                 .clip(BiuZRadius.small)
                 .clickable {
                     clipboard.setText(androidx.compose.ui.text.AnnotatedString(message.text))
                     copied = true
                 }
-                .padding(horizontal = BiuZSpacing.tiny, vertical = BiuZSpacing.xxs)
+                .padding(BiuZSpacing.xs)
+                .size(14.dp)
                 .testTag("05-msg-copy-" + message.id),
         )
         if (canFeedback) {
-            Text(
-                text = "赞",
-                fontSize = 11.sp,
-                color = if (feedback == true) BiuZText else BiuZText3,
+            Icon(
+                imageVector = Icons.Outlined.ThumbUp,
+                contentDescription = "赞",
+                tint = if (feedback == true) BiuZAccent else BiuZText3,
                 modifier = Modifier
                     .clip(BiuZRadius.small)
                     .clickable {
@@ -696,13 +723,14 @@ internal fun MessageActionRow(
                         feedback = next
                         onFeedback?.invoke(message, next)
                     }
-                    .padding(horizontal = BiuZSpacing.tiny, vertical = BiuZSpacing.xxs)
+                    .padding(BiuZSpacing.xs)
+                    .size(14.dp)
                     .testTag("05-msg-like-" + message.id),
             )
-            Text(
-                text = "踩",
-                fontSize = 11.sp,
-                color = if (feedback == false) BiuZText else BiuZText3,
+            Icon(
+                imageVector = Icons.Outlined.ThumbDown,
+                contentDescription = "踩",
+                tint = if (feedback == false) BiuZRed else BiuZText3,
                 modifier = Modifier
                     .clip(BiuZRadius.small)
                     .clickable {
@@ -710,22 +738,35 @@ internal fun MessageActionRow(
                         feedback = next
                         onFeedback?.invoke(message, next)
                     }
-                    .padding(horizontal = BiuZSpacing.tiny, vertical = BiuZSpacing.xxs)
+                    .padding(BiuZSpacing.xs)
+                    .size(14.dp)
                     .testTag("05-msg-dislike-" + message.id),
             )
         }
-        // Fork 入口（web 同位置；assistantText + 游标 + 非流式才出现）
+        // Fork 胶囊（web 同位置；assistantText + 游标 + 非流式才出现）
         if (onFork != null && canFeedback && message.status != MessageStatus.streaming) {
-            Text(
-                text = stringResource(R.string.chat_fork_action),
-                fontSize = 11.sp,
-                color = BiuZText3,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xxs),
                 modifier = Modifier
-                    .clip(BiuZRadius.small)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(BiuZBgInput)
                     .clickable { onFork() }
-                    .padding(horizontal = BiuZSpacing.tiny, vertical = BiuZSpacing.xxs)
+                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xxs)
                     .testTag("05-msg-fork-" + message.id),
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AccountTree,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(11.dp),
+                )
+                Text(
+                    text = stringResource(R.string.chat_fork_action),
+                    fontSize = 11.sp,
+                    color = BiuZText2,
+                )
+            }
         }
         Text(
             text = remember(message.timestamp) { formatMessageTime(message.timestamp) },
@@ -942,6 +983,9 @@ private fun AgentMessageRow(
             }
         }
         message.todos?.takeIf { it.isNotEmpty() }?.let { todos ->
+            var todoExpanded by remember(message.id) { mutableStateOf(true) }
+            val doneCount = todos.count { it.state == TodoState.done }
+            val ratio = (doneCount.toFloat() / todos.size.coerceAtLeast(1)).coerceIn(0f, 1f)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -949,29 +993,94 @@ private fun AgentMessageRow(
                     .background(BiuZBgCard)
                     .border(1.dp, BiuZBorder, BiuZRadius.medium)
                     .padding(BiuZSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
-                todos.forEach { todo ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val mark = when (todo.state) {
-                            TodoState.done -> "✓"
-                            TodoState.now -> "▶"
-                            TodoState.failed -> "✕"
-                            TodoState.todo -> "○"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { todoExpanded = !todoExpanded },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Checklist,
+                        contentDescription = null,
+                        tint = BiuZText2,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "待办清单",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZText,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$doneCount/${todos.size}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = BiuZText3,
+                    )
+                    Icon(
+                        imageVector = if (todoExpanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = BiuZText3,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { ratio },
+                    color = BiuZAccent,
+                    trackColor = BiuZBorder,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                )
+                if (todoExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+                        todos.forEach { todo ->
+                            val isNow = todo.state == TodoState.now
+                            val color = when (todo.state) {
+                                TodoState.done -> BiuZAccent
+                                TodoState.now -> BiuZBlue
+                                TodoState.failed -> BiuZRed
+                                TodoState.todo -> BiuZText3
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isNow) {
+                                            Modifier
+                                                .clip(BiuZRadius.small)
+                                                .background(BiuZBlueDim)
+                                                .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                                        } else {
+                                            Modifier.padding(vertical = BiuZSpacing.xxs)
+                                        },
+                                    ),
+                            ) {
+                                Icon(
+                                    imageVector = when (todo.state) {
+                                        TodoState.done -> Icons.Outlined.Check
+                                        TodoState.now -> Icons.Outlined.PlayArrow
+                                        TodoState.failed -> Icons.Outlined.Close
+                                        TodoState.todo -> Icons.Outlined.RadioButtonUnchecked
+                                    },
+                                    contentDescription = null,
+                                    tint = color,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = todo.title,
+                                    style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+                                    color = if (todo.state == TodoState.done) BiuZText2 else BiuZText,
+                                )
+                            }
                         }
-                        val color = when (todo.state) {
-                            TodoState.done -> BiuZBlue
-                            TodoState.now -> BiuZGreen
-                            TodoState.failed -> BiuZOrange
-                            TodoState.todo -> BiuZText3
-                        }
-                        Text(text = mark, color = color, fontSize = 12.sp)
-                        Spacer(Modifier.size(BiuZSpacing.xs))
-                        Text(
-                            text = todo.title,
-                            style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-                            color = BiuZText,
-                        )
                     }
                 }
             }
@@ -997,32 +1106,44 @@ private fun AgentMessageRow(
     }
 }
 
-/** 助手头像（22dp 圆徽「Z」）。 */
+/** 助手头像（22dp 圆角方形，iOS squircle AgentAvatar 对位）。 */
 @Composable
 private fun AgentAvatar() {
     Box(
         modifier = Modifier
             .size(22.dp)
-            .background(BiuZAccentDim, CircleShape),
+            .clip(RoundedCornerShape(6.dp))
+            .background(BiuZBgInput),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = "Z", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BiuZAccent)
+        Icon(
+            imageVector = Icons.Outlined.SmartToy,
+            contentDescription = null,
+            tint = BiuZAccent,
+            modifier = Modifier.size(14.dp),
+        )
     }
 }
 
-/**
- * 流式光标（iOS BlinkingCursor 对位）。
- *
- * 造型：2dp 细竖条 + `text3` 弱色（原 8×15dp `accent` 实心块——在纸质底上读作「黑色污点」，
- * 而不是插入符；用户 2026-11-24 报「排版混乱」即此）。
- * 不做闪烁动画：motion-spec「少即是多」，且落印/按压之外不加动效噪音。
- */
+/** 流式闪烁光标（iOS BlinkingCursor 对位：7x14dp BiuZGreen）。 */
 @Composable
 private fun StreamingCursor(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "streamCursor")
+    val cursorAlpha by transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "cursorAlpha",
+    )
     Box(
         modifier = modifier
-            .size(width = 2.dp, height = 14.dp)
-            .background(BiuZText3, RoundedCornerShape(1.dp)),
+            .size(width = 7.dp, height = 14.dp)
+            .graphicsLayer { alpha = cursorAlpha }
+            .clip(RoundedCornerShape(2.dp))
+            .background(BiuZGreen),
     )
 }
 
@@ -1080,11 +1201,17 @@ private fun ThinkingBlock(
                 .combinedClickableSafe { expanded = !expanded }
                 .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
+            Icon(
+                imageVector = Icons.Outlined.Psychology,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(14.dp),
+            )
             Text(
                 text = when (state) {
                     ThinkingState.streaming -> stringResource(R.string.chat_thinking_header)
-                    // 完成态：有实测时长显示「思考 · N 秒」（web 同口径），否则退化为字数摘要
                     ThinkingState.done -> if (durationSeconds != null && durationSeconds >= 1.0) {
                         stringResource(R.string.chat_thinking_seconds, durationSeconds.toInt())
                     } else {
@@ -1101,13 +1228,13 @@ private fun ThinkingBlock(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = if (expanded) "▾" else "▸",
-                color = BiuZText3,
-                fontSize = 11.sp,
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(15.dp),
             )
         }
-        // web reasoning 折叠态预览：流式中显示最后一行非空文本（单行、渐隐）
         if (!expanded && state == ThinkingState.streaming) {
             val preview = remember(text) {
                 text.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty()
@@ -1126,17 +1253,30 @@ private fun ThinkingBlock(
             }
         }
         if (expanded) {
-            Text(
-                text = text,
-                style = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
-                color = BiuZText2,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 200.dp)
-                    .verticalScroll(rememberScrollState())
+                    .height(IntrinsicSize.Min)
                     .padding(horizontal = BiuZSpacing.md)
                     .padding(bottom = BiuZSpacing.sm),
-            )
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(BiuZBorderStrong, RoundedCornerShape(1.dp)),
+                )
+                Text(
+                    text = text,
+                    style = TextStyle(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = BiuZText2,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
         }
     }
 }
@@ -1307,19 +1447,37 @@ private fun ToolCallCard(
                 ToolPhase.Pending, ToolPhase.Running -> CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
-                    color = BiuZGreen,
+                    color = BiuZText3,
                 )
-                ToolPhase.Done -> Text("✓", color = BiuZBlue, fontSize = 12.sp)
-                ToolPhase.Failed -> Text("✕", color = BiuZOrange, fontSize = 12.sp)
-                ToolPhase.Stopped -> Text("■", color = BiuZText3, fontSize = 10.sp)
+                ToolPhase.Done -> Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = null,
+                    tint = BiuZAccent,
+                    modifier = Modifier.size(14.dp),
+                )
+                ToolPhase.Failed -> Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = null,
+                    tint = BiuZRed,
+                    modifier = Modifier.size(14.dp),
+                )
+                ToolPhase.Stopped -> Icon(
+                    imageVector = Icons.Filled.Stop,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(12.dp),
+                )
             }
-            Text(
-                text = if (expanded) "▾" else "▸",
-                color = BiuZText3,
-                fontSize = 11.sp,
+            Spacer(Modifier.size(BiuZSpacing.xs))
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(15.dp),
             )
         }
         if (expanded) {
+            HorizontalDivider(color = BiuZBorder)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1772,7 +1930,6 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
             .border(1.dp, BiuZBorder, BiuZRadius.medium)
             .combinedClickableSafe { showSheet = true }, // 整卡点按同开（官方整卡可点）
     ) {
-        // 头：「📋 计划」+ 可选计划文件尾段 + 复制（复制后 2s 打勾，官方 copy→check 同款）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1780,7 +1937,12 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
                 .padding(top = BiuZSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = "📋", fontSize = 13.sp)
+            Icon(
+                imageVector = Icons.Outlined.Description,
+                contentDescription = null,
+                tint = BiuZText3,
+                modifier = Modifier.size(15.dp),
+            )
             Spacer(Modifier.size(BiuZSpacing.xs))
             Text(
                 text = stringResource(R.string.chat_plan_card_title),
@@ -1804,10 +1966,11 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
                     copied = true
                 },
             ) {
-                Text(
-                    text = if (copied) "✓" else "⧉",
-                    fontSize = 13.sp,
-                    color = if (copied) BiuZAccent else BiuZText3,
+                Icon(
+                    imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                    contentDescription = null,
+                    tint = if (copied) BiuZAccent else BiuZText3,
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
@@ -2067,11 +2230,21 @@ private fun InteractionCardFrame(
             .padding(BiuZSpacing.md),
         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
-        Text(
-            text = title,
-            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            color = BiuZText,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(accent, CircleShape),
+            )
+            Text(
+                text = title,
+                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                color = BiuZText,
+            )
+        }
         content()
     }
 }
@@ -2220,45 +2393,51 @@ private fun PermissionInteractionCard(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    var deciding by remember { mutableStateOf(false) }
-    var failure by remember { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
-    // D13a「稍后处理」进行中（批准/拒绝同步 disabled，deciding 机制同款）；
-    // 旧桌面端无 snooze 命令（VM 依回执宽容判定）→ 按钮降级纯关闭
-    var snoozing by remember { mutableStateOf(false) }
-    var snoozeUnsupported by remember { mutableStateOf(false) }
-    // scope 两档（once/always）；四族命中推导可见性
-    val optionIds = interaction.options.map { it.id }
-    val hasOnce = optionIds.any { it == "allowOnce" || it == "rejectOnce" }
-    val hasAlways = optionIds.any { it == "allowAlways" || it == "rejectAlways" }
-    val singleSelect = optionIds.isNotEmpty() && optionIds.none { it in FOUR_FAMILY_IDS }
+    var deciding by remember(interaction.id) { mutableStateOf(false) }
+    var failure by remember(interaction.id) { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
+    // P2 对齐 CLI product-projection.ts:4385-4419：按 option.kind + optionId 精确归桶，
+    // 兼容真实 CLI 下发的 allowOnce / allowAlways / allowSession / deny / refine 与旧替身 rejectOnce/rejectAlways
+    val allowOnceOption = interaction.options.firstOrNull {
+        it.kind == "allowOnce" || it.id == "allowOnce" || it.id == "allow_once"
+    }
+    val allowAlwaysOption = interaction.options.firstOrNull {
+        it.kind == "allowAlways" || it.id == "allowAlways" || it.id == "allowSession" ||
+            it.id == "allow_always" || it.id == "allow_project"
+    }
+    val rejectOnceOption = interaction.options.firstOrNull {
+        it.id == "rejectOnce" || it.id == "deny" || it.kind == "deny"
+    }
+    val rejectAlwaysOption = interaction.options.firstOrNull {
+        it.id == "rejectAlways"
+    } ?: interaction.options.firstOrNull {
+        it.id == "deny" || it.kind == "deny"
+    }
+    val mappedIds = setOfNotNull(
+        allowOnceOption?.id,
+        allowAlwaysOption?.id,
+        rejectOnceOption?.id,
+        rejectAlwaysOption?.id,
+    )
+    val extraCustomOptions = interaction.options.filter { it.id !in mappedIds }
+    val hasOnce = allowOnceOption != null || rejectOnceOption != null
+    val hasAlways = allowAlwaysOption != null || interaction.options.any { it.id == "rejectAlways" }
+    val singleSelect = interaction.options.isNotEmpty() && mappedIds.isEmpty()
     var selectedScope by remember(interaction.id) {
-        mutableStateOf(if (hasOnce || optionIds.isEmpty()) "once" else "always")
+        mutableStateOf(if (hasOnce || interaction.options.isEmpty()) "once" else "always")
     }
 
-    // D13a「稍后处理」/降级「关闭」（iOS ApprovalInteractionCard snooze :1515-1523 同构：
-    // 失败 hint 走 VM snoozeHint 卡外通道，卡内不重复上屏；unknown 回执置本地降级位）
-    fun snoozeOrClose() {
-        if (snoozing) return
-        if (snoozeUnsupported) {
-            actions.onDismissInteractionLocally(interaction)
-            return
-        }
-        snoozing = true
-        scope.launch {
-            actions.onSnooze(interaction)
-            if (actions.isSnoozeUnsupported()) snoozeUnsupported = true
-            snoozing = false
-        }
-    }
-
-    // G21：拒绝反馈原文（permissionFreeText=true 才显示输入行；仅拒绝时携带——
-    // web PermissionDialog.tsx:680-703 同映射）
-    var feedbackText by remember { mutableStateOf("") }
+    // G21：拒绝/调整反馈原文（permissionFreeText=true 或含 refine 选项时显示；仅拒绝/refine 携带）
+    var feedbackText by remember(interaction.id) { mutableStateOf("") }
 
     fun decide(approved: Boolean) {
         if (deciding) return
-        val optionId = (if (approved) "allow" else "reject") +
-            (if (selectedScope == "always") "Always" else "Once")
+        val optionId = if (approved) {
+            if (selectedScope == "always") allowAlwaysOption?.id ?: "allowAlways"
+            else allowOnceOption?.id ?: "allowOnce"
+        } else {
+            if (selectedScope == "always") rejectAlwaysOption?.id ?: "deny"
+            else rejectOnceOption?.id ?: "deny"
+        }
         deciding = true
         scope.launch {
             failure = actions.onPermissionOption(
@@ -2276,17 +2455,26 @@ private fun PermissionInteractionCard(
         modifier = modifier,
     ) {
         interaction.command?.takeIf { it.isNotEmpty() }?.let { command ->
-            Text(
-                text = command,
-                style = TextStyle(
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    lineHeight = 17.sp,
-                ),
-                color = BiuZText2,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(BiuZRadius.small)
+                    .background(BiuZBgCode)
+                    .border(1.dp, BiuZBorder, BiuZRadius.small)
+                    .padding(BiuZSpacing.sm),
+            ) {
+                Text(
+                    text = command,
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        lineHeight = 17.sp,
+                    ),
+                    color = BiuZText,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         interaction.impact?.takeIf { it.isNotEmpty() }?.let { impact ->
             Text(
@@ -2325,7 +2513,7 @@ private fun PermissionInteractionCard(
                 Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                         interaction.options.forEach { option ->
-                            SelectChip(label = option.label, selected = false, enabled = !deciding && !snoozing) {
+                            SelectChip(label = option.label, selected = false, enabled = !deciding) {
                                 deciding = true
                                 scope.launch {
                                     failure = actions.onPermissionOption(
@@ -2361,27 +2549,25 @@ private fun PermissionInteractionCard(
                     }
                     if (hasAlways || interaction.options.isEmpty()) {
                         SelectChip(
-                            label = stringResource(R.string.chat_card_scope_always),
+                            label = allowAlwaysOption?.label?.takeIf { it.isNotBlank() && allowAlwaysOption.id == "allowSession" }
+                                ?: stringResource(R.string.chat_card_scope_always),
                             selected = selectedScope == "always",
                             enabled = !deciding,
                         ) { selectedScope = "always" }
                     }
                 }
-                // 方向钮禁用规则（混合态核心）：选中 scope 的某方向不在四族 → 该钮禁用；
-                // deciding/snoozing 全局拦（括号必须包住方向项——裸 && 优先级会在决议中放开禁用）
-                val approveEnabled = !deciding && !snoozing && (
+                // 方向钮启用规则：按服务端真实选项（含 CLI 下发的 deny / allowSession）精确判定
+                val approveEnabled = !deciding && (
                     interaction.options.isEmpty() ||
-                        (if (selectedScope == "always") hasAlways && optionIds.contains("allowAlways")
-                         else hasOnce && optionIds.contains("allowOnce"))
+                        (if (selectedScope == "always") allowAlwaysOption != null else allowOnceOption != null)
                     )
-                val rejectEnabled = !deciding && !snoozing && (
+                val rejectEnabled = !deciding && (
                     interaction.options.isEmpty() ||
-                        (if (selectedScope == "always") hasAlways && optionIds.contains("rejectAlways")
-                         else hasOnce && optionIds.contains("rejectOnce"))
+                        (if (selectedScope == "always") rejectAlwaysOption != null else rejectOnceOption != null)
                     )
-                // G21：拒绝反馈输入行（web PermissionDialog.tsx:1193-1232 同构——
-                // 独立可选项行；trim 非空才携带）
-                if (interaction.permissionFreeText) {
+                val hasRefineOption = extraCustomOptions.any { it.id == "refine" }
+                // G21：拒绝/调整反馈输入行（permissionFreeText=true 或含 refine 选项时显示）
+                if (interaction.permissionFreeText || hasRefineOption) {
                     BasicTextField(
                         value = feedbackText,
                         onValueChange = { feedbackText = it },
@@ -2407,39 +2593,43 @@ private fun PermissionInteractionCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                     DecisionButton(
                         label = stringResource(R.string.chat_card_reject),
-                        container = BiuZBgInput,
-                        content = BiuZText,
+                        container = BiuZBgCard,
+                        content = BiuZRed,
                         enabled = rejectEnabled,
+                        modifier = Modifier.border(1.dp, BiuZRed, BiuZRadius.medium),
                         onClick = { decide(approved = false) },
                     )
                     DecisionButton(
                         label = stringResource(R.string.chat_card_approve),
-                        container = BiuZAccent,
-                        content = BiuZOnAccent,
+                        container = BiuZSeal,
+                        content = BiuZOnSeal,
                         enabled = approveEnabled,
                         onClick = { decide(approved = true) },
                     )
                 }
-                // D13a「稍后处理」（批准/拒绝行下方第三动作，text3 居中行——iOS
-                // TextActionButton :1396-1408 同构）。成功后卡片由桌面 pendingInteractions
-                // 回流撤下（>1s 未至 VM 本地遮罩兜底）；失败 hint 走 snoozeHint 卡外通道；
-                // 命令不存在（旧桌面端）时降级为纯关闭——仅本地收起，不改桌面挂起态
-                Text(
-                    text = when {
-                        snoozeUnsupported -> stringResource(R.string.chat_card_later_close)
-                        snoozing -> stringResource(R.string.chat_card_later_ing)
-                        else -> stringResource(R.string.chat_card_later)
-                    },
-                    style = TextStyle(fontSize = 12.sp),
-                    color = BiuZText3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(BiuZRadius.small)
-                        .clickable(enabled = !snoozing && !deciding) { snoozeOrClose() }
-                        .padding(vertical = BiuZSpacing.xs)
-                        .testTag("05-approval-act-later"),
-                    textAlign = TextAlign.Center,
-                )
+                // 额外自定义选项（如工作流 refine / fullAccess）原样渲染并透传服务端 optionId
+                if (extraCustomOptions.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
+                        extraCustomOptions.forEach { option ->
+                            val isRefine = option.id == "refine"
+                            SelectChip(
+                                label = option.label,
+                                selected = false,
+                                enabled = !deciding && (!isRefine || feedbackText.isNotBlank()),
+                            ) {
+                                deciding = true
+                                scope.launch {
+                                    failure = actions.onPermissionOption(
+                                        interaction,
+                                        option.id,
+                                        if (isRefine) feedbackText.trim() else null,
+                                    )
+                                    deciding = false
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         failure?.let { DecisionFailureRow(it) }
@@ -2513,8 +2703,8 @@ private fun PlanInteractionCard(
             )
             DecisionButton(
                 label = stringResource(R.string.chat_card_plan_accept),
-                container = BiuZAccent,
-                content = BiuZOnAccent,
+                container = BiuZSeal,
+                content = BiuZOnSeal,
                 enabled = !deciding,
                 onClick = {
                     deciding = true
@@ -2537,18 +2727,27 @@ private fun QuestionInteractionCard(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    var failure by remember { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
-    var reply by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var snoozing by remember { mutableStateOf(false) }
-    var snoozeUnsupported by remember { mutableStateOf(false) }
-    fun snoozeOrClose() {
-        if (snoozing) return
-        if (snoozeUnsupported) {
-            actions.onDismissInteractionLocally(interaction)
-            return
+    var failure by remember(interaction.id) { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
+    var reply by remember(interaction.id) { mutableStateOf("") }
+    var sending by remember(interaction.id) { mutableStateOf(false) }
+    var snoozing by remember(interaction.id) { mutableStateOf(false) }
+    var snoozeUnsupported by remember(interaction.id) { mutableStateOf(false) }
+    var autoSnoozeSent by remember(interaction.id) { mutableStateOf(false) }
+    // P4 对齐 Web ElicitationDialog：用户开始交互（点选/输入/翻题）时静默暂停 5 分钟自动提交定时器，绝不隐藏卡片
+    fun snoozeOnInteract() {
+        if (autoSnoozeSent || snoozeUnsupported) return
+        val state = interaction.autoResolutionState ?: return
+        if (state == "snoozed") return
+        autoSnoozeSent = true
+        scope.launch {
+            actions.onSnooze(interaction)
+            if (actions.isSnoozeUnsupported()) snoozeUnsupported = true
         }
+    }
+    fun pauseCountdown() {
+        if (snoozing || autoSnoozeSent || snoozeUnsupported) return
         snoozing = true
+        autoSnoozeSent = true
         scope.launch {
             actions.onSnooze(interaction)
             if (actions.isSnoozeUnsupported()) snoozeUnsupported = true
@@ -2613,6 +2812,7 @@ private fun QuestionInteractionCard(
                                     .clip(BiuZRadius.small)
                                     .background(if (selected) BiuZAccent else BiuZBgInput)
                                     .clickable(enabled = !sending) {
+                                        snoozeOnInteract()
                                         val chosen = wizardSelections[index] ?: emptySet()
                                         wizardSelections[index] = if (current.multiSelect) {
                                             if (selected) chosen - option.id else chosen + option.id
@@ -2646,6 +2846,7 @@ private fun QuestionInteractionCard(
                                 selected = selected,
                                 enabled = !sending,
                             ) {
+                                snoozeOnInteract()
                                 val chosen = wizardSelections[index] ?: emptySet()
                                 wizardSelections[index] = if (current.multiSelect) {
                                     if (selected) chosen - option.id else chosen + option.id
@@ -2662,7 +2863,10 @@ private fun QuestionInteractionCard(
             if (current.options.isEmpty() || interaction.freeTextEnabled) {
                 BasicTextField(
                     value = wizardTexts[index] ?: "",
-                    onValueChange = { wizardTexts[index] = it },
+                    onValueChange = {
+                        if (it.isNotEmpty()) snoozeOnInteract()
+                        wizardTexts[index] = it
+                    },
                     singleLine = true,
                     visualTransformation = if (interaction.sensitive) {
                         androidx.compose.ui.text.input.PasswordVisualTransformation()
@@ -2701,7 +2905,10 @@ private fun QuestionInteractionCard(
                         color = BiuZText2,
                         modifier = Modifier
                             .clip(BiuZRadius.medium)
-                            .clickable(enabled = !sending) { wizardIndex = index - 1 }
+                            .clickable(enabled = !sending) {
+                                snoozeOnInteract()
+                                wizardIndex = index - 1
+                            }
                             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                             .testTag("05-userinput-previous"),
                     )
@@ -2737,6 +2944,7 @@ private fun QuestionInteractionCard(
                     enabled = !sending,
                     onClick = {
                         if (index < wizardQuestions.size - 1) {
+                            snoozeOnInteract()
                             wizardIndex = index + 1
                         } else {
                             sending = true
@@ -2816,7 +3024,10 @@ private fun QuestionInteractionCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicTextField(
                 value = reply,
-                onValueChange = { reply = it },
+                onValueChange = {
+                    if (it.isNotEmpty()) snoozeOnInteract()
+                    reply = it
+                },
                 singleLine = true,
                 visualTransformation = if (interaction.sensitive) {
                     androidx.compose.ui.text.input.PasswordVisualTransformation()
@@ -2858,22 +3069,20 @@ private fun QuestionInteractionCard(
             )
         }
         }
-        Text(
-            text = when {
-                snoozeUnsupported -> stringResource(R.string.chat_card_later_close)
-                snoozing -> stringResource(R.string.chat_card_later_ing)
-                else -> stringResource(R.string.chat_card_later)
-            },
-            style = TextStyle(fontSize = 12.sp),
-            color = BiuZText3,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(BiuZRadius.small)
-                .clickable(enabled = !snoozing && !sending) { snoozeOrClose() }
-                .padding(vertical = BiuZSpacing.xs)
-                .testTag("05-userinput-act-later"),
-            textAlign = TextAlign.Center,
-        )
+        if (interaction.autoResolutionState == "visibleCountdown" && !autoSnoozeSent && !snoozeUnsupported) {
+            Text(
+                text = if (snoozing) stringResource(R.string.chat_card_later_ing) else "暂停倒计时",
+                style = TextStyle(fontSize = 12.sp),
+                color = BiuZText3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(BiuZRadius.small)
+                    .clickable(enabled = !snoozing && !sending) { pauseCountdown() }
+                    .padding(vertical = BiuZSpacing.xs)
+                    .testTag("05-userinput-act-later"),
+                textAlign = TextAlign.Center,
+            )
+        }
         failure?.let { DecisionFailureRow(it) }
     }
 }
@@ -2908,8 +3117,8 @@ private fun HookReviewInteractionCard(
         }
         DecisionButton(
             label = stringResource(R.string.chat_card_hook_trust),
-            container = BiuZAccent,
-            content = BiuZOnAccent,
+            container = BiuZSeal,
+            content = BiuZOnSeal,
             enabled = !deciding,
             onClick = {
                 deciding = true
@@ -2976,12 +3185,51 @@ fun permissionAnswerWithFeedback(optionId: String, feedback: String?): JSONValue
 fun permissionAnswer(optionId: String): JSONValue =
     JSONValue.Obj(mapOf("optionId" to JSONValue.Str(optionId)))
 
-/** 计划应答：{action, freeText?}。 */
-fun planAnswer(action: String, feedback: String? = null): JSONValue {
-    val fields = linkedMapOf<String, JSONValue>("action" to JSONValue.Str(action))
+/**
+ * 计划审批载荷（对齐上游 CLI interaction-broker.ts:457-476, 551-598 与 Web ElicitationDialog）：
+ * - 批准：{ action: "accept", content: { answers: { [q]: "approve" }, answer_0: "approve", answer: "approve" } }
+ * - 带意见驳回：{ action: "accept", content: { answers: { [q]: feedback }, answer_0: feedback, answer: feedback } }
+ * - 无意见驳回：{ action: "decline" }
+ */
+fun planAnswer(
+    action: String,
+    feedback: String? = null,
+    question: String? = null,
+): JSONValue {
+    val promptKey = question?.trim().takeUnless { it.isNullOrEmpty() }
+        ?: "Review this implementation plan."
+    if (action == "accept") {
+        val approve = JSONValue.Str("approve")
+        return JSONValue.Obj(
+            linkedMapOf(
+                "action" to JSONValue.Str("accept"),
+                "content" to JSONValue.Obj(
+                    linkedMapOf(
+                        "answers" to JSONValue.Obj(linkedMapOf(promptKey to approve)),
+                        "answer_0" to approve,
+                        "answer" to approve,
+                    ),
+                ),
+            ),
+        )
+    }
     val trimmed = feedback?.trim()
-    if (!trimmed.isNullOrEmpty()) fields["freeText"] = JSONValue.Str(trimmed)
-    return JSONValue.Obj(fields)
+    if (!trimmed.isNullOrEmpty()) {
+        val value = JSONValue.Str(trimmed)
+        return JSONValue.Obj(
+            linkedMapOf(
+                "action" to JSONValue.Str("accept"),
+                "content" to JSONValue.Obj(
+                    linkedMapOf(
+                        "answers" to JSONValue.Obj(linkedMapOf(promptKey to value)),
+                        "answer_0" to value,
+                        "answer" to value,
+                    ),
+                ),
+            ),
+        )
+    }
+    return JSONValue.Obj(linkedMapOf("action" to JSONValue.Str("decline")))
 }
 
 /** 提问自由文本应答：{freeText}。 */

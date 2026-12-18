@@ -332,14 +332,14 @@ extension RemoteConversationStore {
             payload: .object(["text": .string(text)]))
     }
 
-    /// 启动已保存工作流（「工作流库」行卡「启动」）。§7.2:406 词表在列、
-    /// 非 CAS 全集成员——普通信封直发。payload 形状对齐上游（2026-10-08 回归审核轮
-    /// §11.1#9，command.ts:236-240【实证·上游仓】）：`{name: min(1), scope?:
-    /// "project"|"global", args?}`——此前发 workflowId 为臆造键（schema 必填 name
-    /// 缺失必被拒 proto.invalidPayload，H2 入口恢复时 100% 失败）。
-    /// 上游语义（useSavedWorkflowLauncher.ts:159-191）：先 createSession 拿
-    /// sessionId 再发——移动端 conversationID 传 nil 走信封 sessionId=null 幂等桶，
-    /// 回执 result.sessionId 宽容提取交调用方跳转（探针后视需要补会话前置）。
+    /// 启动已保存工作流（「工作流库」行卡「启动」/完成卡「再次运行」）。
+    /// 【实证·上游仓 useSavedWorkflowLauncher.ts:159-214 + command.ts:378-387】：
+    /// - `conversationID == nil` 时按上游两步式启动：① `createSession` 建空会话
+    ///   （`{workspaceId}`, `sessionId: null`, 无 `firstInput`）；② 向该 `createdSessionId`
+    ///   发 `startSavedWorkflow`（`{name, scope?, args?}`）；② 失败或被拒时尽力发
+    ///   `deleteSession` 回收空会话，避免留下孤儿空会话；② 成功时把 `createdSessionId`
+    ///   写回 `sessions` 投影并附入回执 `sessionId`（及 `result.sessionId`）供调用方导航。
+    /// - `conversationID != nil` 时直接向指定会话发送 `startSavedWorkflow`。
     @discardableResult
     func startSavedWorkflow(
         _ conversationID: String?, name: String, scope: String? = nil,
@@ -349,8 +349,62 @@ extension RemoteConversationStore {
             payload["scope"] = .string(scope)
         }
         if let args, !args.isEmpty { payload["args"] = .object(args) }
-        return await sendCommand(
-            "startSavedWorkflow", sessionId: conversationID, payload: .object(payload))
+        if let conversationID, !conversationID.isEmpty {
+            return await sendCommand(
+                "startSavedWorkflow", sessionId: conversationID, payload: .object(payload))
+        }
+        // ① 先建空会话（上游 useSavedWorkflowLauncher.ts:160-183）
+        let wsPath = workspace.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wsPath.isEmpty else {
+            return .object([
+                "status": .string("rejected"),
+                "reasonCode": .string("client.missingWorkspace"),
+                "message": .string("当前工作区路径为空，无法创建工作流会话"),
+            ])
+        }
+        let createAck = await sendCommand(
+            "createSession", sessionId: nil,
+            payload: .object(["workspaceId": .string(wsPath)]),
+            timeout: 60)
+        guard let createAck else { return nil }
+        if CommandAck(createAck).isFailure { return createAck }
+        let createdSessionId = createAck["result"]?.objectValue?["sessionId"]?.stringValue
+            ?? createAck["result"]?.objectValue?["session"]?.objectValue?["sessionId"]?.stringValue
+            ?? createAck["sessionId"]?.stringValue
+        guard let createdSessionId, !createdSessionId.isEmpty else {
+            return .object([
+                "status": .string("rejected"),
+                "reasonCode": .string("client.missingSessionId"),
+                "message": .string("createSession 回执缺少 sessionId"),
+            ])
+        }
+        // ② 向新会话下发 startSavedWorkflow（上游 useSavedWorkflowLauncher.ts:186-196）
+        let startAck = await sendCommand(
+            "startSavedWorkflow", sessionId: createdSessionId, payload: .object(payload))
+        guard let startAck, !CommandAck(startAck).isFailure else {
+            // 启动被拒/未送达：尽力回收刚建的空会话（上游 useSavedWorkflowLauncher.ts:208, 213）
+            _ = await sendCommand("deleteSession", sessionId: createdSessionId, payload: .object([:]))
+            return startAck
+        }
+        // 新会话即刻入 sessions 表并附 sessionId 进回执供调用方导航
+        var created = SessionSummary(
+            sessionId: createdSessionId,
+            title: name,
+            phase: "running",
+            lastActivityAt: Date(),
+            lastAssistantPreview: nil)
+        created.workspacePath = wsPath
+        sessions[createdSessionId] = created
+        yieldConversationsReplaced()
+        if var dict = startAck.objectValue {
+            dict["sessionId"] = .string(createdSessionId)
+            if var resultDict = dict["result"]?.objectValue, resultDict["sessionId"] == nil {
+                resultDict["sessionId"] = .string(createdSessionId)
+                dict["result"] = .object(resultDict)
+            }
+            return .object(dict)
+        }
+        return startAck
     }
 
     // MARK: 工作流 run 保存（G25，2026-11-25）
@@ -1095,7 +1149,8 @@ extension RemoteConversationStore {
         builder.set(
             "anchor",
             .object([
-                "node": .object(["type": .string("group"), "key": .string(beforeGroupKey)]),
+                // 【实证·上游仓 task-groups/index.ts:31-34】nodeSchema.group 为 .strict()，字段名是 groupId 非 key
+                "node": .object(["type": .string("group"), "groupId": .string(beforeGroupKey)]),
                 "side": .string("before"),
             ]))
         do {

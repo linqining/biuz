@@ -1104,12 +1104,12 @@ class RemoteConversationStoreTest {
         )
         advanceUntilIdle()
         assertEquals("m1", f.store.sessionModelSelection("sess-1")?.model, "迟到帧不得写入投影")
-        // ② 正常增量：state.updated 键级整替（modelSelection 全键换新；workflowRuns 整表替换）
+        // ② 正常增量：state.updated 键级整替（半开区间 (5, 6]；modelSelection 全键换新；workflowRuns 整表替换）
         f.frameSurface.emit(
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 6, toSeq = 6,
+                fromSeq = 5, toSeq = 6,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -1130,12 +1130,12 @@ class RemoteConversationStoreTest {
         assertEquals(9L, f.store.conversationBaseWatermark("sess-1").first, "patch.revision 回填 CAS base")
         val runs = f.store.workflowRunsTable("sess-1")!!.runs.map { it.objectValue?.get("runId")?.stringValue }
         assertEquals(listOf("runB"), runs, "state.workflowRuns 键级整替（不与 runA 深合并）")
-        // ③ row.delta 流式追加
+        // ③ row.delta 流式追加（半开区间 (6, 7]）
         f.frameSurface.emit(
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 7, toSeq = 7,
+                fromSeq = 6, toSeq = 7,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("row.delta"),
@@ -1148,12 +1148,12 @@ class RemoteConversationStoreTest {
         )
         advanceUntilIdle()
         assertEquals("hi!", f.store.currentMessages("sess-1").single().text)
-        // ④ 帧断档（fromSeq > 水位+1）→ 全量 resync、水位不推进
+        // ④ 帧断档（半开区间 fromSeq != 水位 7，哪怕只跳过 1 个 seq：from=8, to=9）→ 全量 resync、水位不推进
         f.frameSurface.emit(
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 9, toSeq = 10,
+                fromSeq = 8, toSeq = 9,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),
@@ -1165,12 +1165,12 @@ class RemoteConversationStoreTest {
         advanceUntilIdle()
         assertEquals(1, f.transport.resyncArgs.size, "断档转全量 resync")
         assertEquals("m2", f.store.sessionModelSelection("sess-1")?.model, "断档帧不得写入投影")
-        // 水位未被断档帧推进（仍 7）：紧随的合法增量 fromSeq=8 照常应用
+        // 水位未被断档帧推进（仍 7）：紧随的合法增量 (7, 8] 照常应用
         f.frameSurface.emit(
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 8, toSeq = 8,
+                fromSeq = 7, toSeq = 8,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("row.delta"),
@@ -1734,12 +1734,12 @@ class RemoteConversationStoreTest {
         assertEquals(1, list.size)
         assertEquals("permission", list.single().kind)
         assertEquals("it-perm-1", f.store.currentPendingInteraction("sess-1", listOf("permission"))?.id)
-        // 撤下：空数组键级整替清空投影（審批卡随之消失）
+        // 撤下：空数组键级整替清空投影（审批卡随之消失，半开区间 (1, 2]）
         f.frameSurface.emit(
             "conversation/sess-1",
             frame(
                 topic = "conversation/sess-1", subscriptionId = "sub-c-1",
-                fromSeq = 2, toSeq = 2,
+                fromSeq = 1, toSeq = 2,
                 deltas = listOf(
                     testObj(
                         "op" to JSONValue.Str("state.updated"),

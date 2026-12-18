@@ -792,14 +792,14 @@ struct FilePreviewView: View {
                             .font(T.mono(px))
                             .foregroundColor(T.text2)
                             .lineLimit(wrap ? nil : 1)
-                            .fixedSize(horizontal: !wrap, vertical: false)
+                            .fixedSize(horizontal: !wrap, vertical: wrap)
                         Spacer(minLength: 0)
                     }
-                    .frame(height: px * 1.75)
+                    .frame(minHeight: (px * UiFontSize.multiplier) * 1.45, alignment: .leading)
                 }
             }
             .padding(T.sp3)
-            .frame(minWidth: wrap ? 0 : UIScreen.main.bounds.width - 64, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(T.bgCode)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))

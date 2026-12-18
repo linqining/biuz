@@ -94,7 +94,10 @@ internal class SharedPreferencesAppSettingsPersistence(context: Application) :
     }
 }
 
-/** iOS ServerRegistry 的 Keychain+UserDefaults 双面 → SharedPreferences 单源（无镜像自愈面）。 */
+/**
+ * 服务器注册表持久化（Android Keystore AES-256-GCM 加密，防 token/passHash 明文落盘）。
+ * 兼容平滑迁移：首次读到旧版明文 JSON 数组时解析并原位加密覆写；加密失败绝不回退明文落盘。
+ */
 internal class SharedPreferencesServerRegistryPersistence(context: Application) :
     ServerRegistryPersistence {
 
@@ -102,19 +105,31 @@ internal class SharedPreferencesServerRegistryPersistence(context: Application) 
 
     override fun loadServers(): List<cn.biuz.android.connection.ServerConfig> {
         val raw = prefs.getString(KEY_SERVERS, null) ?: return emptyList()
+        val plaintext = if (raw.startsWith(ENC_PREFIX)) {
+            decrypt(raw.removePrefix(ENC_PREFIX)) ?: return emptyList()
+        } else {
+            // 旧版明文迁移：解析成功后立刻原位加密覆写
+            raw
+        }
         val json = try {
-            cn.biuz.android.protocol.JSONValue.parse(raw)
+            cn.biuz.android.protocol.JSONValue.parse(plaintext)
         } catch (_: cn.biuz.android.protocol.JsonParseException) {
             return emptyList()
         }
-        return json.arrayValue?.mapNotNull { item ->
+        val parsed = json.arrayValue?.mapNotNull { item ->
             cn.biuz.android.connection.ServerConfig.fromJson(item)
         } ?: emptyList()
+        if (!raw.startsWith(ENC_PREFIX) && parsed.isNotEmpty()) {
+            saveServers(parsed)
+        }
+        return parsed
     }
 
     override fun saveServers(servers: List<cn.biuz.android.connection.ServerConfig>) {
         val encoded = cn.biuz.android.protocol.JSONValue.Arr(servers.map { it.toJson() }).data
-        prefs.edit().putString(KEY_SERVERS, encoded?.decodeToString()).apply()
+            ?.decodeToString() ?: return
+        val encrypted = encrypt(encoded) ?: return
+        prefs.edit().putString(KEY_SERVERS, ENC_PREFIX + encrypted).apply()
     }
 
     override fun loadSelectedId(): String? = prefs.getString(KEY_SELECTED, null)
@@ -123,9 +138,58 @@ internal class SharedPreferencesServerRegistryPersistence(context: Application) 
         prefs.edit().putString(KEY_SELECTED, id).apply()
     }
 
+    private fun encrypt(plaintext: String): String? = runCatching {
+        val cipher = javax.crypto.Cipher.getInstance(TRANSFORMATION)
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey())
+        val ct = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        android.util.Base64.encodeToString(cipher.iv + ct, android.util.Base64.NO_WRAP)
+    }.getOrNull()
+
+    private fun decrypt(encoded: String): String? = runCatching {
+        val blob = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+        if (blob.size <= IV_SIZE) return null
+        val key = existingSecretKey() ?: return null
+        val iv = blob.copyOfRange(0, IV_SIZE)
+        val ct = blob.copyOfRange(IV_SIZE, blob.size)
+        val cipher = javax.crypto.Cipher.getInstance(TRANSFORMATION)
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(TAG_BITS, iv))
+        String(cipher.doFinal(ct), Charsets.UTF_8)
+    }.getOrNull()
+
+    private fun existingSecretKey(): javax.crypto.SecretKey? {
+        val ks = java.security.KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return (ks.getEntry(KEY_ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)?.secretKey
+    }
+
+    private fun secretKey(): javax.crypto.SecretKey {
+        existingSecretKey()?.let { return it }
+        val gen = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+            ANDROID_KEYSTORE,
+        )
+        gen.init(
+            android.security.keystore.KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                    android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
     private companion object {
         const val PREFS_NAME = "cn.biuz.android.serverRegistry"
         const val KEY_SERVERS = "server.configs.v1" // iOS KeychainStore.swift:167 同名键
         const val KEY_SELECTED = "server.selected.v1" // iOS KeychainStore.swift:168 同名键
+        const val ENC_PREFIX = "enc:v1:"
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        const val KEY_ALIAS = "cn.biuz.android.serverRegistry.aes256gcm"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_SIZE = 12
+        const val TAG_BITS = 128
     }
 }
