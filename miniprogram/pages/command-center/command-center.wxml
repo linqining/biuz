@@ -35,7 +35,8 @@
       <view wx:if="{{scope === 'all' || scope === 'files'}}">
         <view class="cc__section">文件</view>
         <view class="cc__empty" wx:if="{{files.length === 0}}">无匹配文件</view>
-        <view class="cc__row" wx:for="{{files}}" wx:key="id" bind:tap="onPickFile">
+        <view class="cc__row" wx:for="{{files}}" wx:key="id"
+          data-path="{{item.path}}" bind:tap="onPickFile">
           <text class="cc__row-title">{{item.name}}</text>
           <text class="cc__row-meta">{{item.path}}</text>
         </view>

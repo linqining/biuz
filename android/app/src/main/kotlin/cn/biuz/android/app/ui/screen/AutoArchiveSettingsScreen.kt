@@ -142,27 +142,27 @@ fun AutoArchiveSettingsScreen(
                             testTagId = "12-auto-archive-switch",
                             enabled = !busy,
                         )
-                        if (current?.enabled == true) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text(
-                                text = "归档保留时长",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = BiuZText3,
-                                modifier = Modifier.padding(
-                                    start = BiuZSpacing.md,
-                                    top = BiuZSpacing.sm,
-                                    bottom = BiuZSpacing.xxs,
-                                ),
+                        // 上游 settingsPageHelpers.tsx:74-75：保留时长在开关关闭态也保持可见可调，
+                        // 允许用户先选好天数再开启自动归档，防止刚开启即按默认天数误归档旧任务。
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = "归档保留时长",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BiuZText3,
+                            modifier = Modifier.padding(
+                                start = BiuZSpacing.md,
+                                top = BiuZSpacing.sm,
+                                bottom = BiuZSpacing.xxs,
+                            ),
+                        )
+                        listOf(3, 7, 14, 30).forEachIndexed { index, days ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsCheckRow(
+                                title = "$days 天",
+                                selected = current?.olderThanDays == days,
+                                testTagId = "12-auto-archive-day-$days",
+                                onClick = { write(enabled = null, days = days) },
                             )
-                            listOf(3, 7, 14, 30).forEachIndexed { index, days ->
-                                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                SettingsCheckRow(
-                                    title = "$days 天",
-                                    selected = current?.olderThanDays == days,
-                                    testTagId = "12-auto-archive-day-$days",
-                                    onClick = { write(enabled = null, days = days) },
-                                )
-                            }
                         }
                     }
                     errorText?.let {

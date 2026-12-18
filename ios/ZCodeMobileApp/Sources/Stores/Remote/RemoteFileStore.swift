@@ -31,6 +31,8 @@ actor RemoteFileStore: @preconcurrency FileStore {
     private var lastGoodChanges: [String: [DiffFile]] = [:]
     /// 最近一次变更拉取失败文案（键：unstaged/staged/session；nil=成功）
     private var changesFailure: [String: String] = [:]
+    /// fetchChanges 截断标记缓存（按 sourceId 记录是否超过 20 条上限，免去 hasMoreChanges 二次 RPC）
+    private var hasMoreChangesCache: [String: Bool] = [:]
     /// branch comparison 标签缓存
     private var lastBranchComparisonLabel: String?
     /// 最近一次 readTextFile 失败文案（nil=成功；预览页空内容三态判定用）
@@ -440,6 +442,7 @@ actor RemoteFileStore: @preconcurrency FileStore {
                             stagePath: path))
                     }
                     lastGoodChanges["branch"] = files
+                    hasMoreChangesCache["branch"] = changes.count > 20
                     changesFailure["branch"] = nil
                     return files
                 } catch {
@@ -492,6 +495,7 @@ actor RemoteFileStore: @preconcurrency FileStore {
                         stagePath: path))
                 }
                 lastGoodChanges[sourceId] = files
+                hasMoreChangesCache[sourceId] = changes.count > 20
                 changesFailure[sourceId] = nil
                 return files
             } catch {
@@ -511,16 +515,9 @@ actor RemoteFileStore: @preconcurrency FileStore {
         changesFailure[sourceId]
     }
 
-    /// 是否有超出有界展示的更多变更（fetchChanges 截断到 20 条的「更多」提示判定）
+    /// 是否有超出有界展示的更多变更（复用 fetchChanges 缓存标记，零额外 RPC 且不向 git.getChanges 传非法 sourceId）
     func hasMoreChanges(sourceId: String) async -> Bool {
-        guard let connection else { return false }
-        let arg = RPCValue.jsonObject { builder in
-            builder.set("workspacePath", workspace.path)
-            builder.set("sourceId", sourceId)
-        }
-        guard let result = try? await connection.call("git", "getChanges", arg),
-              let changes = result.jsonValue?.arrayValue else { return false }
-        return changes.count > 20
+        hasMoreChangesCache[sourceId] ?? false
     }
 
     // MARK: 会话维度文件变更（conversationFileChangesV4）

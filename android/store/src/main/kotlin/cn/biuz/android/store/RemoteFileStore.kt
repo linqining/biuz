@@ -102,6 +102,8 @@ class RemoteFileStore(
     private val lastGoodChanges = HashMap<String, List<DiffFile>>()
     /** 最近一次变更拉取失败文案（键：unstaged/staged/session；null=成功） */
     private val changesFailure = HashMap<String, String?>()
+    /** fetchChanges 截断标记缓存（按 sourceId 记录是否超过 20 条上限，免去 hasMoreChanges 二次 RPC） */
+    private val hasMoreChangesCache = HashMap<String, Boolean>()
     /** 最近一次 readTextFile 失败文案（null=成功；预览页空内容三态判定用） */
     private var textReadFailure: String? = null
 
@@ -537,6 +539,7 @@ class RemoteFileStore(
                     }
                     mutex.withLock {
                         lastGoodChanges["branch"] = files
+                        hasMoreChangesCache["branch"] = changes.size > 20
                         changesFailure["branch"] = null
                     }
                     return files
@@ -609,6 +612,7 @@ class RemoteFileStore(
                 }
                 mutex.withLock {
                     lastGoodChanges[sourceId] = files
+                    hasMoreChangesCache[sourceId] = changes.size > 20
                     changesFailure[sourceId] = null
                 }
                 return files
@@ -637,26 +641,9 @@ class RemoteFileStore(
 
     override suspend fun branchComparisonLabel(): String? = mutex.withLock { branchComparisonLabelCache }
 
-    /** 是否有超出有界展示的更多变更（fetchChanges 截断到 20 条的「更多」提示判定） */
-    override suspend fun hasMoreChanges(sourceId: String): Boolean {
-        val arg = RPCValue.json(
-            JSONValue.Obj(
-                mapOf(
-                    "workspacePath" to JSONValue.Str(workspace.path),
-                    "sourceId" to JSONValue.Str(sourceId),
-                ),
-            ),
-        )
-        return try {
-            val result = transport.call("git", "getChanges", arg)
-            val changes = result.jsonValue?.arrayValue ?: return false
-            changes.size > 20
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            false
-        }
-    }
+    /** 是否有超出有界展示的更多变更（复用 fetchChanges 缓存标记，零额外 RPC 且不向 git.getChanges 传非法 sourceId） */
+    override suspend fun hasMoreChanges(sourceId: String): Boolean =
+        mutex.withLock { hasMoreChangesCache[sourceId] == true }
 
     // MARK: 会话维度文件变更（conversationFileChangesV4）
 

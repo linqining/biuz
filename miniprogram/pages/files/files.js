@@ -6,6 +6,7 @@
 const layout = require('../../utils/layout.js');
 const model = require('../../utils/files-model.js');
 const store = require('../../utils/files-store.js');
+const rpc = require('../../utils/rpc-serialization.js');
 
 Page({
   data: {
@@ -26,6 +27,11 @@ Page({
     this.setData({ statusBarHeight: layout.statusBarHeight() });
     this.unsubscribe = store.subscribe((state) => this.render(state));
     this.render(store.getState());
+    if (query && query.previewPath) {
+      let decoded = query.previewPath;
+      try { decoded = decodeURIComponent(query.previewPath); } catch (e) { /* 保留原值 */ }
+      this.openFilePreview(decoded);
+    }
   },
 
   onShow() {
@@ -73,8 +79,13 @@ Page({
     const path = event.currentTarget.dataset.path;
     const row = (this.data.rows || []).filter(function (item) { return item.node.path === path; })[0];
     if (!row || row.node.isDirectory) return;
+    this.openFilePreview(path);
+  },
+
+  openFilePreview(path) {
+    if (!path) return;
     // G42 前置（2026-11-25）：预览内容接线 file.readTextFile（有界 256KB 首页，
-    // totalBytes 判截断如实提示；未连接/失败如实空态——AGENTS §5-13 禁假数据）
+    // 按 UTF-8 字节数而非 UTF-16 length 判截断，修复中文/emoji 误判截断）
     this.setData({
       preview: {
         path: path,
@@ -92,7 +103,10 @@ Page({
         this.setData({ preview: Object.assign({}, this.data.preview, { loading: false }) });
         return;
       }
-      const truncated = page.totalBytes > page.content.length;
+      const loadedBytes = page.bytesRead > 0
+        ? page.bytesRead
+        : rpc.utf8Encode(page.content).length;
+      const truncated = page.totalBytes > loadedBytes;
       this.setData({
         previewContent: page.content,
         previewLines: page.content.split('\n'),

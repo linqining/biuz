@@ -22,12 +22,18 @@ function normalizeFile(raw) {
     };
   });
   const counted = countOf(lines);
+  const added = typeof raw.added === 'number'
+    ? raw.added
+    : (typeof raw.additions === 'number' ? raw.additions : counted.add);
+  const removed = typeof raw.removed === 'number'
+    ? raw.removed
+    : (typeof raw.deletions === 'number' ? raw.deletions : counted.del);
   return {
     id: String(raw.id || raw.path || ''),
     path: raw.path || '',
     language: raw.language || '',
-    added: typeof raw.added === 'number' ? raw.added : counted.add,
-    removed: typeof raw.removed === 'number' ? raw.removed : counted.del,
+    added: added,
+    removed: removed,
     lines: lines,
     segment: raw.segment === 'staged' || raw.segment === 'session' ? raw.segment : 'unstaged',
   };

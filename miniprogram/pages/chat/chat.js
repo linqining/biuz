@@ -328,21 +328,27 @@ Page({
     this.setData({ cards: cards });
   },
 
-  /** 印向推导（motion-spec：reject / decline → 墨印「不准」，其余 → 朱印「照办」）。 */
+  /** 印向推导（motion-spec：reject / deny / decline → 墨印「不准」，其余 → 朱印「照办」）。 */
   permissionOptionId(card, approved) {
-    const family = approved ? 'allow' : 'reject';
-    const want = family + (card.scope === 'always' ? 'Always' : 'Once');
-    // 服务端原生 optionId 优先（按钮即选项；web 归一化 dQ 同子串口径）
+    const want = approved
+      ? (card.scope === 'always' ? 'allowAlways' : 'allowOnce')
+      : 'deny';
+    // 服务端原生 optionId 优先（先匹配 option.kind，次按 id/label 关键词匹配）
     const hit = (card.options || []).filter(function (o) {
+      const kind = String(o.kind || '').toLowerCase();
+      if (kind) {
+        if (approved) return kind.indexOf('allow') >= 0 || kind.indexOf('approve') >= 0;
+        return kind === 'deny' || kind.indexOf('reject') >= 0;
+      }
       const hay = (o.id + ' ' + o.label).toLowerCase();
       if (approved) return hay.indexOf('allow') >= 0 || hay.indexOf('approve') >= 0;
-      return hay.indexOf('reject') >= 0 || hay.indexOf('deny') >= 0;
+      return hay.indexOf('deny') >= 0 || hay.indexOf('reject') >= 0;
     });
     if (hit.length) {
-      const scoped = hit.filter(function (o) { return o.id === want; });
+      const scoped = hit.filter(function (o) { return o.id === want || o.kind === want; });
       return (scoped[0] || hit[0]).id;
     }
-    return want; // 服务端 options 缺席：客户端拼规范 id（§7.2 宽容口径）
+    return want;
   },
 
   /** 决议公共路径：resolveInteraction → 权威成功落印停驻 700ms 收卡；失败错误行。 */
@@ -390,16 +396,17 @@ Page({
     this.resolveCard(id, answer, false);
   },
 
+  // P1：plan_approval 使用上游 elicitation content.decision 合同（approve / revise）
   onPlanAccept(event) {
     const id = event.currentTarget.dataset.id;
     if (this.data.stamps[id] !== undefined) return;
-    this.resolveCard(id, { action: 'accept' }, true);
+    this.resolveCard(id, { action: 'accept', content: { decision: 'approve' } }, true);
   },
 
   onPlanDecline(event) {
     const id = event.currentTarget.dataset.id;
     if (this.data.stamps[id] !== undefined) return;
-    this.resolveCard(id, { action: 'decline' }, false);
+    this.resolveCard(id, { action: 'accept', content: { decision: 'revise' } }, false);
   },
 
   /** 提问族选项：点选即发（{optionId}；A-3 提问族分形）。 */
@@ -501,19 +508,26 @@ Page({
     try {
       wx.setStorageSync('zcode.prompt.history.v1', history.slice(-50).join('\n'))
     } catch (err) { /* 存储失败静默 */ }
-    this.promptHistoryPointer = null
+    this.setData({ promptHistoryPointer: null })
   },
 
   onCyclePromptHistory() {
     const history = this.loadPromptHistory()
     if (!history.length) return
-    let pointer = this.promptHistoryPointer
+    const pointer = this.data.promptHistoryPointer
     let next
-    if (pointer === null) next = history[history.length - 1]
-    else if (pointer === 0) next = ''
-    else next = history[pointer - 1]
-    this.promptHistoryPointer = next === '' ? 0 : (pointer === null ? history.length - 1 : pointer - 1)
-    this.setData({ draft: next })
+    let nextPointer
+    if (pointer === null || pointer === undefined) {
+      nextPointer = history.length - 1
+      next = history[nextPointer]
+    } else if (pointer <= 0) {
+      nextPointer = null
+      next = ''
+    } else {
+      nextPointer = pointer - 1
+      next = history[nextPointer]
+    }
+    this.setData({ draft: next, promptHistoryPointer: nextPointer })
     this.persistDraft(this.data.sessionId, next)
   },
 
@@ -605,7 +619,7 @@ Page({
         const name = (res.content || '').trim();
         if (!name) return;
         const conn = require('../../utils/connection.js');
-        conn.saveWorkflowRun(runId, name, '', 'project', false).then((outcome) => {
+        conn.saveWorkflowRun(that.data.sessionId, runId, name, '', 'project', false).then((outcome) => {
           if (outcome.ok) {
             const savedPatch = {};
             savedPatch['savedByRun.' + runId] = { name: outcome.name, scope: outcome.scope };
@@ -620,12 +634,13 @@ Page({
               content: '覆盖目标档已有的同名定义？',
               success(res2) {
                 if (!res2.confirm) return;
-                conn.saveWorkflowRun(runId, name, '', 'project', true).then((outcome2) => {
+                conn.saveWorkflowRun(that.data.sessionId, runId, name, '', 'project', true).then((outcome2) => {
                   if (outcome2.ok) {
-                    that.setData({
-                      workflowSaved: { name: outcome2.name, scope: outcome2.scope },
-                      workflowNotice: outcome2.overwritten ? '已覆盖保存' : '已保存',
-                    });
+                    const savedPatch2 = {};
+                    savedPatch2['savedByRun.' + runId] = { name: outcome2.name, scope: outcome2.scope };
+                    savedPatch2.workflowSaved = { name: outcome2.name, scope: outcome2.scope };
+                    savedPatch2.workflowNotice = outcome2.overwritten ? '已覆盖保存' : '已保存';
+                    that.setData(savedPatch2);
                     that.refreshRuns();
                   } else {
                     that.setData({ workflowNotice: outcome2.text || '保存失败' });

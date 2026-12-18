@@ -39,13 +39,19 @@ test('mapChatMessages：user 文本 / assistant 文本 / reasoning→thinking / 
   ];
   const result = connection.mapChatMessages(value, 'sess-1');
   const rows = result.messages;
-  assert.strictEqual(rows.length, 3);
-  assert.deepStrictEqual(rows[0], { role: 'user', kind: 'text', text: '帮我看看这段代码' });
+  // reasoning 与 text 均保留（不再因 reasoning 提前 return 吞掉助手正文）
+  assert.strictEqual(rows.length, 4);
+  assert.strictEqual(rows[0].role, 'user');
+  assert.strictEqual(rows[0].kind, 'text');
+  assert.strictEqual(rows[0].text, '帮我看看这段代码');
   assert.strictEqual(rows[1].role, 'agent');
-  assert.strictEqual(rows[1].kind, 'thinking', '有 reasoning 时优先 thinking');
+  assert.strictEqual(rows[1].kind, 'thinking');
   assert.strictEqual(rows[1].text, '先分析结构');
-  assert.strictEqual(rows[2].kind, 'tool');
-  assert.strictEqual(rows[2].text, 'grep');
+  assert.strictEqual(rows[2].role, 'agent');
+  assert.strictEqual(rows[2].kind, 'text');
+  assert.strictEqual(rows[2].text, '这段代码的问题是…');
+  assert.strictEqual(rows[3].kind, 'tool');
+  assert.strictEqual(rows[3].text, 'grep');
 });
 
 test('mapChatMessages：非数组/空回执 → 空消息', function () {

@@ -175,7 +175,7 @@ class ProtocolSchemaTests {
         )
     }
 
-    // MARK: 权威词表（上游 command.ts:296-320 逐字）
+    // MARK: 权威词表（上游 v4.2.0 command.ts:411-437 逐字）
 
     @Test
     fun testCASVocabularyMatchesUpstream() {
@@ -189,11 +189,14 @@ class ProtocolSchemaTests {
         assertEquals(14, CommandSchemas.commandsRequiringBaseRevision.size)
         val expectedRowTargeting: Set<String> = setOf(
             "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-            "setAssistantFeedback",
+            "setAssistantFeedback", "setHighspeedMetrics",
         )
         assertEquals(expectedRowTargeting, CommandSchemas.rowTargetingCommands)
+        // v4.2.0：setHighspeedMetrics 仅需 baseLogEpoch（行定位），不走 baseRevision CAS；其余 5 条仍属 CAS 子集
         assertTrue(
-            CommandSchemas.commandsRequiringBaseRevision.containsAll(CommandSchemas.rowTargetingCommands),
+            CommandSchemas.commandsRequiringBaseRevision.containsAll(
+                CommandSchemas.rowTargetingCommands - "setHighspeedMetrics",
+            ),
         )
     }
 

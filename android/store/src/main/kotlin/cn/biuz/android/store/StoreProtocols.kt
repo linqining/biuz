@@ -258,14 +258,27 @@ data class NewSessionModelSelection(
     val reasoningLevel: String,
 )
 
+/** 会话累计 token 用量（v4 state.usage.cumulative【实证·上游仓 snapshot.ts:211-216】）。 */
+data class ContextCumulativeUsage(
+    val inputTokens: Long,
+    val outputTokens: Long,
+    val cacheReadTokens: Long,
+    val cacheWriteTokens: Long,
+) {
+    val totalTokens: Long
+        get() = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+}
+
 /**
  * 会话上下文用量（G-021：会话流工具行真实数据源）。
- * 连接态来自会话 state.runtime.contextUsage（zcodeSessionContextUsageSchema 的 used/size）；
- * 演示态由 Mock 按消息量动态生成（非硬编码常量）。null = 无数据 → UI 不渲染进度条（:596-611）。
+ * 连接态来自会话 state.usage（contextWindow.{usedTokens, maxTokens, autoCompactThresholdTokens}
+ * + cumulative）优先，退化旧态 state.runtime.contextUsage.{used, size}；null = 无数据 → UI 不渲染进度条。
  */
 data class ContextUsageInfo(
     val used: Int,
     val size: Int,
+    val autoCompactThresholdTokens: Int? = null,
+    val cumulative: ContextCumulativeUsage? = null,
 ) {
     val fraction: Double
         get() = if (size <= 0) 0.0 else minOf(1.0, used.toDouble() / size.toDouble())

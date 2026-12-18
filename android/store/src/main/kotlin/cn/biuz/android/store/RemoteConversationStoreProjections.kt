@@ -1061,12 +1061,37 @@ internal suspend fun RemoteConversationStore.subagentSessionsImpl(conversationId
  */
 internal suspend fun RemoteConversationStore.sessionContextUsageImpl(conversationId: String): ContextUsageInfo? {
     val dict = mutex.withLock { snapshotState[conversationId]?.objectValue } ?: return null
-    val cw = dict["usage"]?.objectValue?.get("contextWindow")?.objectValue
-    if (cw != null) {
-        val used = cw["usedTokens"]?.intValue
-        val max = cw["maxTokens"]?.intValue
-        if (used != null && max != null && max > 0) {
-            return ContextUsageInfo(used = used, size = max)
+    val usageObj = dict["usage"]?.objectValue
+    if (usageObj != null) {
+        val cumulative = usageObj["cumulative"]?.objectValue?.let { c ->
+            val input = c["inputTokens"]?.longValue
+            val output = c["outputTokens"]?.longValue
+            val cacheRead = c["cacheReadTokens"]?.longValue
+            val cacheWrite = c["cacheWriteTokens"]?.longValue
+            if (input != null && output != null && cacheRead != null && cacheWrite != null) {
+                ContextCumulativeUsage(
+                    inputTokens = input,
+                    outputTokens = output,
+                    cacheReadTokens = cacheRead,
+                    cacheWriteTokens = cacheWrite,
+                )
+            } else {
+                null
+            }
+        }
+        val cw = usageObj["contextWindow"]?.objectValue
+        if (cw != null) {
+            val used = cw["usedTokens"]?.intValue
+            val max = cw["maxTokens"]?.intValue
+            if (used != null && max != null && max > 0) {
+                val threshold = cw["autoCompactThresholdTokens"]?.intValue
+                return ContextUsageInfo(
+                    used = used,
+                    size = max,
+                    autoCompactThresholdTokens = threshold,
+                    cumulative = cumulative,
+                )
+            }
         }
     }
     val legacy = dict["runtime"]?.objectValue?.get("contextUsage")?.objectValue

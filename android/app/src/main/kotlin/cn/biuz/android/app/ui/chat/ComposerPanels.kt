@@ -147,14 +147,7 @@ fun ModelOptionSection(
             // 组内模型单选（空组回退一级——零模型组不进下钻，见一级 groupRow 门）
             group.models.forEach { model ->
                 val rowKey = if (group.plan.isEmpty()) model else "${group.plan}|$model"
-                val checked = if (pickedRowKey != null) {
-                    pickedRowKey == rowKey
-                } else {
-                    val providerMatches = !info.activeProviderId.isNullOrEmpty() &&
-                        info.modelProvidersByPlan[rowKey] == info.activeProviderId
-                    model == info.activeModel &&
-                        (info.activeProviderId.isNullOrEmpty() || providerMatches)
-                }
+                val checked = isModelRowChecked(info, rowKey, model, pickedRowKey)
                 OptionRow(
                     title = model,
                     checked = checked,
@@ -185,8 +178,7 @@ fun ModelOptionSection(
                 val label = info.modelLabelForRowKey(rowKey)
                 OptionRow(
                     title = label,
-                    checked = pickedRowKey == rowKey ||
-                        (pickedRowKey == null && label == info.activeModel),
+                    checked = isModelRowChecked(info, rowKey, label, pickedRowKey),
                     onClick = { onPickModel(rowKey) },
                     testTag = "05-model-row-recent|$rowKey",
                 )
@@ -196,10 +188,10 @@ fun ModelOptionSection(
             // 一级：分组下钻行（组名 + N 个模型 + chevron）。非空组才可下钻
             //（空组无可选——iOS groupRow 仅渲染非空组同口径）
             sections.filter { it.models.isNotEmpty() }.forEach { group ->
-                val rowKey = if (group.plan.isEmpty()) group.models.first()
-                    else "${group.plan}|${group.models.first()}"
-                val groupChecked = pickedRowKey != null && pickedRowKey == rowKey ||
-                    (pickedRowKey == null && group.models.any { it == info.activeModel })
+                val groupChecked = group.models.any { model ->
+                    val rk = if (group.plan.isEmpty()) model else "${group.plan}|$model"
+                    isModelRowChecked(info, rk, model, pickedRowKey)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -253,14 +245,7 @@ fun ModelOptionSection(
                 group.models.filter { it.contains(trimmed, ignoreCase = true) }.forEach { model ->
                     hits++
                     val rowKey = if (group.plan.isEmpty()) model else "${group.plan}|$model"
-                    val checked = if (pickedRowKey != null) {
-                        pickedRowKey == rowKey
-                    } else {
-                        val providerMatches = !info.activeProviderId.isNullOrEmpty() &&
-                            info.modelProvidersByPlan[rowKey] == info.activeProviderId
-                        model == info.activeModel &&
-                            (info.activeProviderId.isNullOrEmpty() || providerMatches)
-                    }
+                    val checked = isModelRowChecked(info, rowKey, model, pickedRowKey)
                     OptionRow(
                         title = model,
                         checked = checked,
@@ -278,6 +263,22 @@ fun ModelOptionSection(
             }
         }
     }
+}
+
+/**
+ * 模型行选中态判定（兼容套餐复合键与非套餐自定义 provider 裸名表，使用 providerForRowKey 统一解析）。
+ */
+internal fun isModelRowChecked(
+    info: ModelSelectionInfo,
+    rowKey: String,
+    model: String,
+    pickedRowKey: String?,
+): Boolean {
+    if (pickedRowKey != null) return pickedRowKey == rowKey
+    if (model != info.activeModel) return false
+    val activeProvider = info.activeProviderId
+    if (activeProvider.isNullOrEmpty()) return true
+    return info.providerForRowKey(rowKey, model) == activeProvider
 }
 
 /**
@@ -338,14 +339,7 @@ private fun ModelPlanRows(
     )
     group.models.forEach { model ->
         val rowKey = "${group.plan}|$model"
-        val checked = if (pickedRowKey != null) {
-            pickedRowKey == rowKey
-        } else {
-            val providerMatches = !info.activeProviderId.isNullOrEmpty() &&
-                info.modelProvidersByPlan[rowKey] == info.activeProviderId
-            model == info.activeModel &&
-                (info.activeProviderId.isNullOrEmpty() || providerMatches)
-        }
+        val checked = isModelRowChecked(info, rowKey, model, pickedRowKey)
         OptionRow(title = model, checked = checked, onClick = { onPickModel(rowKey) })
     }
 }

@@ -53,6 +53,8 @@ class BiuzApplication : Application() {
             // OAuth 账户凭据（iOS Keychain 对应物）：Keystore 加密后落 SharedPreferences。
             // 与服务器注册表是两套独立凭据，退出登录不互相清除。
             oauthPersistence = KeystoreOAuthCredentialPersistence(this),
+            // 工作流运行镜像持久化（iOS wf.runs.mirror.<id> UserDefaults 同构）
+            workflowMirrorStore = SharedPreferencesWorkflowMirrorStore(this),
         )
     }
 }
@@ -193,5 +195,37 @@ internal class SharedPreferencesServerRegistryPersistence(context: Application) 
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_SIZE = 12
         const val TAG_BITS = 128
+    }
+}
+
+/**
+ * 工作流状态镜像 SharedPreferences 持久化（iOS `wf.runs.mirror.<id>` UserDefaults 同构）：
+ * 仅存最近 4 条工作流运行 JSON 快照（由 RemoteConversationStore 截尾传入），冷启动未拉到新快照前即时水合。
+ */
+internal class SharedPreferencesWorkflowMirrorStore(context: Application) :
+    cn.biuz.android.store.WorkflowMirrorStore {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun save(conversationId: String, runs: List<cn.biuz.android.protocol.JSONValue>) {
+        val key = KEY_PREFIX + conversationId
+        if (runs.isEmpty()) {
+            prefs.edit().remove(key).apply()
+            return
+        }
+        val encoded = cn.biuz.android.protocol.JSONValue.Arr(runs).data?.decodeToString() ?: return
+        prefs.edit().putString(key, encoded).apply()
+    }
+
+    override fun load(conversationId: String): List<cn.biuz.android.protocol.JSONValue>? {
+        val raw = prefs.getString(KEY_PREFIX + conversationId, null) ?: return null
+        return runCatching {
+            cn.biuz.android.protocol.JSONValue.parse(raw).arrayValue
+        }.getOrNull()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "cn.biuz.android.workflowMirror"
+        const val KEY_PREFIX = "wf.runs.mirror."
     }
 }

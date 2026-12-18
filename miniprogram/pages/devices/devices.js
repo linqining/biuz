@@ -70,7 +70,7 @@ Page({
             if (!res2.confirm) return;
             const jwt = (res2.content || '').trim();
             connection.connectRelayDesktop({ relayLink: relayLink, jwt: jwt })
-              .then(() => { this.render(require('../../utils/store.js').getState()); })
+              .then(() => { store.refresh(); })
               .catch((err) => {
                 wx.navigateTo({
                   url: '/pages/connecting/connecting?mode=failure&reason=transport&detail=' +

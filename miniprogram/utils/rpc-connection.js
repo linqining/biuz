@@ -137,8 +137,16 @@ function connect(params) {
             clientKind: 'mobileApp',
             appVersion: appVersion,
           };
+          const caps = {};
           if (hello.capabilities.workflowRunDeltas === true) {
-            fields.capabilities = { workflowRunDeltas: true };
+            caps.workflowRunDeltas = true;
+          }
+          // P3：Host 宣告 pluginDiscovery 能力时回显 pluginDiscoveryUi: true
+          if (hello.capabilities.pluginDiscovery === true) {
+            caps.pluginDiscoveryUi = true;
+          }
+          if (Object.keys(caps).length > 0) {
+            fields.capabilities = caps;
           }
           return client
             .call('zcode-agent', 'initializeConversationV4', [fields])

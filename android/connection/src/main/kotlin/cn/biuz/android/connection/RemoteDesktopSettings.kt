@@ -7,8 +7,7 @@ import kotlinx.coroutines.delay
 
 /**
  * 桌面设置同步读/写面（屏 028）—— iOS `Features/Settings/P2ExtrasViews.swift:2287-2769`
- * （DesktopSettingsPage，P3-11C）的 Android 对位；与 :store 的 RemoteUsageStatsStore
- * settingCall 构成同面孪生（该件为自测承载，UI 数据源恒为本扩展，工程注释 AppSession.kt:30）。
+ * （DesktopSettingsPage，P3-11C）的 Android 对位（UI 唯一数据源）。
  *
  * 协议事实（与 iOS 注释同源）：
  * - 频道【实证·上游仓 packages/shared/src/channels.ts:106 `Setting: "setting"`】——

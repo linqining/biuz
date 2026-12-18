@@ -10,7 +10,7 @@ import cn.biuz.android.connection.CodingPlanUsageInfo
  * 对位 iOS UsageStatsView（P2ExtrasViews.swift）三分支：codingPlanCard / entitlementSection /
  * resetCard。字符串装配归 UI 层（stringResource），本面只做形状判定与截取。
  *
- * 数据面契约（B-5 否定性结论，RemoteUsageStatsStore.KDoc 同源）：
+ * 数据面契约（B-5 否定性结论，AppSession.parseEntitlementSnapshot 同源）：
  * **禁找不存在的 entitlements[]**——条目唯一来源 = subscription.details[]；
  * 档位 = quota.level（回落首条 productName，web IAt 同构）；
  * 顶层 remaining 仅在场判定（单位语义未取证，原样透出不加解释）。
@@ -87,6 +87,6 @@ object EntitlementUiModel {
     /** 重置卡摘要可见（额度卡内两行：任一 > 0）。 */
     fun hasResetCardsSummary(cards: CodingPlanResetCards?): Boolean = hasResetOpportunity(cards)
 
-    /** 主窗口标签（RemoteUsageStatsStore.WINDOW_LABEL_5H 同词——投影面零依赖改内联常量）。 */
+    /** 主窗口标签（与 AppSession.parseQuotaWindows 5 小时主窗同词）。 */
     const val PRIMARY_WINDOW_LABEL = "5 小时"
 }

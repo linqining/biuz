@@ -323,9 +323,15 @@ struct ChatView: View {
                 Button(String(localized: "归档"), role: .destructive) {
                     menuConfirm = nil
                     let target = conversationID
+                    let vm = viewModel
                     Task {
                         await store.setArchived(true, conversationID: target)
-                        dismiss()
+                        let failure = await store.lastArchiveFailureText()
+                        if failure.isEmpty {
+                            dismiss()
+                        } else {
+                            vm?.inlineFailureText = failure
+                        }
                     }
                 }
                 Button(String(localized: "取消"), role: .cancel) { menuConfirm = nil }
@@ -333,9 +339,15 @@ struct ChatView: View {
                 Button(String(localized: "标记未读")) {
                     menuConfirm = nil
                     let target = conversationID
+                    let vm = viewModel
                     Task {
                         await store.markUnread(conversationID: target)
-                        dismiss()
+                        let failure = await store.lastTaskWriteFailureText()
+                        if failure.isEmpty {
+                            dismiss()
+                        } else {
+                            vm?.inlineFailureText = failure
+                        }
                     }
                 }
                 Button(String(localized: "取消"), role: .cancel) { menuConfirm = nil }
@@ -645,8 +657,9 @@ struct ChatView: View {
                     .accessibilityIdentifier("05-menu-task-output")
                     Divider()
                     Button {
-                        renamePresentation = RenamePresentation(
-                            initial: viewModel.conversation?.title ?? "")
+                        let initialTitle = viewModel.conversation?.title ?? ""
+                        renameText = initialTitle
+                        renamePresentation = RenamePresentation(initial: initialTitle)
                     } label: {
                         Label(String(localized: "重命名"), systemImage: "pencil")
                     }
@@ -1058,7 +1071,10 @@ struct ChatView: View {
                             showTurnFooter: false)
                     }
                 }
-                let collapsed = turn.hasFoldableWork && !expandedTurns.contains(turn.key)
+                let isSearching = !viewModel.searchQuery
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                // 搜索命中可能落在已折叠回合的思考/工具行内，搜索激活时强制展开以免跳转落空
+                let collapsed = !isSearching && turn.hasFoldableWork && !expandedTurns.contains(turn.key)
                 if turn.hasFoldableWork {
                     TurnWorkSummaryRow(turn: turn, collapsed: collapsed) {
                         withAnimation(.easeInOut(duration: 0.16)) {

@@ -88,7 +88,7 @@ private suspend fun AppSession.readOffPeakTasks(): List<CapabilityRow> {
             ?: d["name"]?.stringValue
             ?: d["prompt"]?.stringValue
             ?: id
-        val created = d["createdAt"]?.intValue?.toLong()?.let { ms ->
+        val created = d["createdAt"]?.longValue?.let { ms ->
             SimpleDateFormat("M/d HH:mm", Locale.getDefault()).format(Date(ms))
         }
         val status = d["status"]?.stringValue.orEmpty()
@@ -122,7 +122,7 @@ private suspend fun AppSession.readMemories(): List<CapabilityRow> {
         val d = item.objectValue ?: return@mapNotNull null
         val label = d["label"]?.stringValue ?: d["id"]?.stringValue ?: return@mapNotNull null
         val fileCount = d["files"]?.arrayValue?.size ?: 0
-        val updated = d["updatedAt"]?.intValue?.toLong()?.let { ms ->
+        val updated = d["updatedAt"]?.longValue?.let { ms ->
             SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(ms))
         }
         CapabilityRow(

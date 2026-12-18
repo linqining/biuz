@@ -772,12 +772,26 @@ struct NewSessionModelSelection: Equatable {
     var reasoningLevel: String
 }
 
+/// 会话累计 token 用量（v4 state.usage.cumulative【实证·上游仓 snapshot.ts:211-216】）。
+struct ContextCumulativeUsage: Equatable {
+    var inputTokens: Int64
+    var outputTokens: Int64
+    var cacheReadTokens: Int64
+    var cacheWriteTokens: Int64
+
+    var totalTokens: Int64 {
+        inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+    }
+}
+
 /// 会话上下文用量（G-021：会话流工具行真实数据源）。
-/// 连接态来自会话 state.runtime.contextUsage（zcodeSessionContextUsageSchema 的 used/size）；
-/// 演示态由 Mock 按消息量动态生成（非硬编码常量）。nil = 无数据 → UI 不渲染进度条。
+/// 连接态来自会话 state.usage（contextWindow.{usedTokens, maxTokens, autoCompactThresholdTokens}
+/// + cumulative）优先，退化旧态 state.runtime.contextUsage.{used, size}；nil = 无数据 → UI 不渲染进度条。
 struct ContextUsageInfo: Equatable {
     var used: Int
     var size: Int
+    var autoCompactThresholdTokens: Int? = nil
+    var cumulative: ContextCumulativeUsage? = nil
 
     var fraction: Double {
         guard size > 0 else { return 0 }

@@ -58,7 +58,7 @@ function makeDesktopHandler(options) {
 const socketByOptions = new Map();
 function socketRefFor(options) { return socketByOptions.get(options); }
 function reply(socket, id, value) {
-  socket.deliver(rpc.writeFrame(rpc.concat(rpc.serialize([100, id]), rpc.serialize(value))));
+  socket.deliver(rpc.buildResponseFrame(rpc.RESPONSE_PROMISE_SUCCESS, id, value));
 }
 
 /** 假 socket 工厂：send 环回给桌面处理器（全双工），桌面回复 deliver 给 client。 */
@@ -125,6 +125,21 @@ test('connect：server-info → WS → v4 握手全链（A5 单向 capabilities 
     assert.deepStrictEqual(hello.capabilities, { workflowRunDeltas: true }, 'A5：Host 宣告 → 回显');
     assert.strictEqual(result.workspace.path, '/Users/e2e/zcode-workspace');
     assert.strictEqual(result.serverInfo.version, '3.17.2');
+  });
+});
+
+test('connect：Host 宣告 pluginDiscovery 时回显 pluginDiscoveryUi: true（P3）', function () {
+  const desktop = { capabilities: { workflowRunDeltas: true, pluginDiscovery: true } };
+  const factory = fakeSocketFactory(desktop);
+  return connection.connect({
+    baseUrl: 'http://h:1',
+    socketFactory: factory,
+    httpGet: function () { return Promise.resolve({ status: 200, body: stubServerInfo() }); },
+  }).then(function () {
+    assert.deepStrictEqual(
+      desktop.clientHello[0].capabilities,
+      { workflowRunDeltas: true, pluginDiscoveryUi: true },
+    );
   });
 });
 

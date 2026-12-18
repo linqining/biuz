@@ -724,6 +724,7 @@
     <string name="tree_loading">正在读取工作区…</string>
     <string name="tree_empty">工作区没有可显示的文件</string>
     <string name="tree_workspace">工作区 %1$s</string>
+    <string name="tree_workspace_unconnected">未连接</string>
     <string name="preview_seg_preview">预览</string>
     <string name="preview_seg_source">源码</string>
     <string name="preview_loading_file">正在载入文件…</string>
@@ -864,9 +865,6 @@
     <string name="desktop_key_desktopChromiumHardwareAccelerationEnabled">界面硬件加速</string>
     <string name="desktop_key_messageStreamShowReasoning">显示思考过程</string>
     <string name="desktop_key_messageStreamShowTodos">显示待办列表</string>
-    <string name="desktop_key_toolGroupingExploreEnabled">分组显示探索工具</string>
-    <string name="desktop_key_toolGroupingTerminalEnabled">分组显示终端命令</string>
-    <string name="desktop_key_toolGroupingChangesEnabled">分组显示文件更改</string>
     <string name="desktop_key_zcodeInteractionBehavior">审批响应方式</string>
     <string name="desktop_key_askUserQuestionAutoResolutionEnabled">提问自动继续</string>
     <string name="desktop_key_modelIoFullRetentionEnabled">完整保留模型输入输出</string>

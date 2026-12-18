@@ -26,7 +26,10 @@ Page({
   },
 
   historyKey() {
-    const ws = connection.getState().deviceName || 'none';
+    const state = connection.getState();
+    const ws = (state && ((state.workspace && state.workspace.path)
+      || (state.serverInfo && state.serverInfo.name)
+      || state.deviceName)) || 'none';
     return HISTORY_KEY_PREFIX + ws;
   },
 
@@ -98,10 +101,13 @@ Page({
     wx.navigateTo({ url: '/pages/chat/chat?sessionId=' + encodeURIComponent(id) });
   },
 
-  onPickFile() {
-    // 文件命中记录历史（深度导航留文件页——小程序文件页已有检索）
+  onPickFile(event) {
+    const path = event && event.currentTarget && event.currentTarget.dataset && event.currentTarget.dataset.path;
     if (this.data.query.trim()) {
       this.recordHistory(this.data.scope, this.data.query.trim());
+    }
+    if (path) {
+      wx.navigateTo({ url: '/pages/files/files?previewPath=' + encodeURIComponent(path) });
     }
   },
 });

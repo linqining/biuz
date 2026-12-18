@@ -22,9 +22,10 @@ actor AckActivationBarrier {
         case empty                     // 无暂存帧
     }
 
-    /// 暂存上限（上游 host staging 量级；到达即 overflow——帧积压意味着回执异常
-    /// 迟到，此时增量连续性不可保证，全量快照重建是唯一安全口径）
-    nonisolated static let stagingLimit = 256
+    /// 暂存上限（对齐上游 ackActivationBarrier.ts MAX_STAGED_FRAMES = 1024 /
+    /// zcodeAgentConnectionScope.ts MAX_PENDING_OWNERSHIP_FRAMES = 1024；到达即 overflow——
+    /// 帧积压意味着回执异常迟到，此时增量连续性不可保证，全量快照重建是唯一安全口径）
+    nonisolated static let stagingLimit = 1024
 
     private var inFlightKeys: Set<String> = []
     private var staged: [String: [V4TopicFrame]] = [:]

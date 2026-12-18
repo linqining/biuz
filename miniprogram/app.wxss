@@ -83,6 +83,61 @@ page {
   }
 }
 
+/* 显式外观覆盖：设置页选择「浅色 / 深色」时即时覆盖系统 @media */
+.theme-light {
+  --color-background: #f7f3ec;
+  --color-card: #f7f3ec;
+  --color-elevated: #faf7f0;
+  --color-input: #efe9df;
+  --color-code: #f1ece3;
+  --color-border: rgba(23, 24, 26, 0.14);
+  --color-border-strong: rgba(23, 24, 26, 0.18);
+  --color-foreground: #17181a;
+  --color-muted: rgba(23, 24, 26, 0.62);
+  --color-muted-2: rgba(23, 24, 26, 0.4);
+  --color-accent: #17181a;
+  --color-on-accent: #f7f3ec;
+  --color-accent-press: #000000;
+  --color-accent-pill-border: rgba(23, 24, 26, 0.3);
+  --color-accent-pill-text: rgba(23, 24, 26, 0.65);
+  --color-info: #3b82f6;
+  --color-warning: #b45309;
+  --color-destructive: #dc2626;
+  --color-success: #16a34a;
+  --color-seal: #d2402e;
+  --color-on-seal: #f7f3ec;
+  --color-seal-dim: rgba(210, 64, 46, 0.1);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+}
+
+.theme-dark {
+  --color-background: #17181a;
+  --color-card: #1c1d20;
+  --color-elevated: #232428;
+  --color-input: #222326;
+  --color-code: #1b1c1f;
+  --color-border: rgba(247, 243, 236, 0.12);
+  --color-border-strong: rgba(247, 243, 236, 0.18);
+  --color-foreground: #f7f3ec;
+  --color-muted: rgba(247, 243, 236, 0.62);
+  --color-muted-2: rgba(247, 243, 236, 0.3);
+  --color-accent: #f0ede6;
+  --color-on-accent: #17181a;
+  --color-accent-press: #d8d5ce;
+  --color-accent-pill-border: rgba(247, 243, 236, 0.3);
+  --color-accent-pill-text: rgba(247, 243, 236, 0.65);
+  --color-info: #60a5fa;
+  --color-warning: #ff8a30;
+  --color-destructive: #ff6467;
+  --color-success: #46bf72;
+  --color-seal: #d2402e;
+  --color-on-seal: #f7f3ec;
+  --color-seal-dim: rgba(210, 64, 46, 0.16);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+}
+
 /* 安全区：web 用 dvh；小程序用环境变量，见 references/platform-differences.md §5 */
 .safe-top {
   padding-top: constant(safe-area-inset-top);

@@ -245,17 +245,23 @@ function parsePendingInteraction(json) {
     kind = 'plan_approval';
     if (payload.prompt) title = payload.prompt;
   }
+  const summary = json.summary || payload.summary || '';
+  const detail = json.detail || payload.detail || '';
   const command = json.command || json.inputText || payload.command
-    || payload.inputText || payload.text || '';
+    || payload.inputText || payload.text || summary || '';
   const impact = json.impact || json.description || payload.impact
-    || payload.description || '';
+    || payload.description || detail || '';
   const rawOptions = json.options || payload.options || [];
   const options = (Array.isArray(rawOptions) ? rawOptions : []).map(function (el) {
-    if (typeof el === 'string') return el ? { id: el, label: el } : null;
+    if (typeof el === 'string') return el ? { id: el, label: el, kind: '' } : null;
     if (!el || typeof el !== 'object') return null;
     const optId = el.id || el.optionId;
     if (!optId) return null;
-    return { id: optId, label: el.label || el.title || optId };
+    return {
+      id: optId,
+      label: el.label || el.title || optId,
+      kind: typeof el.kind === 'string' ? el.kind : '',
+    };
   }).filter(function (o) { return !!o; });
   const rawQuestions = (json.questions && Array.isArray(json.questions)) ? json.questions
     : ((payload.questions && Array.isArray(payload.questions)) ? payload.questions : []);
@@ -307,6 +313,8 @@ function parsePendingInteraction(json) {
     id: id,
     kind: kind,
     title: title,
+    summary: summary,
+    detail: detail,
     command: command,
     impact: impact,
     options: options,

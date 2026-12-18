@@ -44,19 +44,11 @@ class AckActivationBarrier {
 
     companion object {
         /**
-         * 暂存上限（上游 host staging 量级；到达即 overflow——帧积压意味着回执异常
-         * 迟到，此时增量连续性不可保证，全量快照重建是唯一安全口径）（:25-27）。
-         *
-         * 【上游核实 2026-10-09】上游 host 暂存上限实为 1024 帧/32MB
-         * （zcodeAgentConnectionScope.ts:175-176 MAX_PENDING_OWNERSHIP_FRAMES/BYTES），
-         * renderer 侧同为 1024（ackActivationBarrier.ts:13 MAX_STAGED_FRAMES）——iOS
-         * 注释「上游 host staging 量级」的 256 是客户端保守取值，非上游原值；overflow
-         * 语义（整批清空 + fault.subscription.initialFrameStagingOverflow 显式失败 →
-         * 消费方 forceSnapshot 全量重建，scope.ts:454-458 +
-         * conversationProjectionStore.ts:483-490）与上游逐字一致。本地缓冲量非线缆
-         * 协议事实，直译保留 256。
+         * 暂存上限（对齐上游 ackActivationBarrier.ts:13 MAX_STAGED_FRAMES = 1024 /
+         * zcodeAgentConnectionScope.ts:175 MAX_PENDING_OWNERSHIP_FRAMES = 1024；到达即 overflow——
+         * 整批清空 + 消费方 forceSnapshot 全量重建）。
          */
-        const val stagingLimit = 256
+        const val stagingLimit = 1024
     }
 
     private val inFlightKeys: MutableSet<String> = HashSet()

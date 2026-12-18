@@ -184,10 +184,9 @@ struct RootView: View {
 
     private var settingsTab: some View {
         NavigationStack(path: Binding(get: { router.settingsPath }, set: { router.settingsPath = $0 })) {
+            // SettingsView 自身已注册 `.navigationDestination(for: SettingsRoute.self)`（与
+            // connectSettingsSheet 共享同一目标表），此处不再重复挂接避免栈内双注册告警。
             SettingsView()
-                .navigationDestination(for: SettingsRoute.self) { route in
-                    SettingsView().destination(for: route)
-                }
         }
     }
 

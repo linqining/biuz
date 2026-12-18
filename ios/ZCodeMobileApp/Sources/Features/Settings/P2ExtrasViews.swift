@@ -2599,9 +2599,6 @@ struct DesktopSettingsPage: View {
         "memoryEnabled": String(localized: "工作区记忆"),
         "proactiveSuggestionsEnabled": String(localized: "主动任务推荐"),
         "dynamicWorkflowMode": String(localized: "动态工作流"),
-        "toolGroupingExploreEnabled": String(localized: "分组显示探索工具"),
-        "toolGroupingTerminalEnabled": String(localized: "分组显示终端命令"),
-        "toolGroupingChangesEnabled": String(localized: "分组显示文件更改"),
         "taskAutoArchiveEnabled": String(localized: "自动归档旧任务"),
         "taskAutoArchiveOlderThanDays": String(localized: "归档保留时长（天）"),
         "providerFamilyDomain": String(localized: "套餐区域"),
@@ -2609,7 +2606,7 @@ struct DesktopSettingsPage: View {
     ]
 
     /// 展示顺序（与 keyNames 声明顺序一致：通用 → 终端网络 → 浏览器 → Agent →
-    /// 工具分组 → 归档套餐）。Dictionary 无序，靠这张表把行序钉成「像人排过的」；
+    /// 归档套餐）。Dictionary 无序，靠这张表把行序钉成「像人排过的」；
     /// 表外的键（理论上不会出现）排到最后按字母序。
     private static let keyOrder: [String] = [
         "locale", "localePreference",
@@ -2626,10 +2623,70 @@ struct DesktopSettingsPage: View {
         "nativeSearchEnhancementsEnabled", "toolSearchMode", "agentAlwaysBackgroundEnabled",
         "totalTokensReminderEnabled", "replyLanguage", "memoryEnabled",
         "proactiveSuggestionsEnabled", "dynamicWorkflowMode",
-        "toolGroupingExploreEnabled", "toolGroupingTerminalEnabled", "toolGroupingChangesEnabled",
         "taskAutoArchiveEnabled", "taskAutoArchiveOlderThanDays",
         "providerFamilyDomain", "providerFamilyConnectionSelections",
     ]
+
+    /// 已知枚举型桌面设置候选值【实证·上游仓 validationAppSettings.ts + protocol.ts +
+    /// app-runtime-preferences.ts + dynamic-workflow-feature.ts + settingsPageHelpers.tsx】。
+    /// 命中此表的键在编辑时弹离散选项而非裸文本框，避免手敲拼错被桌面 zod 拒收。
+    struct EnumChoice: Identifiable {
+        let value: JSONValue
+        let label: String
+        var id: String { label + ":" + String(describing: value) }
+    }
+
+    static func enumChoices(for key: String) -> [EnumChoice]? {
+        let locales: [(String, String)] = [
+            ("zh-CN", String(localized: "中文简体")),
+            ("en-US", "English"),
+            ("ja-JP", "日本語"),
+            ("ko-KR", "한국어"),
+            ("es-ES", "Español"),
+            ("pt-BR", "Português (BR)"),
+            ("ru-RU", "Русский"),
+            ("id-ID", "Bahasa Indonesia"),
+            ("hi-IN", "हिन्दी"),
+            ("tr-TR", "Türkçe"),
+        ]
+        switch key {
+        case "zcodeInteractionBehavior":
+            return [
+                EnumChoice(value: .string("queue"), label: String(localized: "排队等待确认")),
+                EnumChoice(value: .string("guide"), label: String(localized: "逐条引导确认")),
+            ]
+        case "toolSearchMode":
+            return [
+                EnumChoice(value: .string("auto"), label: String(localized: "自动")),
+                EnumChoice(value: .string("local"), label: String(localized: "本地")),
+                EnumChoice(value: .string("off"), label: String(localized: "关闭")),
+            ]
+        case "dynamicWorkflowMode":
+            return [
+                EnumChoice(value: .string(""), label: String(localized: "跟随默认")),
+                EnumChoice(value: .string("disabled"), label: String(localized: "关闭")),
+                EnumChoice(value: .string("onDemand"), label: String(localized: "按需")),
+                EnumChoice(value: .string("alwaysOn"), label: String(localized: "始终开启")),
+            ]
+        case "providerFamilyDomain":
+            return [
+                EnumChoice(value: .string(""), label: String(localized: "自动")),
+                EnumChoice(value: .string("zai"), label: String(localized: "Z.ai（全球）")),
+                EnumChoice(value: .string("bigmodel"), label: String(localized: "BigModel（中国）")),
+            ]
+        case "locale":
+            return locales.map { EnumChoice(value: .string($0.0), label: $0.1) }
+        case "localePreference":
+            return [EnumChoice(value: .string("system"), label: String(localized: "跟随系统"))]
+                + locales.map { EnumChoice(value: .string($0.0), label: $0.1) }
+        case "taskAutoArchiveOlderThanDays":
+            return [3, 7, 14, 30].map {
+                EnumChoice(value: .int($0), label: String(localized: "\($0) 天"))
+            }
+        default:
+            return nil
+        }
+    }
 
     private static let keyOrderIndex: [String: Int] = Dictionary(
         uniqueKeysWithValues: keyOrder.enumerated().map { ($0.element, $0.offset) })
@@ -2689,6 +2746,7 @@ struct DesktopSettingsPage: View {
     @State private var phase: Phase = .loading
     @State private var errorText: String?
     @State private var editingEntry: Entry?
+    @State private var pickingEnumEntry: Entry?
     @State private var editText = ""
     @State private var pendingChange: PendingChange?
     @State private var busyKey: String?
@@ -2755,6 +2813,24 @@ struct DesktopSettingsPage: View {
                 .accessibilityIdentifier("12-desktop-act-save")
         } message: { entry in
             Text(String(localized: "将把「\(Self.displayName(for: entry.key))」改为输入的新值（当前：\(displayValue(entry.value))）。"))
+        }
+        // 枚举型设置离散选择（避免自由文本输入错值被桌面 zod 拒收）
+        .confirmationDialog(
+            String(localized: "选择 \(pickingEnumEntry.map { Self.displayName(for: $0.key) } ?? "")"),
+            isPresented: Binding(
+                get: { pickingEnumEntry != nil },
+                set: { if !$0 { pickingEnumEntry = nil } }),
+            titleVisibility: .visible) {
+            if let entry = pickingEnumEntry, let choices = Self.enumChoices(for: entry.key) {
+                ForEach(choices) { choice in
+                    Button(choice.label) {
+                        pickingEnumEntry = nil
+                        guard choice.value != entry.value else { return }
+                        pendingChange = PendingChange(key: entry.key, newValue: choice.value)
+                    }
+                }
+            }
+            Button(String(localized: "取消"), role: .cancel) { pickingEnumEntry = nil }
         }
         // 修改确认（硬要求）：桌面配置写即时生效，影响所有正在运行的会话
         .confirmationDialog(
@@ -2859,8 +2935,12 @@ struct DesktopSettingsPage: View {
                     .lineLimit(1)
             } else {
                 Button {
-                    editText = editSeed(entry.value)
-                    editingEntry = entry
+                    if Self.enumChoices(for: entry.key) != nil {
+                        pickingEnumEntry = entry
+                    } else {
+                        editText = editSeed(entry.value)
+                        editingEntry = entry
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Text(displayValue(entry.value))
@@ -3355,21 +3435,21 @@ struct AutoArchiveSettingsPage: View {
                                 }),
                             disabled: busyKey != nil,
                             identifier: "12-auto-archive-switch")
-                        if enabled {
+                        // 上游 settingsPageHelpers.tsx:74-75：保留时长在开关关闭态也保持可见可调，
+                        // 允许用户先选好天数再开启自动归档，防止刚开启即按默认天数误归档旧任务。
+                        settingsRowDivider()
+                        settingsLabelRow(title: "归档保留时长")
+                        ForEach(Self.dayOptions, id: \.self) { option in
                             settingsRowDivider()
-                            settingsLabelRow(title: "归档保留时长")
-                            ForEach(Self.dayOptions, id: \.self) { option in
-                                settingsRowDivider()
-                                settingsCheckRow(
-                                    title: String(localized: "\(option) 天"),
-                                    detail: nil,
-                                    identifier: "12-auto-archive-day-\(option)",
-                                    selected: days == option,
-                                    disabled: busyKey != nil) {
-                                        days = option
-                                        Task { await write(Self.dayKey, .int(option)) }
-                                    }
-                            }
+                            settingsCheckRow(
+                                title: String(localized: "\(option) 天"),
+                                detail: nil,
+                                identifier: "12-auto-archive-day-\(option)",
+                                selected: days == option,
+                                disabled: busyKey != nil) {
+                                    days = option
+                                    Task { await write(Self.dayKey, .int(option)) }
+                                }
                         }
                     }
                     if let errorText {
@@ -3434,9 +3514,10 @@ struct AutoArchiveSettingsPage: View {
             _ = try await settingCall("update", [key: value], allowRetry: false)
         } catch {
             let reason = (error as? RPCError)?.message ?? error.localizedDescription
-            errorText = String(localized: "写入失败：\(reason)")
-            // 写失败回读远端真值，防止本地开关留在未生效态
+            let savedError = String(localized: "写入失败：\(reason)")
+            // 写失败回读远端真值，防止本地开关留在未生效态；保留写入失败提示不被 load() 清空
             await load()
+            errorText = savedError
         }
         busyKey = nil
     }
@@ -3652,9 +3733,10 @@ struct BehaviorSettingsPage: View {
             }
         } catch {
             let reason = (error as? RPCError)?.message ?? error.localizedDescription
-            errorText = String(localized: "写入失败：\(reason)")
-            // 写失败回读远端真值，防止本地开关留在未生效态
+            let savedError = String(localized: "写入失败：\(reason)")
+            // 写失败回读远端真值，防止本地开关留在未生效态；保留写入失败提示不被 load() 清空
             await load()
+            errorText = savedError
         }
         busyKey = nil
     }

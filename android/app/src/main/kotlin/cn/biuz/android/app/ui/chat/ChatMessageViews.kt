@@ -320,7 +320,10 @@ private fun TimelineMarkerRow(
             Triple("◎", text, marker.status == "running")
         }
 
-        else -> Triple("⑃", stringResource(R.string.marker_fork_derived), false)
+        "forkNotice" -> Triple("⑃", stringResource(R.string.marker_fork_derived), false)
+
+        // 未知 marker.type 静默跳过，不误显「从对话中派生」
+        else -> return
     }
     Row(
         modifier = modifier

@@ -1260,11 +1260,11 @@ fun FileTreeScreen(
                     }
                 }
                 item {
-                    // G-031：连接态显示真实 workspace 路径，演示态保留演示路径
+                    // 诚实工作区路径：连接态显示真实 workspace 路径，未连接态不再虚构假路径（§5-13）
                     Text(
                         text = stringResource(
                             R.string.tree_workspace,
-                            headerPath ?: "~/work/zcode",
+                            headerPath ?: stringResource(R.string.tree_workspace_unconnected),
                         ),
                         style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                         color = BiuZText3,

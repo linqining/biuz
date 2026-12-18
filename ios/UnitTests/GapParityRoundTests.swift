@@ -875,4 +875,67 @@ extension GapParityRoundTests {
         XCTAssertEqual(s.scope, "conversations")
         XCTAssertEqual(s.term, "登录")
     }
+
+    // MARK: Batch 2D 回归门（AckActivationBarrier 1024 / CommandSchemas v4.2.0 / ContextUsage / DesktopSettings enum）
+
+    func testBatch2DAckBarrierAndCommandSchemasV420() throws {
+        XCTAssertEqual(AckActivationBarrier.stagingLimit, 1024)
+        XCTAssertTrue(CommandSchemas.knownTypes.contains("setHighspeedMetrics"))
+        XCTAssertTrue(CommandSchemas.rowTargetingCommands.contains("setHighspeedMetrics"))
+        XCTAssertFalse(CommandSchemas.commandsRequiringBaseRevision.contains("setHighspeedMetrics"))
+
+        let payload: JSONValue = .object([
+            "target": .object(["rowId": .int(10), "entityId": .string("row-10")]),
+            "regularTps": .double(30),
+            "outputTokens": .int(512),
+            "durationMs": .double(2000),
+            "highspeedTps": .double(120),
+            "savedDurationMs": .double(1500),
+        ])
+        let schema = try XCTUnwrap(CommandSchemas.payloadSchema(for: "setHighspeedMetrics"))
+        XCTAssertTrue(PValidator.validate(payload, schema: schema).isValid)
+
+        for field in [
+            "__zcodeTrustedV4Connection", "connectionId", "clientMode",
+            "deliveryProfile", "subscriberScope", "workflowRunDeltas",
+            "pluginDiscoveryUi", "historyFirst", "inputOrigin",
+            "automationId", "toolDisallowlist",
+        ] {
+            XCTAssertTrue(CommandSchemas.trustedFieldDenyList.contains(field), "missing trusted field: \(field)")
+        }
+    }
+
+    func testBatch2DDesktopSettingsEnumChoicesAndDeletedKeys() {
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "zcodeInteractionBehavior"))
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "toolSearchMode"))
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "dynamicWorkflowMode"))
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "providerFamilyDomain"))
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "locale"))
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "localePreference"))
+        XCTAssertNotNil(DesktopSettingsPage.enumChoices(for: "taskAutoArchiveOlderThanDays"))
+        XCTAssertNil(DesktopSettingsPage.enumChoices(for: "httpProxy"))
+
+        let entries = DesktopSettingsPage.parseEntries(.object([
+            "toolGroupingExploreEnabled": .bool(true),
+            "toolGroupingTerminalEnabled": .bool(true),
+            "toolGroupingChangesEnabled": .bool(true),
+            "toolSearchMode": .string("auto"),
+        ]))
+        XCTAssertEqual(entries.map(\.key), ["toolSearchMode"], "已删除的 toolGrouping* 不再进入桌面设置列表")
+    }
+
+    func testBatch2DContextUsageRetainsThresholdAndCumulative() {
+        let cumulative = ContextCumulativeUsage(
+            inputTokens: 120_000,
+            outputTokens: 15_000,
+            cacheReadTokens: 3_000_000_000,
+            cacheWriteTokens: 4_000)
+        let usage = ContextUsageInfo(
+            used: 64_000,
+            size: 200_000,
+            autoCompactThresholdTokens: 160_000,
+            cumulative: cumulative)
+        XCTAssertEqual(usage.autoCompactThresholdTokens, 160_000)
+        XCTAssertEqual(usage.cumulative?.totalTokens, 3_000_139_000)
+    }
 }

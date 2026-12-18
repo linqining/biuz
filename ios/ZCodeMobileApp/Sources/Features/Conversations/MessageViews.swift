@@ -388,7 +388,7 @@ struct TimelineMarkerRowView: View {
     let marker: TimelineMarkerInfo
     var onOpenParentSession: ((String) -> Void)? = nil
 
-    private var descriptor: (icon: String, label: String, running: Bool, clickableParent: String?) {
+    private var descriptor: (icon: String, label: String, running: Bool, clickableParent: String?)? {
         switch marker.type {
         case "compact":
             let running = marker.status == "running"
@@ -428,43 +428,47 @@ struct TimelineMarkerRowView: View {
                 text = statusText
             }
             return ("target", text, marker.status == "running", nil)
-        default:
+        case "forkNotice":
             let parentId = marker.parentSessionId?.isEmpty == false ? marker.parentSessionId : nil
             return ("arrow.triangle.branch", String(localized: "从对话中派生"), false, parentId)
+        default:
+            // 未知 marker.type 静默跳过，不误显「从对话中派生」
+            return nil
         }
     }
 
     var body: some View {
-        let info = descriptor
-        HStack(spacing: T.sp2) {
-            Rectangle().fill(T.border).frame(height: 1)
-            HStack(spacing: 4) {
-                Image(systemName: info.icon)
-                    .font(.system(size: 10))
-                Text(info.label)
-                    .font(T.font(11))
-                    .lineLimit(1)
-                if info.running {
-                    ProgressView().scaleEffect(0.6)
+        if let info = descriptor {
+            HStack(spacing: T.sp2) {
+                Rectangle().fill(T.border).frame(height: 1)
+                HStack(spacing: 4) {
+                    Image(systemName: info.icon)
+                        .font(.system(size: 10))
+                    Text(info.label)
+                        .font(T.font(11))
+                        .lineLimit(1)
+                    if info.running {
+                        ProgressView().scaleEffect(0.6)
+                    }
+                    if info.clickableParent != nil, onOpenParentSession != nil {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
                 }
-                if info.clickableParent != nil, onOpenParentSession != nil {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(info.clickableParent != nil && onOpenParentSession != nil ? T.accentText : T.text3)
+                .fixedSize(horizontal: true, vertical: false)
+                Rectangle().fill(T.border).frame(height: 1)
+            }
+            .padding(.vertical, T.sp1)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let parentId = info.clickableParent {
+                    onOpenParentSession?(parentId)
                 }
             }
-            .foregroundColor(info.clickableParent != nil && onOpenParentSession != nil ? T.accentText : T.text3)
-            .fixedSize(horizontal: true, vertical: false)
-            Rectangle().fill(T.border).frame(height: 1)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("05-timeline-marker-\(marker.type)")
         }
-        .padding(.vertical, T.sp1)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if let parentId = info.clickableParent {
-                onOpenParentSession?(parentId)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("05-timeline-marker-\(marker.type)")
     }
 }
 

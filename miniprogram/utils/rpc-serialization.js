@@ -5,14 +5,26 @@
 // 帧格式（RPCFrame，13 字节头）：[type=1(Regular), id u32BE, ack u32BE, len u32BE] + payload
 // 值编码：[1B 类型标签] [VQL 长度] [数据]；VQL = 7bit 小端组、最高位续传。
 //   0=undefined  1=string  2=Buffer(Uint8Array)  3=VSBuffer  4=array  5=object(JSON)  6=int(VQL)
-// 每条消息 = serialize([RequestType, id, channelName, methodName]) + serialize(body)；
-// RequestType.Promise=100 / EventListen=102（channels.shared.ts:18-31）。
+// 每条消息 = serialize(header) + serialize(body)；
+// RequestType（channels.shared.ts:18-23）：100=Promise, 101=PromiseCancel, 102=EventListen, 103=EventDispose
+// ResponseType（channels.shared.ts:25-32）：200=Initialize, 201=PromiseSuccess, 202=PromiseError,
+//   203=PromiseErrorObj, 204=EventFire, 205=EventError。
 //
 // 实现纪律：只用 Uint8Array/DataView（小程序无 Node Buffer/无 TextEncoder 全局——
 // UTF-8 编解码自带纯 JS 实现，与运行环境无关）。
 
 const REQUEST_PROMISE = 100;
+const REQUEST_PROMISE_CANCEL = 101;
 const EVENT_LISTEN = 102;
+const EVENT_DISPOSE = 103;
+
+const RESPONSE_INITIALIZE = 200;
+const RESPONSE_PROMISE_SUCCESS = 201;
+const RESPONSE_PROMISE_ERROR = 202;
+const RESPONSE_PROMISE_ERROR_OBJ = 203;
+const RESPONSE_EVENT_FIRE = 204;
+const RESPONSE_EVENT_ERROR = 205;
+
 const FRAME_TYPE_REGULAR = 1;
 const FRAME_HEADER_SIZE = 13;
 
@@ -283,16 +295,64 @@ function readFrame(data) {
   };
 }
 
-/** 拼 request 帧：header=[Promise, id, channel, command] + body=args（web 客户端同序）。 */
-function buildRequestFrame(id, channel, command, args) {
-  const payload = concat(serialize([REQUEST_PROMISE, id, channel, command]), serialize(args));
-  return writeFrame(payload);
+/** 构造纯 RPC 消息载荷（serialize(header) + serialize(body)，无 13B 头——Relay rpc-frame 线缆形态）。 */
+function buildRpcPayload(header, body) {
+  return concat(serialize(header), serialize(body));
 }
 
-/** 拼 eventListen 帧。 */
+/** 拼 request 帧（LAN 13B 头）：header=[100, id, channel, command] + body=args。 */
+function buildRequestFrame(id, channel, command, args) {
+  return writeFrame(buildRpcPayload([REQUEST_PROMISE, id, channel, command], args));
+}
+
+/** 拼 promiseCancel 帧（101）：header=[101, id] + undefined。 */
+function buildPromiseCancelFrame(id) {
+  return writeFrame(buildRpcPayload([REQUEST_PROMISE_CANCEL, id], undefined));
+}
+
+/** 拼 eventListen 帧（102）：header=[102, id, channel, event] + arg。 */
 function buildEventListenFrame(id, channel, event, arg) {
-  const payload = concat(serialize([EVENT_LISTEN, id, channel, event]), serialize(arg));
-  return writeFrame(payload);
+  return writeFrame(buildRpcPayload([EVENT_LISTEN, id, channel, event], arg));
+}
+
+/** 拼 eventDispose 帧（103）：header=[103, id] + undefined。 */
+function buildEventDisposeFrame(id) {
+  return writeFrame(buildRpcPayload([EVENT_DISPOSE, id], undefined));
+}
+
+/** 拼 response 帧（200..205，测试/替身构造用）。 */
+function buildResponsePayload(type, id, body) {
+  if (type === RESPONSE_INITIALIZE) {
+    return buildRpcPayload([RESPONSE_INITIALIZE], undefined);
+  }
+  return buildRpcPayload([type, id], body);
+}
+
+function buildResponseFrame(type, id, body) {
+  return writeFrame(buildResponsePayload(type, id, body));
+}
+
+// ---- CRC32（反射 0xEDB88320，hex8；与上游 wire-binary.ts / iOS / Android 同参同值） ----
+
+const CRC_TABLE = (function () {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32Hex(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  const value = (crc ^ 0xffffffff) >>> 0;
+  return value.toString(16).padStart(8, '0');
 }
 
 function concat(a, b) {
@@ -302,11 +362,12 @@ function concat(a, b) {
   return out;
 }
 
-/** 解析响应/事件 payload：header=[type, id, …] + body。 */
+/** 解析响应/事件 payload：header=[type, id?, …] + body（允许单元素 [200] Initialize）。 */
 function parseFramePayload(payload) {
   const cursor = { pos: 0 };
   const header = deserializeValue(payload, cursor);
-  if (!Array.isArray(header) || header.length < 2) return null;
+  if (!Array.isArray(header) || header.length < 1) return null;
+  if (header[0] !== RESPONSE_INITIALIZE && header.length < 2) return null;
   let body;
   try {
     body = cursor.pos < payload.length ? deserializeValue(payload, cursor) : undefined;
@@ -318,15 +379,29 @@ function parseFramePayload(payload) {
 
 module.exports = {
   REQUEST_PROMISE: REQUEST_PROMISE,
+  REQUEST_PROMISE_CANCEL: REQUEST_PROMISE_CANCEL,
   EVENT_LISTEN: EVENT_LISTEN,
+  EVENT_DISPOSE: EVENT_DISPOSE,
+  RESPONSE_INITIALIZE: RESPONSE_INITIALIZE,
+  RESPONSE_PROMISE_SUCCESS: RESPONSE_PROMISE_SUCCESS,
+  RESPONSE_PROMISE_ERROR: RESPONSE_PROMISE_ERROR,
+  RESPONSE_PROMISE_ERROR_OBJ: RESPONSE_PROMISE_ERROR_OBJ,
+  RESPONSE_EVENT_FIRE: RESPONSE_EVENT_FIRE,
+  RESPONSE_EVENT_ERROR: RESPONSE_EVENT_ERROR,
   FRAME_HEADER_SIZE: FRAME_HEADER_SIZE,
   serialize: serialize,
   deserialize: deserialize,
   writeFrame: writeFrame,
   readFrame: readFrame,
+  buildRpcPayload: buildRpcPayload,
   buildRequestFrame: buildRequestFrame,
+  buildPromiseCancelFrame: buildPromiseCancelFrame,
   buildEventListenFrame: buildEventListenFrame,
+  buildEventDisposeFrame: buildEventDisposeFrame,
+  buildResponsePayload: buildResponsePayload,
+  buildResponseFrame: buildResponseFrame,
   parseFramePayload: parseFramePayload,
+  crc32Hex: crc32Hex,
   concat: concat,
   utf8Encode: utf8Encode,
   utf8Decode: utf8Decode,

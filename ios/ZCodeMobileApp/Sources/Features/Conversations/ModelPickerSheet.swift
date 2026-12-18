@@ -154,8 +154,10 @@ struct ModelPickerSheet: View {
     /// 搜索结果：跨组扁平命中（行键保留组前缀——provider 解析与正常点选同路）
     private var searchResults: some View {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let hits: [(group: ModelPlanGroup, model: String)] = groups.flatMap { group in
-            group.models.filter { $0.lowercased().contains(needle) }.map { (group, $0) }
+        let hits: [(rowKey: String, group: ModelPlanGroup, model: String)] = groups.flatMap { group in
+            group.models
+                .filter { $0.lowercased().contains(needle) }
+                .map { ("\(group.plan)|\($0)", group, $0) }
         }
         return Group {
             if hits.isEmpty {
@@ -164,7 +166,7 @@ struct ModelPickerSheet: View {
                     .foregroundColor(T.text3)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else {
-                ForEach(hits, id: \.model) { hit in
+                ForEach(hits, id: \.rowKey) { hit in
                     modelRow(group: hit.group, model: hit.model)
                 }
             }
@@ -336,10 +338,14 @@ struct ModelPickerSheet: View {
         .accessibilityIdentifier("05-model-row-\(rowKey)")
     }
 
-    /// 二级思考强度分段（当前模型词表；单档静态、空档隐藏——web 同口径）
+    /// 二级思考强度分段（优先探测组内当前选中模型，次选首个含 thoughtByModel 的模型，最后兜底首模型；
+    /// 单档静态、空档隐藏——web 同口径）
     @ViewBuilder
     private func thoughtSection(group: ModelPlanGroup, selection: ModelSelectionInfo) -> some View {
-        let probeModel = group.models.first ?? ""
+        let probeModel = group.models.first(where: { isSelectedRow("\(group.plan)|\($0)") })
+            ?? group.models.first(where: { !(selection.thoughtByModel[$0]?.isEmpty ?? true) })
+            ?? group.models.first
+            ?? ""
         let levels = thoughtLevels(for: probeModel, selection: selection)
         if !levels.isEmpty {
             VStack(alignment: .leading, spacing: T.sp1) {
@@ -380,10 +386,13 @@ struct ModelPickerSheet: View {
 
     private func isSelectedRow(_ rowKey: String) -> Bool {
         guard let selection else { return false }
-        let providerMatches = selection.activeProviderId?.isEmpty == false
-            ? selection.modelProvidersByPlan[rowKey] == selection.activeProviderId
-            : true
-        return selection.modelLabel(forRowKey: rowKey) == selection.activeModel && providerMatches
+        let label = selection.modelLabel(forRowKey: rowKey)
+        guard label == selection.activeModel else { return false }
+        guard let activeProvider = selection.activeProviderId, !activeProvider.isEmpty else {
+            return true
+        }
+        // 使用 provider(forRowKey:model:) 兼容套餐复合表与非套餐自定义 provider 裸名表
+        return selection.provider(forRowKey: rowKey, model: label) == activeProvider
     }
 
     /// 点模型时的思考档：二级已动过分段用 pickedThought；否则沿用当前档

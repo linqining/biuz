@@ -1,13 +1,8 @@
-// 013-设置
-//
-// web 权威源：`packages/ui/src/SettingsPage.tsx:1928-2242`（19 个分区；手机端有效项见
-// `settingsPageConfig.ts:259-266` —— remoteDevices/dataSync/computerUse 为桌面专属）。
-// 移动端对位 Android `ui/screen/SettingsScreen.kt`：只保留本机可用的基础项；需要桌面数据的
-// 项（用量/能力面）如实提示「需要连接桌面端」，不做假数据。
+// 013-设置 —— 语言/外观真实持久化并即刻作用于页面主题类、导航栏配色与双语文案。
 const layout = require('../../utils/layout.js');
 const settings = require('../../utils/settings-store.js');
+const connection = require('../../utils/connection.js');
 
-// 开发者模式隐藏入口：品牌行连点 7 次（与 iOS/Android 同口径）
 const DEV_TAP_COUNT = 7;
 
 Page({
@@ -15,6 +10,10 @@ Page({
     statusBarHeight: 20,
     languageLabel: '',
     appearanceLabel: '',
+    themeClass: '',
+    copy: settings.copyFor('zh'),
+    connected: false,
+    remoteAddress: '',
     version: '1.0.0',
     showDeveloper: false,
   },
@@ -22,10 +21,34 @@ Page({
   onLoad(query) {
     this.acceptanceQuery = query || {};
     this.tapCount = 0;
+    this.setData({ statusBarHeight: layout.statusBarHeight() });
+    this.unsubscribeSettings = settings.subscribe(() => this.syncSettings());
+    this.syncSettings();
+  },
+
+  onShow() {
+    this.syncSettings();
+  },
+
+  onUnload() {
+    if (this.unsubscribeSettings) this.unsubscribeSettings();
+  },
+
+  syncSettings() {
+    const snap = settings.getSnapshot();
+    const state = connection.getState();
+    const connected = !!state;
+    const remoteAddress = state
+      ? (state.baseUrl || state.httpOrigin || (state.workspace && state.workspace.path) || state.deviceName || '')
+      : '';
+    settings.applyNavigationBarTheme();
     this.setData({
-      statusBarHeight: layout.statusBarHeight(),
-      languageLabel: settings.labelOf(settings.LANGUAGES, settings.language()),
-      appearanceLabel: settings.labelOf(settings.APPEARANCES, settings.appearance()),
+      languageLabel: settings.labelOf(settings.LANGUAGES, snap.language),
+      appearanceLabel: settings.labelOf(settings.APPEARANCES, snap.appearance),
+      themeClass: snap.themeClass,
+      copy: snap.copy,
+      connected: connected,
+      remoteAddress: remoteAddress || snap.copy.unconnected,
     });
   },
 
@@ -35,31 +58,37 @@ Page({
 
   onChooseLanguage() {
     wx.showActionSheet({
-      itemList: settings.LANGUAGES.map(function (item) { return item.label; }),
+      itemList: settings.LANGUAGES.map(function (item) {
+        return settings.labelOf(settings.LANGUAGES, item.key);
+      }),
       success: (res) => {
         const picked = settings.LANGUAGES[res.tapIndex];
         if (!picked) return;
         settings.setLanguage(picked.key);
-        this.setData({ languageLabel: picked.label });
       },
     });
   },
 
   onChooseAppearance() {
     wx.showActionSheet({
-      itemList: settings.APPEARANCES.map(function (item) { return item.label; }),
+      itemList: settings.APPEARANCES.map(function (item) {
+        return settings.labelOf(settings.APPEARANCES, item.key);
+      }),
       success: (res) => {
         const picked = settings.APPEARANCES[res.tapIndex];
         if (!picked) return;
         settings.setAppearance(picked.key);
-        this.setData({ appearanceLabel: picked.label });
       },
     });
   },
 
-  // 需要桌面数据的只读面：未接连接层时如实提示（不伪造数值）
   onOpenUsage() {
-    wx.showToast({ title: '需要连接桌面端', icon: 'none' });
+    const state = connection.getState();
+    const c = this.data.copy;
+    wx.showToast({
+      title: state ? c.connectedDesktop : c.needDesktop,
+      icon: 'none',
+    });
   },
 
   onOpenCapability(event) {
@@ -68,9 +97,10 @@ Page({
   },
 
   onOpenAbout() {
+    const c = this.data.copy;
     wx.showModal({
-      title: '朱批',
-      content: '版本 ' + this.data.version + '\nZCode 桌面端移动遥控台',
+      title: c.brandName,
+      content: c.version + ' ' + this.data.version + '\n' + c.brandMeta,
       showCancel: false,
     });
   },

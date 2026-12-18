@@ -573,6 +573,7 @@
     <string name="tree_search_hint">Search files</string>
     <string name="tree_title">Workspace files</string>
     <string name="tree_workspace">Workspace %1$s</string>
+    <string name="tree_workspace_unconnected">Not connected</string>
     <string name="wf_actor_default">Subagent</string>
     <string name="wf_actor_tasks">%1$d tasks</string>
     <string name="wf_artifact_load_failed">Failed to load artifact content · desktop did not respond</string>
@@ -778,9 +779,6 @@
     <string name="desktop_key_desktopChromiumHardwareAccelerationEnabled">Hardware acceleration</string>
     <string name="desktop_key_messageStreamShowReasoning">Show reasoning</string>
     <string name="desktop_key_messageStreamShowTodos">Show todo list</string>
-    <string name="desktop_key_toolGroupingExploreEnabled">Group explore tools</string>
-    <string name="desktop_key_toolGroupingTerminalEnabled">Group terminal commands</string>
-    <string name="desktop_key_toolGroupingChangesEnabled">Group file changes</string>
     <string name="desktop_key_zcodeInteractionBehavior">Approval response</string>
     <string name="desktop_key_askUserQuestionAutoResolutionEnabled">Auto-continue questions</string>
     <string name="desktop_key_modelIoFullRetentionEnabled">Retain full model I/O</string>

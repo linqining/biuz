@@ -19224,6 +19224,17 @@
         }
       }
     },
+    "选择 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose %@"
+          }
+        }
+      }
+    },
     "选择工作目录": {
       "localizations": {
         "en": {

@@ -1522,7 +1522,8 @@ fun ChatScreen(
             items(turnUnits, key = { it.key }) { turn ->
                 TurnSection(
                     turn = turn,
-                    expanded = turn.key in expandedTurns,
+                    // 搜索激活时强制展开回合，避免命中落在已折叠思考/工具步骤内时无法展示或跳转落空
+                    expanded = (turn.key in expandedTurns) || effectiveSearchQuery.isNotEmpty(),
                     onToggleWork = {
                         expandedTurns = if (turn.key in expandedTurns) {
                             expandedTurns - turn.key

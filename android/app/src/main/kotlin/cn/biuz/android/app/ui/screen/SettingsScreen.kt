@@ -788,9 +788,11 @@ private fun usageDetailText(usage: CodingPlanUsageInfo?): String {
             ((1 - percentRemaining) * 100).roundToInt(),
         )
     }
+    val primaryLabel = (usage.windows.firstOrNull { it.label == "5 小时" }
+        ?: usage.windows.firstOrNull())?.label
     for (window in usage.windows) {
-        // iOS `where window.level != "TIME_LIMIT"` 同构：5 小时主窗已在首段，避免重复
-        if (window.level == "TIME_LIMIT") continue
+        // 跳过已在首段呈现的 5 小时主窗，保留每周 / 工具调用 TIME_LIMIT / MCP 等次窗
+        if (window.label == primaryLabel) continue
         val percentUsed = window.percentUsed?.roundToInt() ?: continue
         parts += "${window.label} ${percentUsed}%"
     }

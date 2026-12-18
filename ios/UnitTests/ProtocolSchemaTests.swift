@@ -93,7 +93,7 @@ final class ProtocolSchemaTests: XCTestCase {
             .array([.string("")]), schema: schema).isValid)
     }
 
-    // MARK: 权威词表（上游 command.ts:296-320 逐字）
+    // MARK: 权威词表（上游 v4.2.0 command.ts:411-437 逐字）
 
     func testCASVocabularyMatchesUpstream() {
         let expectedCAS: Set<String> = [
@@ -106,11 +106,14 @@ final class ProtocolSchemaTests: XCTestCase {
         XCTAssertEqual(CommandSchemas.commandsRequiringBaseRevision.count, 14)
         let expectedRowTargeting: Set<String> = [
             "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-            "setAssistantFeedback",
+            "setAssistantFeedback", "setHighspeedMetrics",
         ]
         XCTAssertEqual(CommandSchemas.rowTargetingCommands, expectedRowTargeting)
+        // v4.2.0：setHighspeedMetrics 仅需 baseLogEpoch（行定位），不走 baseRevision CAS；其余 5 条仍属 CAS 子集
         XCTAssertTrue(
-            CommandSchemas.rowTargetingCommands.isSubset(of: CommandSchemas.commandsRequiringBaseRevision))
+            CommandSchemas.rowTargetingCommands
+                .subtracting(["setHighspeedMetrics"])
+                .isSubset(of: CommandSchemas.commandsRequiringBaseRevision))
     }
 
     func testRowTargetIsStrict() {

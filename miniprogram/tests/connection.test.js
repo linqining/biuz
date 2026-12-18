@@ -76,15 +76,15 @@ function desktopFrame(bytes) {
   const command = parsed.header[3];
   const socket = currentSocket;
   if (command === 'helloConversationV4') {
-    socket.deliver(rpc.writeFrame(rpc.concat(rpc.serialize([100, id]), rpc.serialize({
+    socket.deliver(rpc.buildResponseFrame(rpc.RESPONSE_PROMISE_SUCCESS, id, {
       protocolVersion: 3, connectionId: 'c1', clientMode: 'web-remote-replayable',
       deliveryProfile: 'interactive', capabilities: { workflowRunDeltas: true },
       auth: { userId: 'user-1' },
-    }))));
+    }));
   } else if (command === 'initializeConversationV4') {
-    socket.deliver(rpc.writeFrame(rpc.concat(rpc.serialize([100, id]), rpc.serialize({ ok: true }))));
+    socket.deliver(rpc.buildResponseFrame(rpc.RESPONSE_PROMISE_SUCCESS, id, { ok: true }));
   } else if (command === 'listTaskList') {
-    socket.deliver(rpc.writeFrame(rpc.concat(rpc.serialize([100, id]), rpc.serialize({
+    socket.deliver(rpc.buildResponseFrame(rpc.RESPONSE_PROMISE_SUCCESS, id, {
       items: [
         {
           sessionId: 'sess-1', title: '重构会话持久层', summary: '迁移调用方',
@@ -98,9 +98,9 @@ function desktopFrame(bytes) {
         null, // 坏行跳过
         { title: '缺 id' }, // 坏行跳过
       ],
-    }))));
+    }));
   } else {
-    socket.deliver(rpc.writeFrame(rpc.concat(rpc.serialize([100, id]), rpc.serialize({ ok: true }))));
+    socket.deliver(rpc.buildResponseFrame(rpc.RESPONSE_PROMISE_SUCCESS, id, { ok: true }));
   }
 }
 
@@ -157,6 +157,10 @@ test('connectDesktop：握手 → identity/source 注入 → refresh 拉真实�
       assert.strictEqual(first.unread, true, 'unreadCount>0→unread');
       assert.strictEqual(first.projectName, 'zcode-mobile', 'workspacePath 末段兜底');
       assert.strictEqual(first.status, 'running');
+      // LAN 直连必须初始化 commandFace（修复原 LAN commandFace.client === null 断裂）
+      assert.ok(connection._commandFaceForTest.client, 'LAN 应初始化 commandFace.client');
+      assert.strictEqual(connection._commandFaceForTest.workspacePath, '/Users/e2e/zcode-workspace');
+      assert.ok(/^zcode-mobile-[a-z0-9]{8}$/.test(connection._commandFaceForTest.clientId));
     });
   });
 });

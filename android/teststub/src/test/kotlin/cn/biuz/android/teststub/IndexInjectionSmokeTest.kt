@@ -72,17 +72,12 @@ class IndexInjectionSmokeTest {
                 setOf(realWs, ghostWs),
                 ghostRows.mapNotNull { it["workspacePath"]?.stringValue }.toSet(),
             )
-            // 毫秒时间戳越 Int32 → 线缆整值 double（客户端须走 double/Long 路径读取；
-            // intValue 对越界整值 double 返回饱和值 2147483647——32 位路径必丢数据，即
-            // M1 残留 deviations 摘要「毫秒时间戳一律走 double/Long 路径」的实证形态）
+            // 毫秒时间戳越 Int32 → 线缆整值 double（ML-1 修复后：64 位 longValue 无损读取，
+            // 32 位 intValue 对越界值返回 null，不再静默饱和为 Int.MAX_VALUE 2147483647）
             val realRow = ghostRows.first { it["workspacePath"]?.stringValue == realWs }
             assertEquals(updatedAt.toDouble(), realRow["updatedAt"]?.doubleValue)
-            val intPath = realRow["updatedAt"]?.intValue
-            assertNotNull(intPath)
-            assertTrue(
-                intPath.toLong() != updatedAt,
-                "32 位 intValue 路径读毫秒时间戳必丢真值（实测饱和值 $intPath）",
-            )
+            assertEquals(updatedAt, realRow["updatedAt"]?.longValue)
+            assertNull(realRow["updatedAt"]?.intValue, "越界 Int32 毫秒时间戳经 intValue 必须返回 null 防静默饱和")
             assertNull(realRow["lastActivityAt"], "bootstrap.tasks 行无 lastActivityAt（上游 zcodeTaskMetaSchema）")
             assertEquals("running", realRow["status"]?.stringValue)
 

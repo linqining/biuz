@@ -27,10 +27,11 @@ enum CommandSchemas {
         "switchCollaborationMode", "setFollowupMode", "pauseGoal", "resumeGoal",
     ]
 
-    /// row-target 类（另要求 baseLogEpoch；为本表的子集）【command.ts:309-320】
+    /// row-target 类（另要求 baseLogEpoch）【实证·上游仓 command.ts:430-437 ROW_TARGETING_COMMANDS】
+    /// 注：`setHighspeedMetrics` 为 row-target 但不在 `COMMANDS_REQUIRING_BASE_REVISION` 内。
     static let rowTargetingCommands: Set<String> = [
         "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-        "setAssistantFeedback",
+        "setAssistantFeedback", "setHighspeedMetrics",
     ]
 
     /// ACK 六态词表【command.ts:430-443】
@@ -38,10 +39,14 @@ enum CommandSchemas {
         "accepted", "rejected", "stale", "duplicate", "noop", "failed",
     ]
 
-    /// 服务端注入的可信字段（客户端构造携带即违规）
-    /// 【zcodeAgentConnectionScope.ts:94-105 withTrustedConnection】
+    /// 服务端/Host 注入的可信字段（客户端构造携带即违规）
+    /// 【实证·上游仓 zcodeAgentConnectionScope.ts:105-114 withTrustedConnection +
+    /// command.ts:173-184, 443-446】
     static let trustedFieldDenyList: Set<String> = [
-        "connectionId", "clientMode", "workflowRunDeltas",
+        "__zcodeTrustedV4Connection",
+        "connectionId", "clientMode", "deliveryProfile", "subscriberScope",
+        "workflowRunDeltas", "pluginDiscoveryUi", "historyFirst",
+        "inputOrigin", "automationId", "toolDisallowlist",
     ]
 
     /// 附件常量【core.ts:84-96 PROTOCOL_V4_LIMITS】
@@ -55,6 +60,7 @@ enum CommandSchemas {
         "sendText", "stop", "stopSubagent", "createSession", "createSelectionSideSession",
         "renameSession", "switchModelConfig",
         "switchCollaborationMode", "setFollowupMode", "setAssistantFeedback",
+        "setHighspeedMetrics",
         "editUserQuery", "resolveInteraction", "pauseGoal", "resumeGoal", "compact",
         "snoozeInteractionAutoResolution", "cancelBackgroundWork",
         "amendWorkflowRunSettings", "sendQueuedNow", "lockQueueItemEdit",
@@ -137,6 +143,19 @@ enum CommandSchemas {
                 "target": .required(rowTarget()),
                 // A-1 教训：值域 like|dislike（positive/negative 全拒）
                 "feedback": .requiredNullable(.enumeration("like", "dislike")),
+            ]))
+        case "setHighspeedMetrics":
+            // 【实证·上游仓 command.ts:264-274】
+            return .object(PObjectShape(fields: [
+                "target": .required(rowTarget()),
+                "regularTps": .required(.number),
+                "outputTokens": .required(.integer(min: 0, max: nil)),
+                "durationMs": .required(.number),
+                "highspeedTps": .required(.number),
+                "savedDurationMs": .required(.number),
+                "modelDurationMs": .optional(.number),
+                "toolDurationMs": .optional(.number),
+                "otherDurationMs": .optional(.number),
             ]))
         case "editUserQuery":
             return .object(PObjectShape(fields: [

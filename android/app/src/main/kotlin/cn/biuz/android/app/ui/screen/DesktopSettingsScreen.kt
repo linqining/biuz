@@ -246,62 +246,108 @@ fun DesktopSettingsScreen(
         }
     }
 
-    // 编辑弹层（string/number 项；int/double 校验可解析，其余按字符串下发）
+    // 编辑弹层：枚举型设置呈现离散选项（避免手敲被桌面 zod 拒收）；其余标量 string/number 走文本框
     editing?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text(stringResource(R.string.desktop_edit_title, keyDisplayNames[entry.key] ?: entry.key)) },
-            text = {
-                Column {
-                    Text(
-                        text = stringResource(
-                            R.string.desktop_edit_message,
-                            keyDisplayNames[entry.key] ?: entry.key,
-                            displayValueText(entry.value),
-                        ),
-                        fontSize = 12.sp,
-                        color = BiuZText2,
-                    )
-                    Spacer(Modifier.height(BiuZSpacing.sm))
-                    OutlinedTextField(
-                        value = editText,
-                        onValueChange = { editText = it },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (entry.value is JSONValue.Str) {
-                                KeyboardType.Text
-                            } else {
-                                KeyboardType.Decimal
-                            },
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("12-desktop-field-value"),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = editText.trim()
-                        editing = null
-                        // 空输入不提交不上屏错误（iOS 同口径：guard !text.isEmpty）
-                        if (trimmed.isEmpty()) return@TextButton
-                        val commit = commitEdit(entry, trimmed)
-                        if (commit != null) {
-                            pendingChange = commit
-                        } else {
-                            notice = commitInvalidMessage(keyDisplayNames[entry.key] ?: entry.key, entry, trimmed)
-                            noticeIsError = true
+        val enumOptions = desktopSettingEnumChoices(entry.key)
+        if (enumOptions != null) {
+            AlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text(stringResource(R.string.desktop_edit_title, keyDisplayNames[entry.key] ?: entry.key)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
+                        enumOptions.forEach { (choiceValue, choiceLabel) ->
+                            val isSelected = choiceValue == entry.value
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(BiuZRadius.small)
+                                    .clickable {
+                                        editing = null
+                                        if (choiceValue != entry.value) {
+                                            pendingChange = PendingChange(entry.key, choiceValue)
+                                        }
+                                    }
+                                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)
+                                    .testTag("12-desktop-enum-${entry.key}-$choiceLabel"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = choiceLabel,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) BiuZAccent else BiuZText,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isSelected) {
+                                    Text(text = "✓", fontSize = 13.sp, color = BiuZAccent)
+                                }
+                            }
                         }
-                    },
-                    modifier = Modifier.testTag("12-desktop-act-save"),
-                ) { Text(stringResource(R.string.desktop_act_update)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = null }) {
-                    Text(stringResource(R.string.desktop_act_cancel))
-                }
-            },
-        )
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { editing = null }) {
+                        Text(stringResource(R.string.desktop_act_cancel))
+                    }
+                },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text(stringResource(R.string.desktop_edit_title, keyDisplayNames[entry.key] ?: entry.key)) },
+                text = {
+                    Column {
+                        Text(
+                            text = stringResource(
+                                R.string.desktop_edit_message,
+                                keyDisplayNames[entry.key] ?: entry.key,
+                                displayValueText(entry.value),
+                            ),
+                            fontSize = 12.sp,
+                            color = BiuZText2,
+                        )
+                        Spacer(Modifier.height(BiuZSpacing.sm))
+                        OutlinedTextField(
+                            value = editText,
+                            onValueChange = { editText = it },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (entry.value is JSONValue.Str) {
+                                    KeyboardType.Text
+                                } else {
+                                    KeyboardType.Decimal
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("12-desktop-field-value"),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val trimmed = editText.trim()
+                            editing = null
+                            // 空输入不提交不上屏错误（iOS 同口径：guard !text.isEmpty）
+                            if (trimmed.isEmpty()) return@TextButton
+                            val commit = commitEdit(entry, trimmed)
+                            if (commit != null) {
+                                pendingChange = commit
+                            } else {
+                                notice = commitInvalidMessage(keyDisplayNames[entry.key] ?: entry.key, entry, trimmed)
+                                noticeIsError = true
+                            }
+                        },
+                        modifier = Modifier.testTag("12-desktop-act-save"),
+                    ) { Text(stringResource(R.string.desktop_act_update)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editing = null }) {
+                        Text(stringResource(R.string.desktop_act_cancel))
+                    }
+                },
+            )
+        }
     }
 
     // 修改确认弹层（硬要求：桌面配置写即时生效）。呈现期捕获 pc，先发后清（§5-15）。
@@ -381,16 +427,58 @@ private val keyNameRes: Map<String, Int> = mapOf(
     "memoryEnabled" to R.string.desktop_key_memoryEnabled,
     "proactiveSuggestionsEnabled" to R.string.desktop_key_proactiveSuggestionsEnabled,
     "dynamicWorkflowMode" to R.string.desktop_key_dynamicWorkflowMode,
-    // 工具分组
-    "toolGroupingExploreEnabled" to R.string.desktop_key_toolGroupingExploreEnabled,
-    "toolGroupingTerminalEnabled" to R.string.desktop_key_toolGroupingTerminalEnabled,
-    "toolGroupingChangesEnabled" to R.string.desktop_key_toolGroupingChangesEnabled,
     // 归档与套餐
     "taskAutoArchiveEnabled" to R.string.desktop_key_taskAutoArchiveEnabled,
     "taskAutoArchiveOlderThanDays" to R.string.desktop_key_taskAutoArchiveOlderThanDays,
     "providerFamilyDomain" to R.string.desktop_key_providerFamilyDomain,
     "providerFamilyConnectionSelections" to R.string.desktop_key_providerFamilyConnectionSelections,
 )
+
+/**
+ * 已知枚举型桌面设置候选值【实证·上游仓 validationAppSettings.ts + protocol.ts +
+ * app-runtime-preferences.ts + dynamic-workflow-feature.ts + settingsPageHelpers.tsx】。
+ */
+internal fun desktopSettingEnumChoices(key: String): List<Pair<JSONValue, String>>? {
+    val locales = listOf(
+        "zh-CN" to "中文简体",
+        "en-US" to "English",
+        "ja-JP" to "日本語",
+        "ko-KR" to "한국어",
+        "es-ES" to "Español",
+        "pt-BR" to "Português (BR)",
+        "ru-RU" to "Русский",
+        "id-ID" to "Bahasa Indonesia",
+        "hi-IN" to "हिन्दी",
+        "tr-TR" to "Türkçe",
+    )
+    return when (key) {
+        "zcodeInteractionBehavior" -> listOf(
+            JSONValue.Str("queue") to "排队等待确认",
+            JSONValue.Str("guide") to "逐条引导确认",
+        )
+        "toolSearchMode" -> listOf(
+            JSONValue.Str("auto") to "自动",
+            JSONValue.Str("local") to "本地",
+            JSONValue.Str("off") to "关闭",
+        )
+        "dynamicWorkflowMode" -> listOf(
+            JSONValue.Str("") to "跟随默认",
+            JSONValue.Str("disabled") to "关闭",
+            JSONValue.Str("onDemand") to "按需",
+            JSONValue.Str("alwaysOn") to "始终开启",
+        )
+        "providerFamilyDomain" -> listOf(
+            JSONValue.Str("") to "自动",
+            JSONValue.Str("zai") to "Z.ai（全球）",
+            JSONValue.Str("bigmodel") to "BigModel（中国）",
+        )
+        "locale" -> locales.map { (code, label) -> JSONValue.Str(code) to label }
+        "localePreference" -> listOf(JSONValue.Str("system") to "跟随系统") +
+            locales.map { (code, label) -> JSONValue.Str(code) to label }
+        "taskAutoArchiveOlderThanDays" -> listOf(3, 7, 14, 30).map { d -> JSONValue.Int(d) to "$d 天" }
+        else -> null
+    }
+}
 
 /** 行渲染（boolean→toggle；string/number→可点编辑；readonly→无箭头）。 */
 @Composable

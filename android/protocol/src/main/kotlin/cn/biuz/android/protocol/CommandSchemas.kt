@@ -35,12 +35,12 @@ object CommandSchemas {
     )
 
     /**
-     * row-target 类（另要求 baseLogEpoch；为本表的子集）
-     * 【command.ts:314-320 ROW_TARGETING_COMMANDS，2026-10-09 克隆件核实；iOS 原文注 :309-320】
+     * row-target 类（另要求 baseLogEpoch）【实证·上游仓 command.ts:430-437 ROW_TARGETING_COMMANDS】
+     * 注：`setHighspeedMetrics` 为 row-target 但不在 `COMMANDS_REQUIRING_BASE_REVISION` 内。
      */
     val rowTargetingCommands: Set<String> = setOf(
         "applyFileRewind", "forkAssistant", "editUserQuery", "retryTurn",
-        "setAssistantFeedback",
+        "setAssistantFeedback", "setHighspeedMetrics",
     )
 
     /** ACK 六态词表【command.ts:430-443】 */
@@ -49,11 +49,15 @@ object CommandSchemas {
     )
 
     /**
-     * 服务端注入的可信字段（客户端构造携带即违规）
-     * 【zcodeAgentConnectionScope.ts:94-105 withTrustedConnection】
+     * 服务端/Host 注入的可信字段（客户端构造携带即违规）
+     * 【实证·上游仓 zcodeAgentConnectionScope.ts:105-114 withTrustedConnection +
+     * command.ts:173-184, 443-446】
      */
     val trustedFieldDenyList: Set<String> = setOf(
-        "connectionId", "clientMode", "workflowRunDeltas",
+        "__zcodeTrustedV4Connection",
+        "connectionId", "clientMode", "deliveryProfile", "subscriberScope",
+        "workflowRunDeltas", "pluginDiscoveryUi", "historyFirst",
+        "inputOrigin", "automationId", "toolDisallowlist",
     )
 
     /** 附件常量【core.ts:84-96 PROTOCOL_V4_LIMITS】 */
@@ -69,6 +73,7 @@ object CommandSchemas {
         "sendText", "stop", "stopSubagent", "createSession", "createSelectionSideSession",
         "renameSession", "switchModelConfig",
         "switchCollaborationMode", "setFollowupMode", "setAssistantFeedback",
+        "setHighspeedMetrics",
         "editUserQuery", "resolveInteraction", "pauseGoal", "resumeGoal", "compact",
         "snoozeInteractionAutoResolution", "cancelBackgroundWork",
         "amendWorkflowRunSettings", "sendQueuedNow", "lockQueueItemEdit",
@@ -189,6 +194,23 @@ object CommandSchemas {
                             "target" to PField.required(rowTarget()),
                             // A-1 教训：值域 like|dislike（positive/negative 全拒）
                             "feedback" to PField.requiredNullable(PSchema.enumeration("like", "dislike")),
+                        ),
+                    ),
+                )
+            "setHighspeedMetrics" ->
+                // 【实证·上游仓 command.ts:264-274】
+                PSchema.Obj(
+                    PObjectShape(
+                        fields = mapOf(
+                            "target" to PField.required(rowTarget()),
+                            "regularTps" to PField.required(PSchema.Num),
+                            "outputTokens" to PField.required(PSchema.Integer(min = 0, max = null)),
+                            "durationMs" to PField.required(PSchema.Num),
+                            "highspeedTps" to PField.required(PSchema.Num),
+                            "savedDurationMs" to PField.required(PSchema.Num),
+                            "modelDurationMs" to PField.optional(PSchema.Num),
+                            "toolDurationMs" to PField.optional(PSchema.Num),
+                            "otherDurationMs" to PField.optional(PSchema.Num),
                         ),
                     ),
                 )

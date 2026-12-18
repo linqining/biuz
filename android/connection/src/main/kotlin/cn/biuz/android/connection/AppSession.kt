@@ -27,8 +27,7 @@ package cn.biuz.android.connection
 //   logout/autoConnectAfterLogin 登录直达）：Android 无 OAuth 模型与凭据存储，登录 UI
 //   未开工（协议面不受影响——连接层凭据只走 ServerConfig.token/relay.passHash）；
 // - usage-stats 投影在本类自有承载（iOS AppSession usageStatsCall 同位直译）：
-//   :store 的 RemoteUsageStatsStore 是同面提取孪生件（自测用），UI 数据源恒为本类
-//   codingPlanUsage/entitlements/useCodingPlanResetCard——不重复装配零消费实例；
+//   codingPlanUsage/entitlements/useCodingPlanResetCard，UI 数据源恒为本类
 // - iOS P1 重连缓存迁移（exportCaches/adoptCaches）：Android RemoteConversationStore
 //   未移植该对方法，重连即重建行缓存（同批 iOS Task { adoptCaches } 面如实挂账）。
 
@@ -51,6 +50,7 @@ import cn.biuz.android.store.RemoteFileStore
 import cn.biuz.android.store.RemoteSessionsIndexStore
 import cn.biuz.android.store.RemoteTaskStore
 import cn.biuz.android.store.StoreWorkspaceInfo
+import cn.biuz.android.store.WorkflowMirrorStore
 import cn.biuz.android.store.TaskStore
 import java.net.HttpURLConnection
 import java.net.URL
@@ -296,6 +296,11 @@ class AppSession(
      * 测试注入内存实现）。与连接凭据（ServerRegistry）是两套独立存储。
      */
     oauthPersistence: OAuthCredentialPersistence = InMemoryOAuthCredentialPersistence(),
+    /**
+     * 工作流状态镜像持久化后端（iOS `wf.runs.mirror.<id>` UserDefaults 对应物；
+     * :app 注入 SharedPreferences 实现，确保冷启动快照未到前仍可水合工作流卡片）。
+     */
+    private val workflowMirrorStore: WorkflowMirrorStore? = null,
 ) {
 
     // MARK: 连接五态（iOS enum Mode 直译；Swift Equatable → Kotlin data class 值相等）
@@ -1338,57 +1343,7 @@ class AppSession(
             if (diagModeEnabled) {
                 diag("diag.usage.snapshot", snapshotDict.toString())
             }
-            val limits = snapshotDict["quota"]?.objectValue?.get("limits")?.arrayValue ?: emptyList()
-
-            fun findLimit(type: String, unit: Int, number: Int? = null): Map<String, JSONValue>? {
-                for (limit in limits) {
-                    val d = limit.objectValue ?: continue
-                    val limitType = d["type"]?.stringValue ?: continue
-                    if (!isSameCodingPlanLimitCategory(limitType, type)) continue
-                    if (d["unit"]?.intValue != unit) continue
-                    if (number != null && d["number"]?.intValue != number) continue
-                    return d
-                }
-                return null
-            }
-
-            fun remainingPercent(d: Map<String, JSONValue>?): Double? =
-                codingPlanRemainingPercent(d)
-
-            fun makeWindow(label: String, d: Map<String, JSONValue>?): CodingPlanQuotaWindow? {
-                if (d == null) return null
-                var window = CodingPlanQuotaWindow(
-                    level = d["type"]?.stringValue ?: "window",
-                    label = label,
-                    used = d["currentValue"].countValue(),
-                    limit = d["usage"].countValue(),
-                    unit = if (d["currentValue"] != null) "条" else null,
-                    percentUsed = null,
-                    resetsAtText = null,
-                )
-                val remaining = remainingPercent(d)
-                if (remaining != null) {
-                    // struct: percentRemaining = 1 - percentUsed/100（iOS :815 同式）
-                    window = window.copy(percentUsed = 100 - remaining)
-                }
-                val nextReset = d["nextResetTime"].millisValue()
-                if (nextReset != null && nextReset > 0) {
-                    window = window.copy(resetsAtText = shortFormat(nextReset))
-                }
-                return window
-            }
-
-            val windows = ArrayList<CodingPlanQuotaWindow>()
-            makeWindow("5 小时", findLimit("TOKENS_LIMIT", unit = 3, number = 5))?.let { windows.add(it) }
-            makeWindow("每周", findLimit("TOKENS_LIMIT", unit = 6))?.let { windows.add(it) }
-            makeWindow("工具调用", findLimit("TIME_LIMIT", unit = 5, number = 1))?.let { windows.add(it) }
-            // 未识别条目回退 generic 行（web：slice(0,3)，label「额度」）
-            if (windows.isEmpty()) {
-                for (d in limits.take(3).mapNotNull { it.objectValue }) {
-                    val type = d["type"]?.stringValue ?: ""
-                    makeWindow(if (type.isEmpty()) "额度" else type, d)?.let { windows.add(it) }
-                }
-            }
+            val windows = parseQuotaWindows(snapshotDict["quota"])
             usage = usage.copy(windows = windows)
             // ZCode MCP 窗口不在此读（§11.2：mcpQuota 只在 entitlement 快照；合并见
             // mergeMcpQuotaWindow）。套餐档位（quota.level："max" 等）记入 unitText 供卡片角标
@@ -1419,31 +1374,7 @@ class AppSession(
             if (diagModeEnabled) {
                 diag("diag.usage.reset", resetDict.toString().take(1200))
             }
-            // 重置卡全量解析：5h/周两组可用卡 + 最早过期 + 最近使用历史
-            var cards = CodingPlanResetCards()
-            val fiveHour = resetDict["availableFiveHourResets"]?.arrayValue ?: emptyList()
-            val week = resetDict["availableWeekResets"]?.arrayValue ?: emptyList()
-            cards = cards.copy(fiveHourCount = fiveHour.size, weekCount = week.size)
-            // 过期时间按组分开展示（5h 卡只重置 5h 窗、周卡只重置周窗，语义不同——
-            // 用户裁决：不能合并取最早）
-            fun earliestText(group: List<JSONValue>): String? =
-                group.mapNotNull { it.objectValue?.get("expireAt").millisValue() }
-                    .filter { it > 0 }
-                    .minOrNull()
-                    ?.let { shortFormat(it) }
-            cards = cards.copy(
-                fiveHourEarliestText = earliestText(fiveHour),
-                weekEarliestText = earliestText(week),
-            )
-            val lastFiveHourUsed = resetDict["latestFiveHourResetHistory"]?.objectValue?.get("usedAt").millisValue()
-            if (lastFiveHourUsed != null && lastFiveHourUsed > 0) {
-                cards = cards.copy(lastFiveHourUsedText = shortFormat(lastFiveHourUsed))
-            }
-            val lastWeekUsed = resetDict["latestWeekResetHistory"]?.objectValue?.get("usedAt").millisValue()
-            if (lastWeekUsed != null && lastWeekUsed > 0) {
-                cards = cards.copy(lastWeekUsedText = shortFormat(lastWeekUsed))
-            }
-            usage = usage.copy(resetCards = cards)
+            usage = usage.copy(resetCards = parseResetStatus(resetDict))
             // 注意：usage.resetsAtText 保留额度窗口自身 nextResetTime（自动重置时间）；
             // 重置卡的 expireAt 是「卡过期时间」，语义不同——不能覆写（曾致用户卡显示
             // 卡过期日当额度重置日，数据对不上）
@@ -1489,42 +1420,7 @@ class AppSession(
         if (diagModeEnabled) {
             diag("diag.usage.entitlement", dict.toString().take(2000))
         }
-        var info = CodingPlanEntitlementInfo()
-        info = info.copy(unavailableReason = dict["unavailableReason"]?.stringValue)
-        info = info.copy(noPlan = info.unavailableReason == "no_plan")
-        // authenticated 显式为 false 时无订阅可言（web $Fe 同构过滤）；键缺席视为已认证
-        val authenticated = dict["authenticated"]?.boolValue ?: true
-        val details = if (authenticated) {
-            dict["subscription"]?.objectValue?.get("details")?.arrayValue ?: emptyList()
-        } else {
-            emptyList()
-        }
-        // 权益条目 = subscription.details[]（web $Fe：过期条目按 expireTime 过滤；
-        // 名称取 productName，缺席回落 productId）
-        val entitlements = details.mapNotNull { item ->
-            val d = item.objectValue ?: return@mapNotNull null
-            val name = d["productName"]?.stringValue ?: d["productId"]?.stringValue
-            if (name.isNullOrEmpty() || entitlementEntryExpired(d["expireTime"])) return@mapNotNull null
-            val detail = entitlementEntryDate(d["expireTime"])?.let { "${shortFormat(it.time)} 前有效" }
-            CodingPlanEntitlement(name = name, value = null, detail = detail)
-        }
-        // 档位（web IAt 同构）：quota.level 优先，回落首个条目名
-        info = info.copy(
-            tier = dict["quota"]?.objectValue?.get("level")?.stringValue ?: entitlements.firstOrNull()?.name,
-            entitlements = entitlements,
-        )
-        // 顶层 remaining（web 仅做在场判定；单位语义未取证，原样透出不加解释）
-        val remaining = dict["remaining"]
-        if (remaining != null && !remaining.isNull) {
-            info = info.copy(
-                remainingText = remaining.stringValue
-                    ?: (remaining as? JSONValue.Int)?.value?.toString()
-                    ?: remaining.doubleValue?.let { "%g".format(it) },
-            )
-        }
-        // mcpQuota 原始形态透出（§11.2：usage 窗口合并阶段消费）
-        info = info.copy(mcpQuotaAggregate = dict["mcpQuota"]?.objectValue?.get("aggregate"))
-        return info
+        return parseEntitlementSnapshot(result.jsonValue)
     }
 
     /**
@@ -1648,6 +1544,7 @@ class AppSession(
             backgroundDispatcher = backgroundDispatcher,
         )
         conversationStore.diagListener = { key, value -> diagListener?.invoke(key, value) }
+        conversationStore.workflowMirrorStore = workflowMirrorStore
         // 多 workspace：连接期 workspace-list-response 采集的桌面全部工作区回写
         // （聚合任务列表 + membership scope 枚举 + identity 反查；iOS setAllWorkspaces :441-443）
         conversationStore.allWorkspaces = connection.serverInfo?.workspaces?.map { it.toStoreWorkspace() }
@@ -1917,6 +1814,122 @@ class AppSession(
             val pct = dict?.get("percentage")?.doubleValue ?: return null
             if (!pct.isFinite()) return null
             return (100.0 - pct).coerceIn(0.0, 100.0)
+        }
+
+        /** 解析 quota.limits[] → 规范序三窗口（5 小时 / 每周 / 工具调用，未命中兜底 generic ≤3）。 */
+        fun parseQuotaWindows(quota: JSONValue?): List<CodingPlanQuotaWindow> {
+            val limits = quota?.objectValue?.get("limits")?.arrayValue ?: return emptyList()
+            fun findLimit(type: String, unit: Int, number: Int? = null): Map<String, JSONValue>? {
+                for (limit in limits) {
+                    val d = limit.objectValue ?: continue
+                    val limitType = d["type"]?.stringValue ?: continue
+                    if (!isSameCodingPlanLimitCategory(limitType, type)) continue
+                    if (d["unit"]?.intValue != unit) continue
+                    if (number != null && d["number"]?.intValue != number) continue
+                    return d
+                }
+                return null
+            }
+            fun makeWindow(label: String, d: Map<String, JSONValue>?): CodingPlanQuotaWindow? {
+                if (d == null) return null
+                var window = CodingPlanQuotaWindow(
+                    level = d["type"]?.stringValue ?: "window",
+                    label = label,
+                    used = d["currentValue"].countValue(),
+                    limit = d["usage"].countValue(),
+                    unit = if (d["currentValue"] != null) "条" else null,
+                    percentUsed = null,
+                    resetsAtText = null,
+                )
+                val remaining = codingPlanRemainingPercent(d)
+                if (remaining != null) {
+                    window = window.copy(percentUsed = 100.0 - remaining)
+                }
+                val nextReset = d["nextResetTime"].millisValue()
+                if (nextReset != null && nextReset > 0) {
+                    window = window.copy(resetsAtText = shortFormat(nextReset))
+                }
+                return window
+            }
+            val windows = ArrayList<CodingPlanQuotaWindow>()
+            makeWindow("5 小时", findLimit("TOKENS_LIMIT", unit = 3, number = 5))?.let { windows.add(it) }
+            makeWindow("每周", findLimit("TOKENS_LIMIT", unit = 6))?.let { windows.add(it) }
+            makeWindow("工具调用", findLimit("TIME_LIMIT", unit = 5, number = 1))?.let { windows.add(it) }
+            if (windows.isEmpty()) {
+                for (d in limits.take(3).mapNotNull { it.objectValue }) {
+                    val type = d["type"]?.stringValue ?: ""
+                    makeWindow(if (type.isEmpty()) "额度" else type, d)?.let { windows.add(it) }
+                }
+            }
+            return windows
+        }
+
+        /** 解析 getCodingPlanResetStatus 回执 → 5h/周两组重置卡（分组不合并）。 */
+        fun parseResetStatus(resetDict: Map<String, JSONValue>): CodingPlanResetCards {
+            var cards = CodingPlanResetCards()
+            val fiveHour = resetDict["availableFiveHourResets"]?.arrayValue ?: emptyList()
+            val week = resetDict["availableWeekResets"]?.arrayValue ?: emptyList()
+            cards = cards.copy(fiveHourCount = fiveHour.size, weekCount = week.size)
+            fun earliestText(group: List<JSONValue>): String? =
+                group.mapNotNull { it.objectValue?.get("expireAt").millisValue() }
+                    .filter { it > 0 }
+                    .minOrNull()
+                    ?.let { shortFormat(it) }
+            cards = cards.copy(
+                fiveHourEarliestText = earliestText(fiveHour),
+                weekEarliestText = earliestText(week),
+            )
+            val lastFiveHourUsed = resetDict["latestFiveHourResetHistory"]?.objectValue?.get("usedAt").millisValue()
+            if (lastFiveHourUsed != null && lastFiveHourUsed > 0) {
+                cards = cards.copy(lastFiveHourUsedText = shortFormat(lastFiveHourUsed))
+            }
+            val lastWeekUsed = resetDict["latestWeekResetHistory"]?.objectValue?.get("usedAt").millisValue()
+            if (lastWeekUsed != null && lastWeekUsed > 0) {
+                cards = cards.copy(lastWeekUsedText = shortFormat(lastWeekUsed))
+            }
+            return cards
+        }
+
+        /** 解析 getEntitlementSnapshot 回执（B-5：档位=quota.level、条目=subscription.details[]）。 */
+        fun parseEntitlementSnapshot(json: JSONValue?, nowMs: Long = System.currentTimeMillis()): CodingPlanEntitlementInfo {
+            val dict = json?.objectValue ?: return CodingPlanEntitlementInfo()
+            fun entryDate(value: JSONValue?): Date? {
+                value.millisValue()?.let { ms -> if (ms > 0) return Date(ms) }
+                val text = value?.stringValue ?: return null
+                val epochMs = parseIsoEpochMs(text) ?: return null
+                return Date(epochMs)
+            }
+            var info = CodingPlanEntitlementInfo()
+            info = info.copy(unavailableReason = dict["unavailableReason"]?.stringValue)
+            info = info.copy(noPlan = info.unavailableReason == "no_plan")
+            val authenticated = dict["authenticated"]?.boolValue ?: true
+            val details = if (authenticated) {
+                dict["subscription"]?.objectValue?.get("details")?.arrayValue ?: emptyList()
+            } else {
+                emptyList()
+            }
+            val entitlements = details.mapNotNull { item ->
+                val d = item.objectValue ?: return@mapNotNull null
+                val name = d["productName"]?.stringValue ?: d["productId"]?.stringValue
+                val exp = entryDate(d["expireTime"])
+                if (name.isNullOrEmpty() || (exp != null && exp.time <= nowMs)) return@mapNotNull null
+                val detail = exp?.let { "${shortFormat(it.time)} 前有效" }
+                CodingPlanEntitlement(name = name, value = null, detail = detail)
+            }
+            info = info.copy(
+                tier = dict["quota"]?.objectValue?.get("level")?.stringValue ?: entitlements.firstOrNull()?.name,
+                entitlements = entitlements,
+            )
+            val remaining = dict["remaining"]
+            if (remaining != null && !remaining.isNull) {
+                info = info.copy(
+                    remainingText = remaining.stringValue
+                        ?: (remaining as? JSONValue.Int)?.value?.toString()
+                        ?: remaining.doubleValue?.let { "%g".format(it) },
+                )
+            }
+            info = info.copy(mcpQuotaAggregate = dict["mcpQuota"]?.objectValue?.get("aggregate"))
+            return info
         }
 
         /** 重置卡 resetType 词表（web 端 FIVE_HOUR|WEEK；iOS :1035-1038 直译）。 */

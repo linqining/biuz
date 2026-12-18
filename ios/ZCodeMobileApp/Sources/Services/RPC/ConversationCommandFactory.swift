@@ -103,11 +103,13 @@ enum ConversationCommandFactory {
         }
         warnings += envelopeCheck.warnings
 
-        // ④ CAS 门（官方 commandFactory「构造时即抛」+ 上游 parseCommandEnvelope
-        // command.ts:340-367 第三步的本地前移）：词表内命令缺水位 = 构造失败，
-        // 不空耗注定被拒的写（也不静默发出无 revision 的 CAS 命令）
-        let isCAS = CommandSchemas.commandsRequiringBaseRevision.contains(request.type)
-        if isCAS, request.casRevision == nil {
+        // ④ CAS / row-target 门（官方 commandFactory「构造时即抛」+ 上游 parseCommandEnvelope
+        // command.ts:469-484 第三步的本地前移）：CAS 词表（需 baseRevision）或 rowTargeting
+        // 词表（需 baseLogEpoch，含 v4.2.0 setHighspeedMetrics）缺水位 = 构造失败，
+        // 不空耗注定被拒的写（也不静默发出无水位的命令）
+        let requiresWatermark = CommandSchemas.commandsRequiringBaseRevision.contains(request.type)
+            || CommandSchemas.rowTargetingCommands.contains(request.type)
+        if requiresWatermark, request.casRevision == nil {
             return .failure(Rejection(
                 reasonCode: "client.casRevisionUnavailable",
                 message: String(localized: "会话状态 revision 未就绪（快照未到达），命令未发出")))

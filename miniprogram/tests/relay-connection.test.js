@@ -1,8 +1,9 @@
 // 中继 V2 全链对拍（node miniprogram/tests/relay-connection.test.js）——
-// connectRelayDesktop（token → ws2 → auth_init 文本 → auth_ack paired →
-// rpc 数据源点亮 + 设备目录接中继目录）。
+// connectRelayDesktop：token → ws2 → auth_init → matched → bootstrap → bridge-open →
+// rpc-frame + [200] Initialize + v4 握手 → sessions 点亮 + 设备目录含 onlineConnections。
 const assert = require('assert');
 const rpc = require('../utils/rpc-serialization.js');
+const relay = require('../utils/relay-v2.js');
 
 let passed = 0;
 let failed = 0;
@@ -10,14 +11,100 @@ const cases = [];
 
 function test(name, fn) { cases.push([name, fn]); }
 
-function fakeSocketFactory(desktop) {
+function makeRelayDesktopFactory() {
   const sockets = [];
+  let bridgeId = '';
+  let serverMsgSeq = 1;
+  let serverPhysSeq = 1;
+  const assembler = relay.createFrameAssembler();
+
+  function sendData(socket, payload) {
+    socket.deliver(JSON.stringify({ type: 'data', payload: payload, server_ts: Math.floor(Date.now() / 1000) }));
+  }
+  function sendRpc(socket, rawPayload) {
+    const id = { bridgeSessionId: bridgeId, bridgeGeneration: 1, recoveryId: 'rec-c1' };
+    const frames = relay.encodeRpcFrames(rawPayload, id, serverPhysSeq, serverMsgSeq);
+    serverMsgSeq += 1;
+    serverPhysSeq += frames.length;
+    frames.forEach(function (f) { sendData(socket, f); });
+  }
+
   const factory = function (params) {
     const socket = {
       url: params.url, sent: [], messageCbs: [], closeCbs: [],
       send: function (payload) {
         socket.sent.push(payload);
-        if (desktop.handle) desktop.handle(payload);
+        const msg = JSON.parse(payload);
+        if (msg.type === 'auth_init') {
+          socket.deliver(JSON.stringify({ type: 'auth_ack', pair_status: 'matched' }));
+          return;
+        }
+        if (msg.type === 'data' && msg.payload) {
+          const p = msg.payload;
+          if (p.zcode_type === 'bootstrap-request') {
+            sendData(socket, {
+              zcode_type: 'bootstrap-response',
+              requestId: p.requestId,
+              result: {
+                desktopAppVersion: '4.2.0',
+                initialViewState: { activeWorkspaceKey: 'ws-main' },
+                tasks: [],
+              },
+            });
+          } else if (p.zcode_type === 'workspace-list-request') {
+            sendData(socket, {
+              zcode_type: 'workspace-list-response',
+              requestId: p.requestId,
+              result: {
+                activeWorkspaceKey: 'ws-main',
+                workspaces: [{ workspaceKey: 'ws-main', path: '/Users/dev/project', workspaceIdentity: 'ws-id-main' }],
+              },
+            });
+          } else if (p.zcode_type === 'workspace-bridge-open') {
+            bridgeId = p.bridgeSessionId;
+            sendData(socket, {
+              zcode_type: 'workspace-bridge-ready',
+              requestId: p.requestId,
+              bridge: {
+                bridgeSessionId: bridgeId,
+                bridgeGeneration: 1,
+                recoveryId: 'rec-c1',
+                workspaceKey: 'ws-main',
+                workspacePath: '/Users/dev/project',
+                workspaceIdentity: 'ws-id-main',
+              },
+            });
+            sendRpc(socket, rpc.buildResponsePayload(rpc.RESPONSE_INITIALIZE));
+          } else if (p.zcode_type === 'rpc-frame') {
+            const frag = relay.decodeRpcFrame(p);
+            const acc = assembler.accept(frag);
+            if (acc.kind === 'completed') {
+              sendData(socket, relay.makeRpcFrameAck(
+                { bridgeSessionId: bridgeId, bridgeGeneration: 1, recoveryId: 'rec-c1' },
+                acc.messageSeq,
+              ));
+              const parsed = rpc.parseFramePayload(acc.data);
+              if (parsed && parsed.header[0] === rpc.REQUEST_PROMISE) {
+                const reqId = parsed.header[1];
+                const command = parsed.header[3];
+                if (command === 'helloConversationV4') {
+                  sendRpc(socket, rpc.buildResponsePayload(rpc.RESPONSE_PROMISE_SUCCESS, reqId, {
+                    protocolVersion: 3, connectionId: 'c-1', clientMode: 'web-remote-replayable',
+                    capabilities: { workflowRunDeltas: true }, auth: { userId: 'u-1' },
+                  }));
+                } else if (command === 'initializeConversationV4') {
+                  sendRpc(socket, rpc.buildResponsePayload(rpc.RESPONSE_PROMISE_SUCCESS, reqId, { ok: true }));
+                } else if (command === 'listTaskList') {
+                  sendRpc(socket, rpc.buildResponsePayload(rpc.RESPONSE_PROMISE_SUCCESS, reqId, {
+                    items: [{ sessionId: 'relay-s1', title: '中继会话', updatedAt: 5 }],
+                  }));
+                } else {
+                  sendRpc(socket, rpc.buildResponsePayload(rpc.RESPONSE_PROMISE_SUCCESS, reqId, { ok: true }));
+                }
+              }
+            }
+          }
+        }
       },
       onMessage: function (cb) { socket.messageCbs.push(cb); },
       onClose: function (cb) { socket.closeCbs.push(cb); },
@@ -25,56 +112,18 @@ function fakeSocketFactory(desktop) {
       deliver: function (payload) { socket.messageCbs.forEach(function (cb) { cb(payload); }); },
     };
     sockets.push(socket);
-    desktop.socket = socket;
     return socket;
   };
   factory.sockets = sockets;
   return factory;
 }
 
-/** 中继桌面替身：文本 auth_init → auth_ack paired；二进制 rpc → 回执。 */
-function makeDesktopHandler(desktop) {
-  return function (payload) {
-    if (typeof payload === 'string') {
-      const init = JSON.parse(payload);
-      assert.strictEqual(init.type, 'auth_init');
-      assert.strictEqual(init.role, undefined, 'V2 auth_init 不带 role');
-      assert.ok(Number.isInteger(init.client_ts), 'client_ts 整数秒');
-      desktop.socket.deliver(JSON.stringify({
-        type: 'auth_ack', pair_status: 'paired', desktop_version: '3.17.2',
-      }));
-      return;
-    }
-    const frame = rpc.readFrame(payload);
-    if (!frame) return;
-    const parsed = rpc.parseFramePayload(frame.payload);
-    if (!parsed || parsed.header[0] !== 100) return;
-    const id = parsed.header[1];
-    const command = parsed.header[3];
-    if (command === 'listTaskList') {
-      desktop.socket.deliver(rpc.writeFrame(rpc.concat(
-        rpc.serialize([100, id]),
-        rpc.serialize({ items: [{ sessionId: 'relay-s1', title: '中继会话', updatedAt: 5 }] }),
-      )));
-    } else {
-      desktop.socket.deliver(rpc.writeFrame(rpc.concat(
-        rpc.serialize([100, id]), rpc.serialize({ ok: true }))));
-    }
-  };
-}
-
-function fakeHttpPost(deviceCatalogRows) {
+function fakeHttpPost() {
   const calls = [];
   const fn = function (url, jwt, bodyObj) {
     calls.push({ url: url, jwt: jwt, bodyObj: bodyObj });
     if (url.indexOf('/api/v1/remote/token') >= 0) {
       return Promise.resolve({ status: 200, body: { code: 0, data: { token: 'one-time' } } });
-    }
-    if (url.indexOf('/api/v1/remote/device') >= 0) {
-      return Promise.resolve({ status: 200, body: { code: 0, data: [
-        { device_sid: 't_relay', device_mid: 'm_relay', online: true,
-          meta: { name: 'MacBook Pro', platform: 'darwin' } },
-      ].concat(deviceCatalogRows || []) } });
     }
     return Promise.resolve({ status: 404, body: {} });
   };
@@ -82,48 +131,84 @@ function fakeHttpPost(deviceCatalogRows) {
   return fn;
 }
 
-test('connectRelayDesktop：token→ws2→auth_init→paired→sessions 点亮+设备目录', function* () {
-  const desktopOptions = { desktop: {} };
-  const factory = fakeSocketFactory(desktopOptions);
-  desktopOptions.handle = makeDesktopHandler(desktopOptions);
+function fakeHttpGetJson() {
+  return function (url) {
+    if (url.indexOf('/api/v1/remote/device') >= 0) {
+      return Promise.resolve({
+        status: 200,
+        body: {
+          code: 0,
+          data: [
+            {
+              device_sid: 't_relay_1',
+              device_mid: 'm_relay',
+              online: true,
+              meta: { name: 'MacBook Pro', platform: 'darwin', version: '4.2.0' },
+            },
+          ],
+        },
+      });
+    }
+    return Promise.resolve({ status: 404, body: {} });
+  };
+}
+
+const connection_module = require('../utils/connection.js');
+
+test('connectRelayDesktop：完整 Relay V2 建连 → sessions 点亮 + 设备目录含 onlineConnections', function () {
+  const factory = makeRelayDesktopFactory();
   const httpPost = fakeHttpPost();
-  const httpGet = function () { return Promise.resolve({ status: 200, body: {} }); };
-  yield connection_module.connectRelayDesktop({
+  const httpGetJson = fakeHttpGetJson();
+  return connection_module.connectRelayDesktop({
     relayLink: 'https://zcode.z.ai/remote/v4?sid=t_ABC&mid=m_456',
     jwt: 'jwt-relay',
+    persist: false,
+    heartbeatIntervalMs: 0,
     socketFactory: factory,
     httpPost: httpPost,
-    httpGet: httpGet,
+    httpGetJson: httpGetJson,
+  }).then(function (active) {
+    assert.strictEqual(httpPost.calls.length, 1);
+    assert.strictEqual(httpPost.calls[0].jwt, 'jwt-relay');
+    assert.ok(/^zcode-mobile-[a-z0-9]{8}$/.test(active.clientId), '真实 clientId');
+    assert.strictEqual(active.workspace.path, '/Users/dev/project', '真实 workspace.path（不再是 deviceMid）');
+    assert.strictEqual(active.workspace.workspaceIdentity, 'ws-id-main');
+    const store = require('../utils/store.js');
+    const devicesStore = require('../utils/devices-store.js');
+    return new Promise(function (resolve) {
+      const deadline = Date.now() + 2000;
+      (function poll() {
+        const s = store.getState();
+        if (s.status === 'connected' || Date.now() >= deadline) { resolve(s); return; }
+        setTimeout(poll, 30);
+      })();
+    }).then(function (s) {
+      assert.strictEqual(s.status, 'connected');
+      assert.strictEqual(s.rows.length, 1);
+      assert.strictEqual(s.rows[0].id, 'relay-s1');
+      // 设备目录必须带 onlineConnections 供 device-model 与 devices.js 显示在线并可点
+      return new Promise(function (resolve) {
+        const unsub = devicesStore.subscribe(function (ds) {
+          if (ds.status === 'connected') { unsub(); resolve(ds); }
+        });
+        devicesStore.refresh();
+      });
+    }).then(function (ds) {
+      assert.strictEqual(ds.devices.length, 1);
+      assert.strictEqual(ds.devices[0].online, true);
+      assert.strictEqual(ds.devices[0].onlineConnections.length, 1);
+      assert.strictEqual(ds.devices[0].onlineConnections[0].device_sid, 't_relay_1');
+      connection_module.disconnect();
+    });
   });
-  // token 请求形状
-  assert.strictEqual(httpPost.calls.length, 1, 'token POST 一次');
-  assert.ok(httpPost.calls[0].url.indexOf('/api/v1/remote/token') >= 0);
-  assert.strictEqual(httpPost.calls[0].jwt, 'jwt-relay');
-  assert.deepStrictEqual(httpPost.calls[0].bodyObj, { role: 'terminal' });
-  // ws URL
-  assert.ok(factory.sockets[0].url.indexOf('/api/v1/remote/ws2') >= 0, 'ws2 路径');
-  assert.ok(factory.sockets[0].url.indexOf('token=one-time') >= 0, '一次性 token');
-  assert.ok(factory.sockets[0].url.indexOf('mid=m_456') >= 0, 'mid');
-  // store 状态（sessions 点亮——desktop 同步 deliver 回执后 .then 链走完）
-  // store.refresh 异步读面——轮询到 connected（500ms 上限足够同步假件）
-  const store = require('../utils/store.js');
-  const deadline = Date.now() + 2000;
-  let s = store.getState();
-  while (s.status !== 'connected' && Date.now() < deadline) {
-    yield new Promise(function (r) { setTimeout(r, 50); });
-    s = store.getState();
-  }
-  assert.strictEqual(s.status, 'connected', 'store 点亮');
-  assert.strictEqual(s.rows.length, 1);
-  assert.strictEqual(s.rows[0].id, 'relay-s1');
 });
 
-test('connectRelayDesktop：JWT 缺失如实拒（云中继需要登录）', function () {
+test('connectRelayDesktop：JWT 缺失如实拒', function () {
   return connection_module.connectRelayDesktop({
     relayLink: 'https://zcode.z.ai/remote/v4?sid=t_A',
-    socketFactory: fakeSocketFactory({}),
+    persist: false,
+    socketFactory: makeRelayDesktopFactory(),
     httpPost: fakeHttpPost(),
-    httpGet: function () { return Promise.resolve({ status: 200, body: {} }); },
   }).then(
     function () { throw new Error('应拒'); },
     function (err) { assert.ok(/JWT/.test(err.message), err.message); },
@@ -132,20 +217,17 @@ test('connectRelayDesktop：JWT 缺失如实拒（云中继需要登录）', fun
 
 test('connectRelayDesktop：token 401 → 重新登录文案', function () {
   return connection_module.connectRelayDesktop({
-    relayLink: 'https://zcode.z.ai/remote/v4?sid=t_A', jwt: 'expired',
-    socketFactory: fakeSocketFactory({}),
+    relayLink: 'https://zcode.z.ai/remote/v4?sid=t_A',
+    jwt: 'expired',
+    persist: false,
+    socketFactory: makeRelayDesktopFactory(),
     httpPost: function () { return Promise.resolve({ status: 401, body: {} }); },
-    httpGet: function () { return Promise.resolve({ status: 200, body: {} }); },
   }).then(
     function () { throw new Error('应拒'); },
     function (err) { assert.ok(/重新登录/.test(err.message), err.message); },
   );
 });
 
-// connection.js 顶层依赖 store 等；这里 require 一次并复用
-const connection_module = require('../utils/connection.js');
-
-// 串行执行
 (function run(i) {
   if (i >= cases.length) {
     console.log(passed + ' 项通过');
@@ -154,20 +236,7 @@ const connection_module = require('../utils/connection.js');
   }
   const pair = cases[i];
   Promise.resolve()
-    .then(function () {
-      const result = pair[1]();
-      // generator 逐步驱动（await→yield）
-      if (result && typeof result.next === 'function') {
-        return new Promise(function (resolve, reject) {
-          (function step(state) {
-            if (state.done) { resolve(state.value); return; }
-            Promise.resolve(state.value).then(function (v) { step(result.next(v)); },
-              function (e) { reject(e); });
-          })(result.next());
-        });
-      }
-      return result;
-    })
+    .then(pair[1])
     .then(function () { passed += 1; console.log('  ok', pair[0]); })
     .catch(function (err) { failed += 1; console.error('  FAIL', pair[0], err.message); })
     .then(function () { run(i + 1); });

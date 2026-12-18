@@ -10,10 +10,33 @@ extension RemoteConversationStore {
 
     func sessionContextUsage(in conversationID: String) async -> ContextUsageInfo? {
         guard let dict = snapshotState[conversationID]?.objectValue else { return nil }
-        if let cw = dict["usage"]?.objectValue?["contextWindow"]?.objectValue,
-           let used = cw["usedTokens"]?.intValue,
-           let max = cw["maxTokens"]?.intValue, max > 0 {
-            return ContextUsageInfo(used: used, size: max)
+        if let usageObj = dict["usage"]?.objectValue {
+            let cumulative: ContextCumulativeUsage? = usageObj["cumulative"]?.objectValue.flatMap { c in
+                func tokenCount(_ key: String) -> Int64? {
+                    if let i = c[key]?.intValue { return Int64(i) }
+                    if let d = c[key]?.doubleValue, d.isFinite { return Int64(d.rounded()) }
+                    return nil
+                }
+                guard let input = tokenCount("inputTokens"),
+                      let output = tokenCount("outputTokens"),
+                      let cacheRead = tokenCount("cacheReadTokens"),
+                      let cacheWrite = tokenCount("cacheWriteTokens") else { return nil }
+                return ContextCumulativeUsage(
+                    inputTokens: input,
+                    outputTokens: output,
+                    cacheReadTokens: cacheRead,
+                    cacheWriteTokens: cacheWrite)
+            }
+            if let cw = usageObj["contextWindow"]?.objectValue,
+               let used = cw["usedTokens"]?.intValue,
+               let max = cw["maxTokens"]?.intValue, max > 0 {
+                let threshold = cw["autoCompactThresholdTokens"]?.intValue
+                return ContextUsageInfo(
+                    used: used,
+                    size: max,
+                    autoCompactThresholdTokens: threshold,
+                    cumulative: cumulative)
+            }
         }
         let legacy = dict["runtime"]?.objectValue?["contextUsage"]?.objectValue
             ?? dict["contextUsage"]?.objectValue

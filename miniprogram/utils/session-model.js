@@ -36,18 +36,32 @@ function normalizeTrack(raw) {
       extra: t.extra || '',
     };
   }
-  const runs = (raw.workflowActivity && raw.workflowActivity.liveRuns) || [];
+  const activity = raw.workflowActivity && typeof raw.workflowActivity === 'object'
+    ? raw.workflowActivity : null;
+  // 真实 sessions-index 投影键为 runs[]（currentPhase / rawStatus|status）；同时兼容历史 liveRuns / currentPhaseName
+  const rawRuns = activity
+    ? (Array.isArray(activity.runs) ? activity.runs
+      : (Array.isArray(activity.liveRuns) ? activity.liveRuns : []))
+    : [];
+  const liveRuns = rawRuns.filter(function (r) {
+    if (!r || typeof r !== 'object') return false;
+    const st = String(r.rawStatus || r.status || '').toLowerCase();
+    if (!st) return true;
+    return st === 'pending' || st === 'running';
+  });
+  const runs = liveRuns.length ? liveRuns : rawRuns;
   if (!runs.length) return null;
   const run = runs[0];
-  const phases = run.phases || [];
+  const phases = Array.isArray(run.phases) ? run.phases : [];
   const states = phases.map(function (p) {
-    if (p.status === 'done' || p.status === 'completed') return 'done';
-    if (p.status === 'running' || p.status === 'active') return 'active';
-    if (p.status === 'failed') return 'attention';
+    const st = String((p && p.status) || '').toLowerCase();
+    if (st === 'done' || st === 'completed' || st === 'succeeded') return 'done';
+    if (st === 'running' || st === 'active' || st === 'in_progress' || st === 'executing' || st === 'dispatched') return 'active';
+    if (st === 'failed' || st === 'error' || st === 'errored') return 'attention';
     return 'pending';
   });
   return {
-    label: run.currentPhaseName || run.name || '',
+    label: run.currentPhase || run.currentPhaseName || run.name || '',
     states: states.slice(0, 6),
     extra: states.length > 6 ? '+' + (states.length - 6) : '',
   };
@@ -66,7 +80,8 @@ function normalizeRow(raw) {
     isPinned: Boolean(raw.isPinned),
     unread: Boolean(raw.unread),
     projectName: raw.projectName || null,
-    groupName: raw.groupName || null,
+    groupId: raw.groupId || null,
+    groupName: raw.groupName || raw.groupTitle || raw.groupId || null,
     track: normalizeTrack(raw),
     // G33 行内待批徽标（轻量投影透传；行未携带 = null 不渲染——宽容读，
     // listTaskList 行携带面未取证）

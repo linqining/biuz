@@ -137,9 +137,9 @@ suspend fun AppSession.measureProjectData(ids: List<String>, hostId: String): Pr
         for (row in rows) {
             val d = row.objectValue ?: continue
             sessions += d["sessions"]?.intValue ?: 0
-            sessionBytes += d["sessionBytes"]?.intValue?.toLong() ?: 0L
-            checkpointBytes += d["checkpointBytes"]?.intValue?.toLong() ?: 0L
-            memoryBytes += d["memoryBytes"]?.intValue?.toLong() ?: 0L
+            sessionBytes += d["sessionBytes"]?.longValue ?: 0L
+            checkpointBytes += d["checkpointBytes"]?.longValue ?: 0L
+            memoryBytes += d["memoryBytes"]?.longValue ?: 0L
         }
         ProjectDataTotals(
             projects = rows.size, sessions = sessions, sessionBytes = sessionBytes,
@@ -167,7 +167,7 @@ suspend fun AppSession.deleteProjectData(id: String, hostId: String): String? {
             "project", "deleteProjectData",
             RPCValue.Arr(listOf(RPCValue.Str(id), RPCValue.Str(hostId))),
         ).jsonValue
-        val freed = json?.get("freedBytes")?.intValue?.toLong() ?: 0L
+        val freed = json?.get("freedBytes")?.longValue ?: 0L
         val running = json?.get("runningSessions")?.intValue ?: 0
         val referenced = json?.get("referencedSessions")?.intValue ?: 0
         val failed = json?.get("failed")?.intValue ?: 0

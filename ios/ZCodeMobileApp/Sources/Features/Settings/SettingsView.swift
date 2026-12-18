@@ -295,8 +295,10 @@ struct SettingsView: View {
             } else if let percent = usage.percentRemaining {
                 parts.append(String(localized: "已用 \(Int(((1 - percent) * 100).rounded()))%"))
             }
-            // 其余窗口摘要（每周/每月）
-            for window in usage.windows where window.level != "TIME_LIMIT" {
+            // 其余窗口摘要（跳过已在首段呈现的 5 小时主窗，保留每周 / 工具调用 TIME_LIMIT / MCP 等次窗）
+            let primaryLabel = (usage.windows.first { $0.label == String(localized: "5 小时") }
+                ?? usage.windows.first)?.label
+            for window in usage.windows where window.label != primaryLabel {
                 if let percentUsed = window.percentUsed {
                     parts.append("\(window.label) \(Int(percentUsed.rounded()))%")
                 }

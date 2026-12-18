@@ -52,12 +52,41 @@ sealed class JSONValue {
     val stringValue: String?
         get() = (this as? Str)?.value
 
-    /** 宽容整数读取：int 直取；integral double 取整；数字字符串可解析则取（:22-29）。 */
+    /**
+     * 宽容 32 位整数读取：int 直取；在 Int32 范围内的 integral double 取整（超出 Int32 返回 null，
+     * 防止 13 位毫秒时间戳或 >2 GiB 字节数被 Kotlin Double.toInt() 静默饱和成 Int.MAX_VALUE）；
+     * 数字字符串可解析则取（:22-29）。64 位整数请使用 [longValue]。
+     */
     val intValue: kotlin.Int?
         get() = when (this) {
             is Int -> value
-            is Double -> if (value == roundedHalfAway(value)) value.toInt() else null
+            is Double -> if (value.isFinite() &&
+                value == roundedHalfAway(value) &&
+                value >= kotlin.Int.MIN_VALUE.toDouble() &&
+                value <= kotlin.Int.MAX_VALUE.toDouble()
+            ) {
+                value.toInt()
+            } else {
+                null
+            }
             is Str -> value.toIntOrNull()
+            else -> null
+        }
+
+    /** 宽容 64 位整数读取（时间戳毫秒、大文件/项目字节数等超 32 位整数字段）。 */
+    val longValue: Long?
+        get() = when (this) {
+            is Int -> value.toLong()
+            is Double -> if (value.isFinite() &&
+                value == roundedHalfAway(value) &&
+                value >= Long.MIN_VALUE.toDouble() &&
+                value <= Long.MAX_VALUE.toDouble()
+            ) {
+                value.toLong()
+            } else {
+                null
+            }
+            is Str -> value.toLongOrNull()
             else -> null
         }
 
