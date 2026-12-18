@@ -61,6 +61,10 @@ Page({
     wx.showToast({ title: '需要连接桌面端', icon: 'none' });
   },
 
+  onRetry() {
+    store.refresh();
+  },
+
   onBack() {
     wx.navigateBack({ delta: 1, fail: function () { wx.reLaunch({ url: '/pages/sessions/sessions' }); } });
   },

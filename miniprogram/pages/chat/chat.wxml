@@ -1,20 +1,18 @@
 <!-- 011-会话对话：顶栏 + 项目行 + 消息流 + composer（web V4ChatPane 手机壳同构） -->
 <view class="page chat-page">
-  <!-- 顶栏（web: h-11 + border-b，左返回 / 标题 / 主题图标） -->
+  <!-- 顶栏（web: h-11 + border-b，左返回 / 标题；右侧避让微信原生胶囊） -->
   <view class="chat-header" style="padding-top: {{statusBarHeight}}px">
-    <view class="chat-header__bar">
+    <view class="chat-header__bar" style="padding-right: {{capsuleRightPad}}px">
       <!-- APP-DIFF[D005] platform: 自定义返回钮（web 为浏览器历史返回，微信无浏览器历史；onBack 走 wx.navigateBack，fail 回落 reLaunch） -->
       <text class="chat-header__back" bind:tap="onBack">‹</text>
       <text class="chat-header__title">{{title}}</text>
-      <text class="chat-header__theme">🎨</text>
     </view>
   </view>
 
-  <!-- 项目行（web 第二行：📁 项目名 ⋯ ⤡） -->
+  <!-- 项目行（web 第二行：项目名 + ⋯ 快捷跳转文件/变更） -->
   <view class="chat-project" wx:if="{{projectName}}">
-    <text class="chat-project__icon">📁</text>
     <text class="chat-project__name">{{projectName}}</text>
-    <text class="chat-project__more">⋯</text>
+    <text class="chat-project__more" bind:tap="onProjectMore" data-testid="05-act-project-more">⋯</text>
   </view>
 
   <!-- 消息流 -->
@@ -130,7 +128,7 @@
       </view>
     </block>
 
-    <error-line wx:if="{{error}}" message="{{error}}" retryable bind:retry="onBack" />
+    <error-line wx:if="{{error}}" message="{{error}}" retryable bind:retry="onRetryLoad" />
     <view class="chat-list__pad"></view>
   </scroll-view>
 
@@ -178,23 +176,28 @@
         </view>
       </block>
 
-      <!-- 计划确认族：计划正文 + 放行/驳回（ExitPlanMode 归位 kind，正文 payload.input.plan） -->
+      <!-- 计划确认族：计划正文 + 多行修改意见防丢 + 放行/驳回（ExitPlanMode 归位 kind） -->
       <block wx:elif="{{item.kind === 'plan_approval'}}">
         <view class="card__plan">
           <text class="card__plan-text">{{item.plan}}</text>
         </view>
+        <textarea class="card__input card__textarea" placeholder="修改意见或补充说明（填写后点击重拟）"
+          value="{{item.planFeedbackDraft}}" data-id="{{item.id}}"
+          bindinput="onPlanFeedbackInput" auto-height maxlength="4000" />
         <view class="card__actions">
-          <text class="btn" data-id="{{item.id}}" bind:tap="onPlanAccept">放行计划</text>
+          <text class="btn btn--seal" data-id="{{item.id}}" bind:tap="onPlanAccept">{{item.hasPlanFeedback ? '按修改意见重拟' : '放行计划'}}</text>
           <text class="btn btn--ghost" data-id="{{item.id}}" bind:tap="onPlanDecline">驳回计划</text>
         </view>
       </block>
 
-      <!-- 提问族：多题向导（G22 一次一题 + 上一题/下一题，drafts 保留）+ 单题原形态
-           （userInput/elicitation/question） -->
+      <!-- 提问族：多题向导（G22 一次一题 + 上一题/跳过本题/下一题，右上角 ✕ 取消提问）+ 单题原形态 -->
       <block wx:elif="{{item.kind === 'userInput' || item.kind === 'question' || item.kind === 'elicitation'}}">
         <block wx:if="{{item.qnow}}">
+          <view class="card__qhead">
+            <text class="card__qcount">第 {{item.qnow.index + 1}}/{{item.qnow.count}} 题</text>
+            <text class="card__qcancel" data-id="{{item.id}}" bind:tap="onWizardCancel">✕</text>
+          </view>
           <text class="card__qtitle">{{item.qnow.question}}</text>
-          <text class="card__qcount">第 {{item.qnow.index + 1}}/{{item.qnow.count}} 题</text>
           <view class="card__chips" wx:if="{{item.qnow.options.length}}">
             <text class="chip {{opt.on ? 'chip--on' : ''}}" wx:for="{{item.qnow.options}}" wx:for-item="opt" wx:key="id"
               data-id="{{item.id}}" data-index="{{item.qnow.index}}" data-option="{{opt.id}}" data-multi="{{item.qnow.multiSelect}}"
@@ -205,9 +208,9 @@
             bindinput="onWizardTextInput" />
           <view class="card__actions">
             <text class="btn btn--ghost" wx:if="{{item.qnow.index > 0}}" data-id="{{item.id}}" bind:tap="onWizardPrev">上一题</text>
-            <text class="btn btn--ghost" data-id="{{item.id}}" bind:tap="onWizardSkip">跳过</text>
+            <text class="btn btn--ghost" data-id="{{item.id}}" bind:tap="onWizardSkip">跳过本题</text>
             <text class="btn" wx:if="{{item.qnow.index < item.qnow.count - 1}}" data-id="{{item.id}}" bind:tap="onWizardNext">下一题</text>
-            <text class="btn" wx:else data-id="{{item.id}}" bind:tap="onWizardSubmit">提交回答</text>
+            <text class="btn btn--seal" wx:else data-id="{{item.id}}" bind:tap="onWizardSubmit">提交回答</text>
           </view>
         </block>
         <view class="card__chips" wx:if="{{!item.qnow && item.options.length}}">
@@ -252,9 +255,7 @@
         <!-- G15 @ 文件提及（web promptInputTriggers @ 触发的触屏对位——显式入口+候选面板） -->
         <text class="composer__tool" bind:tap="onMentionOpen" data-testid="05-chip-mention">@</text>
         <!-- G18 prompt 历史循环（发送接线后入账；无历史时空转） -->
-        <text class="composer__tool" bind:tap="onCyclePromptHistory" data-testid="05-chip-history">🕘</text>
-        <text class="composer__tool">＋</text>
-        <text class="composer__tool">🛡</text>
+        <text class="composer__tool" bind:tap="onCyclePromptHistory" data-testid="05-chip-history">历史</text>
         <text class="composer__spacer"></text>
         <text class="composer__send" bind:tap="onSend">↑</text>
       </view>

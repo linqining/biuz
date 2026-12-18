@@ -2,17 +2,23 @@ package cn.biuz.android.app
 
 import cn.biuz.android.app.ui.screen.ConnectFailureHint
 import cn.biuz.android.app.ui.screen.ConnectRecovery
+import cn.biuz.android.app.ui.screen.GatePrimaryAction
 import cn.biuz.android.app.ui.screen.connectFailureBodyRes
 import cn.biuz.android.app.ui.screen.connectFailureHints
 import cn.biuz.android.app.ui.screen.connectFailureTitleRes
 import cn.biuz.android.app.ui.screen.failureCopyForConnectError
 import cn.biuz.android.app.ui.screen.failureReasonForConnectError
 import cn.biuz.android.app.ui.screen.recoveryForConnectFailure
+import cn.biuz.android.app.ui.screen.resolveGatePrimaryAction
+import cn.biuz.android.app.ui.screen.shouldShowOfflineCacheButton
 import cn.biuz.android.connection.ConnectError
+import cn.biuz.android.connection.ServerConfig
+import cn.biuz.android.protocol.relay.RelayLinkConfig
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -124,7 +130,7 @@ class ConnectFailureCopyTest {
             add("devices_title")
             addAll(
                 listOf(
-                    "auth", "owned", "stale", "closed", "conflict",
+                    "auth", "owned", "stale", "lan_auth", "closed", "conflict",
                     "noproj", "offline", "timeout", "network", "generic",
                 ).flatMap { listOf("connect_fail_s_${it}_title", "connect_fail_s_${it}_body") },
             )
@@ -133,5 +139,56 @@ class ConnectFailureCopyTest {
             assertTrue(key in zh, "zh 缺键 $key")
             assertTrue(key in en, "en 缺键 $key")
         }
+    }
+
+    @Test
+    fun lan401RoutesToRescanWhileRelayAuthRoutesToLoginEliminatingDeadlock() {
+        val lanServer = ServerConfig(
+            id = "lan-1",
+            name = "Mac Studio",
+            host = "192.168.1.24",
+            port = 3030,
+            useTLS = false,
+            token = "old-token",
+            relay = null,
+        )
+        val relayServer = ServerConfig(
+            id = "relay-1",
+            name = "Cloud Mac",
+            host = "zcode.z.ai",
+            port = 443,
+            useTLS = true,
+            token = "",
+            relay = RelayLinkConfig(
+                wssURL = "wss://zcode.z.ai/api/v1/remote/ws2",
+                machineName = "Cloud Mac",
+                deviceSid = "sid-1",
+                passHash = null,
+                protocolVersion = 2,
+                deviceMid = "mid-1",
+            ),
+        )
+        val http401 = ConnectError.Http(401, "GET /api/server-info")
+
+        // 局域网直连 401：重连门主 CTA 必须是重新扫码配对，连接页恢复动作必须是 RESCAN（绝不误导登录）
+        assertEquals(GatePrimaryAction.RESCAN_PAIR, resolveGatePrimaryAction(lanServer, http401))
+        val lanReason = failureReasonForConnectError(http401, isRelay = false)
+        assertEquals("lan-token-expired", lanReason)
+        assertEquals(ConnectRecovery.RESCAN, recoveryForConnectFailure(lanReason))
+
+        // 云中继 RelayAuthRequired 或 401：主 CTA 为登录 Z.ai 账号
+        assertEquals(GatePrimaryAction.LOGIN_ZAI, resolveGatePrimaryAction(relayServer, ConnectError.RelayAuthRequired))
+        assertEquals(GatePrimaryAction.LOGIN_ZAI, resolveGatePrimaryAction(relayServer, http401))
+        val relay401Reason = failureReasonForConnectError(http401, isRelay = true)
+        assertEquals("relay-auth-required", relay401Reason)
+        assertEquals(ConnectRecovery.LOGIN, recoveryForConnectFailure(relay401Reason))
+
+        // 普通网络超时 / 断线：主 CTA 为立即重连
+        assertEquals(GatePrimaryAction.RECONNECT, resolveGatePrimaryAction(lanServer, ConnectError.Timeout("ws")))
+        assertEquals(GatePrimaryAction.RECONNECT, resolveGatePrimaryAction(lanServer, null))
+
+        // P-04 离线缓存按钮诚实化：无内存缓存会话时隐藏
+        assertFalse(shouldShowOfflineCacheButton(0))
+        assertTrue(shouldShowOfflineCacheButton(3))
     }
 }

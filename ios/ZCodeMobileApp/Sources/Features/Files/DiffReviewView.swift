@@ -159,7 +159,7 @@ final class DiffViewModel {
 
     var addedTotal: Int { files.reduce(0) { $0 + $1.added } }
     var removedTotal: Int { files.reduce(0) { $0 + $1.removed } }
-    var pendingCount: Int { files.filter { !$0.isApproved && !$0.isRejected }.count }
+    var pendingCount: Int { files.filter { !$0.isApproved }.count }
 }
 
 // MARK: - 文件卡（展开态：44px 头 + unified diff + 44px 批准/拒绝）
@@ -186,8 +186,9 @@ struct DiffFileCardView: View {
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
         .overlay {
+            let isStagedDone = viewModel.source != .workspaceStaged && file.isApproved
             RoundedRectangle(cornerRadius: T.rM).stroke(
-                file.isApproved ? T.accent.opacity(0.4) : file.isRejected ? T.redLine : T.border,
+                isStagedDone ? T.accent.opacity(0.4) : T.border,
                 lineWidth: 1)
         }
     }
@@ -210,11 +211,21 @@ struct DiffFileCardView: View {
                 .font(T.mono(11))
                 .foregroundColor(T.del)
             Menu {
-                if viewModel.source != .branch {
-                    Button(role: .destructive) {
-                        Task { await viewModel.decide(file, approved: false, store: store) }
-                    } label: {
-                        Label(String(localized: "回退此文件"), systemImage: "arrow.uturn.backward")
+                if viewModel.source == .workspaceStaged {
+                    if !file.isRejected {
+                        Button {
+                            Task { await viewModel.decide(file, approved: false, store: store) }
+                        } label: {
+                            Label(String(localized: "取消暂存"), systemImage: "minus.circle")
+                        }
+                    }
+                } else if viewModel.source != .branch {
+                    if !file.isApproved {
+                        Button {
+                            Task { await viewModel.decide(file, approved: true, store: store) }
+                        } label: {
+                            Label(String(localized: "暂存"), systemImage: "plus.circle")
+                        }
                     }
                 }
                 Button {
@@ -253,24 +264,45 @@ struct DiffFileCardView: View {
 
     @ViewBuilder
     private var decisionRow: some View {
-        if file.isApproved {
+        if viewModel.source == .workspaceStaged {
+            if file.isRejected {
+                HStack(spacing: T.sp2) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(T.green)
+                    Text(String(localized: "已取消暂存"))
+                        .font(T.font(13, .semibold))
+                        .foregroundColor(T.text2)
+                    Spacer()
+                }
+                .padding(.horizontal, T.sp3)
+                .frame(minHeight: 44)
+            } else {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await viewModel.decide(file, approved: false, store: store) }
+                    } label: {
+                        HStack(spacing: T.sp1) {
+                            if viewModel.deciding.contains(file.id) { SpinnerView(size: 12) }
+                            Text(viewModel.deciding.contains(file.id) ? String(localized: "处理中…") : String(localized: "取消暂存"))
+                                .font(T.font(13, .semibold))
+                        }
+                        .foregroundColor(T.text)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(RoundedRectangle(cornerRadius: T.rS))
+                        .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.borderStrong, lineWidth: 1))
+                    }
+                    .disabled(!viewModel.deciding.isEmpty)
+                    .accessibilityIdentifier("08-filecard-reject")
+                }
+                .padding(T.sp3)
+            }
+        } else if file.isApproved {
             HStack(spacing: T.sp2) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(T.accentText)
-                Text(String(localized: "已批准"))
+                    .foregroundColor(T.green)
+                Text(String(localized: "已暂存"))
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.accentText)
-                Spacer()
-            }
-            .padding(.horizontal, T.sp3)
-            .frame(minHeight: 44)
-        } else if file.isRejected {
-            HStack(spacing: T.sp2) {
-                Image(systemName: "arrow.uturn.backward.circle.fill")
-                    .foregroundColor(T.red)
-                Text(String(localized: "已回退"))
-                    .font(T.font(13, .semibold))
-                    .foregroundColor(T.red)
                 Spacer()
             }
             .padding(.horizontal, T.sp3)
@@ -278,27 +310,11 @@ struct DiffFileCardView: View {
         } else {
             HStack(spacing: 10) {
                 Button {
-                    Task { await viewModel.decide(file, approved: false, store: store) }
-                } label: {
-                    HStack(spacing: T.sp1) {
-                        // 进行中指示（Spinner+disabled）：桌面 stage/unstage 往返秒级，
-                        // 无反馈即「点了没反应」（2026-10-06 用户回归反馈）
-                        if viewModel.deciding.contains(file.id) { SpinnerView(size: 12) }
-                        Text(viewModel.deciding.contains(file.id) ? String(localized: "处理中…") : String(localized: "拒绝"))
-                            .font(T.font(13, .semibold))
-                    }
-                    .foregroundColor(T.red)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.redLine, lineWidth: 1))
-                }
-                .disabled(!viewModel.deciding.isEmpty)
-                .accessibilityIdentifier("08-filecard-reject")
-                Button {
                     Task { await viewModel.decide(file, approved: true, store: store) }
                 } label: {
                     HStack(spacing: T.sp1) {
                         if viewModel.deciding.contains(file.id) { SpinnerView(size: 12) }
-                        Text(viewModel.deciding.contains(file.id) ? String(localized: "处理中…") : String(localized: "批准"))
+                        Text(viewModel.deciding.contains(file.id) ? String(localized: "处理中…") : String(localized: "暂存"))
                             .font(T.font(13, .semibold))
                     }
                     .foregroundColor(T.onAccent)

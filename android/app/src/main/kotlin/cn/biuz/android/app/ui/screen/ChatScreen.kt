@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -58,12 +60,14 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Psychology
@@ -1166,7 +1170,12 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
-                Text(text = "~-~-", fontSize = 12.sp, color = BiuZOrange)
+                Icon(
+                    imageVector = Icons.Outlined.Extension,
+                    contentDescription = null,
+                    tint = BiuZOrange,
+                    modifier = Modifier.size(16.dp),
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.chat_mcp_banner_title),
@@ -1181,27 +1190,37 @@ fun ChatScreen(
                         color = BiuZText3,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.chat_mcp_banner_review),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BiuZSeal,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
                         .clickable { onOpenMcpReview() }
-                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                        .padding(horizontal = BiuZSpacing.sm)
                         .testTag("05-mcp-banner-review"),
-                )
-                Text(
-                    text = "✕",
-                    fontSize = 11.sp,
-                    color = BiuZText3,
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_mcp_banner_review),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZSeal,
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
                         .clickable { mcpAdmissionDismissed = true }
-                        .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xs)
                         .testTag("05-mcp-banner-dismiss"),
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.action_close),
+                        tint = BiuZText3,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
         forkCreatedNotice?.let { createdId ->
@@ -1275,7 +1294,12 @@ fun ChatScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
-                Text(text = "⑂", fontSize = 13.sp, color = BiuZSeal)
+                Icon(
+                    imageVector = Icons.Outlined.AccountTree,
+                    contentDescription = null,
+                    tint = BiuZSeal,
+                    modifier = Modifier.size(16.dp),
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "工作流运行中 · " + run.name,
@@ -1289,7 +1313,12 @@ fun ChatScreen(
                         Text(text = meta, fontSize = 11.sp, color = BiuZText3)
                     }
                 }
-                Text(text = "⤢", fontSize = 14.sp, color = BiuZText3)
+                Icon(
+                    imageVector = Icons.Outlined.OpenInFull,
+                    contentDescription = null,
+                    tint = BiuZText3,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
 

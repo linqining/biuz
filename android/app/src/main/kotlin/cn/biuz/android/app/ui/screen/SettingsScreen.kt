@@ -1,5 +1,9 @@
 package cn.biuz.android.app.ui.screen
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -67,8 +73,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.notifications.LocalNotificationNotifier
 import cn.biuz.android.app.settings.AppSettingsStore
 import cn.biuz.android.app.settings.AppAppearance
 import cn.biuz.android.app.settings.AppLanguagePreference
@@ -151,8 +161,32 @@ fun SettingsScreen(
     val developerMode by settings.developerMode.collectAsStateWithLifecycle()
     val language by settings.language.collectAsStateWithLifecycle()
     val appearance by settings.appearance.collectAsStateWithLifecycle()
+    val notificationsEnabled by settings.notificationsEnabled.collectAsStateWithLifecycle()
     val effectiveDeveloperMode = developerMode || settings.developerModeStartupArgument
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var systemNotifGranted by remember {
+        mutableStateOf(LocalNotificationNotifier.hasSystemPermission(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                systemNotifGranted = LocalNotificationNotifier.hasSystemPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        settings.markNotificationPermissionPrompted()
+        systemNotifGranted = granted && LocalNotificationNotifier.hasSystemPermission(context)
+        if (!systemNotifGranted) {
+            LocalNotificationNotifier.openSystemNotificationSettings(context)
+        }
+    }
 
     // 品牌行连点闸门（7 次翻转；无超时窗——iOS handleBrandTap 同契约）
     val brandTapGate = remember { BrandTapGate() }
@@ -291,12 +325,35 @@ fun SettingsScreen(
                     onClick = onOpenAppearance,
                 )
                 SettingsRowDivider()
-                SettingsNavRow(
-                    title = stringResource(R.string.settings_row_diagnostics),
-                    icon = Icons.Outlined.Healing,
-                    subtitle = stringResource(R.string.settings_row_diagnostics_sub),
-                    testTagId = "12-row-diagnostics",
-                    onClick = onOpenDiagnostics,
+                SettingsToggleRow(
+                    title = stringResource(R.string.settings_row_notifications),
+                    subtitle = stringResource(
+                        if (notificationsEnabled && !systemNotifGranted) {
+                            R.string.settings_row_notifications_denied_sub
+                        } else {
+                            R.string.settings_row_notifications_sub
+                        },
+                    ),
+                    isOn = notificationsEnabled && systemNotifGranted,
+                    onToggle = { enabled ->
+                        if (enabled) {
+                            settings.setNotificationsEnabled(true)
+                            val nowGranted = LocalNotificationNotifier.hasSystemPermission(context)
+                            systemNotifGranted = nowGranted
+                            if (!nowGranted) {
+                                if (Build.VERSION.SDK_INT >= 33 && !LocalNotificationNotifier.hasRuntimePostPermission(context)) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    LocalNotificationNotifier.openSystemNotificationSettings(context)
+                                }
+                            } else {
+                                LocalNotificationNotifier.ensureChannels(context)
+                            }
+                        } else {
+                            settings.setNotificationsEnabled(false)
+                        }
+                    },
+                    testTagId = "12-row-notifications",
                 )
                 SettingsRowDivider()
                 SettingsNavRow(
@@ -513,7 +570,7 @@ fun SettingsScreen(
             // :store bots 频道清单/运行态读面移植）。
             Spacer(Modifier.height(BiuZSpacing.md))
 
-            // 开发者分组（仅开启态出现；总开关自持）
+            // 开发者分组（仅开启态出现；总开关与诊断日志同收于此）
             if (effectiveDeveloperMode) {
                 SettingsGroup(title = stringResource(R.string.settings_dev_group_title)) {
                     SettingsToggleRow(
@@ -525,6 +582,14 @@ fun SettingsScreen(
                             developerModeAnnouncement = enabled
                         },
                         testTagId = "12-row-dev-mode",
+                    )
+                    SettingsRowDivider()
+                    SettingsNavRow(
+                        title = stringResource(R.string.settings_row_diagnostics),
+                        icon = Icons.Outlined.Healing,
+                        subtitle = stringResource(R.string.settings_row_diagnostics_sub),
+                        testTagId = "12-row-diagnostics",
+                        onClick = onOpenDiagnostics,
                     )
                 }
                 Spacer(Modifier.height(BiuZSpacing.md))

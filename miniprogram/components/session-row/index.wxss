@@ -7,7 +7,7 @@
   background-color: transparent;
 }
 .row:active {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--color-press);
 }
 .row__pin {
   flex: 0 0 auto;
@@ -55,18 +55,18 @@
 .row__badge {
   padding: 0 12rpx;
   border-radius: 999rpx;
-  background: rgba(210, 64, 46, 0.14);
+  background: var(--color-seal-dim);
 }
 .row__badge-text {
   font-size: 20rpx;
   font-weight: 600;
-  color: #d2402e;
+  color: var(--color-seal);
 }
 
 /* G40 残面：cron/off-peak 图标 + worktree/设备标签 */
 .row__meta-icon { font-size: 22rpx; }
 .row__meta { display: flex; gap: 12rpx; padding: 0 0 4rpx; }
 .row__meta-text {
-  font-size: 20rpx; color: #8a8f98;
+  font-size: 20rpx; color: var(--color-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

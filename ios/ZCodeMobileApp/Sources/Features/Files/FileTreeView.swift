@@ -943,7 +943,7 @@ struct CommitSheet: View {
                 EmptyStateView(
                     icon: "tray",
                     title: String(localized: "没有已暂存的变更"),
-                    detail: String(localized: "先在文件列表批准文件，或使用「全部批准」。"),
+                    detail: String(localized: "先在更改列表暂存文件，或使用「全部暂存」。"),
                     cta: String(localized: "返回"),
                     ctaAction: { dismiss() },
                     ctaIdentifier: "09-commit-empty-back")

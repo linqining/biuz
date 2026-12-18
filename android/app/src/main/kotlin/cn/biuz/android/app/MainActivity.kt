@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
     /** 009 分享深链的当次 code（冷启读 intent，热链由 onNewIntent 更新并触发重组）。 */
     private val shareCodeState = androidx.compose.runtime.mutableStateOf<String?>(null)
 
+    /** P-01 本地通知点击跳转的目标会话 id（冷启/热链统一承接）。 */
+    private val openSessionIdState = androidx.compose.runtime.mutableStateOf<String?>(null)
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(wrapLocale(newBase))
     }
@@ -64,6 +67,9 @@ class MainActivity : ComponentActivity() {
         val session = application.appSession
         val settings = application.appSettings
         shareCodeState.value = SharePreviewClient.shareCodeFrom(intent?.dataString)
+        openSessionIdState.value = intent
+            ?.getStringExtra(cn.biuz.android.app.notifications.LocalNotificationNotifier.EXTRA_OPEN_SESSION_ID)
+            ?.takeIf { it.isNotBlank() }
         // 首帧前按存档偏好定系统栏图标明暗（system 档此时读资源配置里的系统深浅）
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -87,6 +93,8 @@ class MainActivity : ComponentActivity() {
                         session = session,
                         settings = settings,
                         initialShareCode = shareCodeState.value,
+                        openSessionId = openSessionIdState.value,
+                        onConsumeOpenSessionId = { openSessionIdState.value = null },
                     )
                 }
             }
@@ -95,8 +103,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // 应用在后台时点分享链接：更新 code 触发重组导航（不清已连接状态）
+        // 应用在后台时点分享链接或本地通知：更新状态触发重组导航（不清已连接状态）
         SharePreviewClient.shareCodeFrom(intent.dataString)?.let { shareCodeState.value = it }
+        intent.getStringExtra(cn.biuz.android.app.notifications.LocalNotificationNotifier.EXTRA_OPEN_SESSION_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { openSessionIdState.value = it }
     }
 
     /**

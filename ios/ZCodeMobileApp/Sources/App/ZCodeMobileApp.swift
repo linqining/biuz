@@ -92,6 +92,7 @@ struct ZCodeMobileApp: App {
         guard NotificationService.shared.routeHandler == nil else { return }
         NotificationService.shared.routeHandler = { taskID in
             Task { @MainActor in
+                guard !taskID.isEmpty else { return }
                 router.openChat(conversationID: taskID)
             }
         }
@@ -99,6 +100,8 @@ struct ZCodeMobileApp: App {
 
     /// 冷启动装配（未配置 → 连接引导页为根；E2E 演示开关下保持旧演示四 Tab）
     private func bootstrapIfNeeded() async {
+        await NotificationService.shared.syncEnabled(appSettings.value.notificationsEnabled)
+        await installNotificationRoute()
         #if DEBUG
         session.applyDebugAccountIfNeeded(arguments: ProcessInfo.processInfo.arguments)
         session.applyDebugJWTIfNeeded(arguments: ProcessInfo.processInfo.arguments)
@@ -144,7 +147,19 @@ struct ZCodeMobileApp: App {
             }
         case .connecting, .disconnected:
             break
-        case .demo, .connectFailed:
+        case .connectFailed:
+            if let remoteConversation = session.remoteConversationStore,
+               let remoteTask = session.remoteTaskStore,
+               let remoteFile = session.remoteFileStore {
+                conversationStore = remoteConversation
+                taskStore = remoteTask
+                fileStore = remoteFile
+            } else {
+                conversationStore = EmptyConversationStore()
+                taskStore = EmptyTaskStore()
+                fileStore = EmptyFileStore()
+            }
+        case .demo:
             conversationStore = EmptyConversationStore()
             taskStore = EmptyTaskStore()
             fileStore = EmptyFileStore()

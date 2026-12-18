@@ -1790,11 +1790,9 @@ final class FeatureCompletionE2ETests: XCTestCase {
         snap(application, "52-subscribe-workspace-target")
     }
 
-    /// test16 连接页简洁态回归（2026-10-08 用户裁决「连接页只留扫码主路径，手动输入 /
-    /// 桌面端开启指引 / 令牌说明仅开发者模式呈现」）：默认态（不带 -ZCodeDevMode）L1
-    /// 只有扫码 + 品牌 + 最近卡，扫码页无手动逃生口；设置页品牌行 7 连击开启开发者
-    /// 模式后入口整体回归。launchFresh 基础参数含 -ZCodeDevMode，本用例专用裸参数
-    /// 冷启动自证默认态；-ZCodeE2EResetState 会清除设置档（开发者模式不跨用例残留）。
+    /// test16 连接页默认态与开发者模式门控回归（P-05 更新：连接页「手动输入地址连接」与
+    /// 「如何在电脑端开启？」次级入口已从 developerMode 解绑对所有用户常驻；技术令牌说明
+    /// footer 与取景器开发向逃生口仍归 developerMode 门控，7 连击开启开发者模式后回归）。
     func test16_connectHomeCleanByDefaultAndDevModeRevealsManualEntries() throws {
         let application = XCUIApplication()
         application.launchArguments = [
@@ -1805,21 +1803,21 @@ final class FeatureCompletionE2ETests: XCTestCase {
         ]
         application.launch()
 
-        // ① 默认态：扫码主路径在场；手动输入 / 桌面端指引 / 令牌 footer 全部不在场。
+        // ① 默认态：扫码主路径 + 手动输入 + 开启指引常驻在场；令牌技术说明 footer 不在场。
         // 防瞬态（AGENTS §5-16 cfprefsd 口径）：上一轮通过用例 step③ 的开发者模式写
-        // 随 SIGKILL 可能未冲洗，reset 清除与首屏读有竞态——发现手动入口即二次冷启
+        // 随 SIGKILL 可能未冲洗，reset 清除与首屏读有竞态——发现技术 footer 即二次冷启
         // 复核（此时 cfprefsd 已定态）
         XCTAssertTrue(element(application, "l1-btn-scan").waitForExistence(timeout: 10),
                       "连接页应有扫码主 CTA")
-        if element(application, "l1-btn-manual").waitForExistence(timeout: 2) {
+        if element(application, "l1-foot-token-note").waitForExistence(timeout: 2) {
             application.terminate()
             application.launch()
             _ = element(application, "l1-btn-scan").waitForExistence(timeout: 10)
         }
-        XCTAssertFalse(element(application, "l1-btn-manual").exists,
-                       "默认态连接页不得出现手动输入入口")
-        XCTAssertFalse(element(application, "l1-row-help").exists,
-                       "默认态连接页不得出现「如何在桌面端开启」入口")
+        XCTAssertTrue(element(application, "l1-btn-manual").exists,
+                      "P-05：默认态连接页应常驻显示手动输入次级入口")
+        XCTAssertTrue(element(application, "l1-row-help").exists,
+                      "P-05：默认态连接页应常驻显示电脑端开启指引入口")
         XCTAssertFalse(element(application, "l1-foot-token-note").exists,
                        "默认态连接页不得出现访问令牌说明 footer")
 
@@ -1863,32 +1861,42 @@ final class FeatureCompletionE2ETests: XCTestCase {
         XCTAssertTrue(scanClosed, "扫码页应能关闭回连接页")
 
         // ③ 设置页品牌行 7 连击 → 开发者模式开启（公告 + 开发者分组在场）。
-        // 注意：四 Tab 根页同挂 ZStack，未选中 Tab 的元素 exists=true 但不可命中——
-        // 必须以「l4-row-add 可命中」实证已切到设置页，否则后续滚动全部空转
+        // 未配对态关闭连接流 cover 后落在 connectRoot（右上齿轮 00-connect-root-settings 打开设置 sheet）；
+        // 已配对态落在三 Tab（12-tab-me 切设置 Tab）。两种路径均以「l4-row-add 可命中」实证已进入设置页。
         element(application, "l1-act-close").tap()
+        let rootSettingsGear = element(application, "00-connect-root-settings")
         let meTab = element(application, "12-tab-me")
-        XCTAssertTrue(meTab.waitForExistence(timeout: 10), "关闭连接流后应回主界面（四 Tab）")
+        XCTAssertTrue(
+            waitUntil(timeout: 10, "关闭连接流后应落未配对连接根页或主界面 Tab") {
+                rootSettingsGear.exists || meTab.exists
+            },
+            "关闭连接流后应出现 00-connect-root-settings 或 12-tab-me"
+        )
         let addRowEarly = element(application, "l4-row-add")
         var onSettings = false
         for _ in 0..<3 {
-            meTab.tap()
+            if rootSettingsGear.exists && rootSettingsGear.isHittable {
+                rootSettingsGear.tap()
+            } else if meTab.exists {
+                meTab.tap()
+            }
             if addRowEarly.waitForExistence(timeout: 4), addRowEarly.isHittable {
                 onSettings = true
                 break
             }
         }
-        XCTAssertTrue(onSettings, "应切到设置页（添加服务器行可命中）")
+        XCTAssertTrue(onSettings, "应进入设置页（添加服务器行可命中）")
         let brandRow = element(application, "12-brand-name")
-        // 设置页 ScrollView 用整屏 swipeUp 揭示（ZCodeMobileE2ETests.scrollToReveal 先例；
-        // scrollToHittable 的坐标拖拽在本页实测空转）——揭示判定 = 帧在界内且高于浮层 TabBar
+        // 设置页 ScrollView 用整屏 swipeUp 揭示（模态 sheet 无底栏仅留安全区 30pt，Tab 态避让底栏 95pt）
         let appFrame = application.frame
+        let bottomReserve: CGFloat = element(application, "12-act-close-settings").exists ? 30 : 95
         var brandRevealed = false
-        for attempt in 0..<10 {
+        for _ in 0..<10 {
             let f = brandRow.exists ? brandRow.frame : .zero
             NSLog("test16 diag: brand frame=\(NSCoder.string(for: f)) appFrame=\(NSCoder.string(for: appFrame))")
             if brandRow.exists,
                appFrame.minY + 40 < f.midY,
-               f.maxY < appFrame.maxY - 95 {
+               f.maxY < appFrame.maxY - bottomReserve {
                 brandRevealed = true
                 break
             }
@@ -1901,18 +1909,23 @@ final class FeatureCompletionE2ETests: XCTestCase {
         XCTAssertTrue(element(application, "12-row-dev-mode").waitForExistence(timeout: 4),
                       "开发者模式开启后设置页应出现开发者分组开关")
 
-        // ④ 重开连接流：手动入口 / 指引入口回归，且可进入手动连接页
-        let addRow = element(application, "l4-row-add")
-        var addRevealed = false
-        for _ in 0..<6 {
-            if addRow.exists, addRow.isHittable {
-                addRevealed = true
-                break
+        // ④ 返回/重开连接页：开发者模式令牌说明 footer 回归，且可进入手动连接页
+        let closeSettingsSheet = element(application, "12-act-close-settings")
+        if closeSettingsSheet.exists && closeSettingsSheet.isHittable {
+            closeSettingsSheet.tap()
+        } else {
+            let addRow = element(application, "l4-row-add")
+            var addRevealed = false
+            for _ in 0..<6 {
+                if addRow.exists, addRow.isHittable {
+                    addRevealed = true
+                    break
+                }
+                application.swipeDown()
             }
-            application.swipeDown()
+            XCTAssertTrue(addRevealed, "「添加服务器」行应可滚动回可命中区")
+            addRow.tap()
         }
-        XCTAssertTrue(addRevealed, "「添加服务器」行应可滚动回可命中区")
-        addRow.tap()
         XCTAssertTrue(element(application, "l1-btn-manual").waitForExistence(timeout: 8),
                       "开发者模式下连接页手动输入入口应回归")
         XCTAssertTrue(element(application, "l1-row-help").exists,

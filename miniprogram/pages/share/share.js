@@ -11,6 +11,7 @@ const ENDPOINT = 'https://zcode.z.ai/api/v1/shares/';
 Page({
   data: {
     statusBarHeight: 20,
+    capsuleRightPad: 96,
     status: 'loading', // loading | ready | error
     code: '',
     preview: null,
@@ -21,6 +22,7 @@ Page({
     const code = (query && query.code) || '';
     this.setData({
       statusBarHeight: layout.statusBarHeight(),
+      capsuleRightPad: layout.capsuleRightPadding(),
       code: code,
     });
     if (!code) {

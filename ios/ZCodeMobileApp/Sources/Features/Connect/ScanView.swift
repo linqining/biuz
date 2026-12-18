@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreImage
+import PhotosUI
 import SwiftUI
 
 // MARK: - L1-S / L1-S-D 扫码取景器（全屏相机模态 · 三态：取景 / 识别失败内联 / 权限拒绝）
@@ -11,6 +13,8 @@ struct ScanView: View {
     /// presentation——扫码页 ✕ 点了没反应，test16 2026-10-08 实证）；未传时回退
     /// 环境 dismiss（兼容 RootView 等旧入口）
     var onClose: (() -> Void)? = nil
+    /// P-05：显式切往手动输入连接页回调（关闭扫码 cover 并在宿主导航栈压入 ManualConnectView）
+    var onManual: (() -> Void)? = nil
 
     @Environment(AppSession.self) private var session
     @Environment(AppSettingsModel.self) private var settings
@@ -18,6 +22,7 @@ struct ScanView: View {
     @State private var permissionDenied = false
     @State private var inlineError: String?
     @State private var submitting = false
+    @State private var pickedPhotoItem: PhotosPickerItem?
 
     var body: some View {
         ZStack {
@@ -48,6 +53,44 @@ struct ScanView: View {
             }
         }
         .task { await checkPermission() }
+        .onChange(of: pickedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task { await handlePickedPhoto(newItem) }
+        }
+    }
+
+    /// P-05：从图片字节识别全部二维码原文（CIDetector 高精度 + EXIF 朝向校正；纯函数供单测直验）
+    nonisolated static func detectQRCodeStrings(in data: Data) -> [String] {
+        let ciImage = CIImage(data: data, options: [.applyOrientationProperty: true])
+            ?? UIImage(data: data)?.cgImage.map { CIImage(cgImage: $0) }
+        guard let ciImage else { return [] }
+        let context = CIContext(options: nil)
+        guard let detector = CIDetector(
+            ofType: CIDetectorTypeQRCode,
+            context: context,
+            options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]
+        ) else { return [] }
+        let features = detector.features(in: ciImage) as? [CIQRCodeFeature] ?? []
+        return features.compactMap(\.messageString).filter { !$0.isEmpty }
+    }
+
+    private func handlePickedPhoto(_ item: PhotosPickerItem) async {
+        defer { pickedPhotoItem = nil }
+        inlineError = nil
+        guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+            inlineError = String(localized: "无法读取所选图片，请重新选择")
+            return
+        }
+        let strings = Self.detectQRCodeStrings(in: data)
+        guard !strings.isEmpty else {
+            inlineError = String(localized: "未在所选图片中识别到二维码，请选择清晰的配对二维码截图")
+            return
+        }
+        if let valid = strings.first(where: { ConnectURLParser.extractLink(from: $0) != nil }) {
+            handleRecognized(valid)
+        } else {
+            handleRecognized(strings[0])
+        }
     }
 
     /// 扫码诊断落盘（`diag.scan.last`）：只记**参数名集合 + 判定结果**，不记值
@@ -80,6 +123,14 @@ struct ScanView: View {
         }
     }
 
+    private func manualTapped() {
+        if let onManual {
+            onManual()
+        } else {
+            closeTapped()
+        }
+    }
+
     private var header: some View {
         HStack(spacing: T.sp2) {
             Button {
@@ -97,7 +148,20 @@ struct ScanView: View {
                 .font(T.font(16, .bold))
                 .foregroundColor(T.text)
             Spacer()
-            Color.clear.frame(width: 44, height: 44)
+            PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                HStack(spacing: 4) {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("相册")
+                        .font(T.font(14, .semibold))
+                }
+                .foregroundColor(T.text)
+                .padding(.horizontal, T.sp2)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .disabled(submitting)
+            .accessibilityIdentifier("l1-s-act-album")
         }
         .padding(.horizontal, T.sp3)
     }
@@ -111,7 +175,9 @@ struct ScanView: View {
                 Text("对准桌面端出示的连接二维码")
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
-                Text("识别 http(s)://<host>:<port>/?token=…")
+                Text(settings.effectiveDeveloperMode
+                     ? "识别 http(s)://<host>:<port>/?token=…"
+                     : String(localized: "也可点击右上角「相册」选择二维码截图"))
                     .font(T.mono(11))
                     .foregroundColor(T.text3)
             }
@@ -136,7 +202,7 @@ struct ScanView: View {
     private var bottomEscape: some View {
         VStack(spacing: 10) {
             Button {
-                closeTapped()
+                manualTapped()
             } label: {
                 Label("改用手动输入连接", systemImage: "server.rack")
                     .font(T.font(14, .semibold))
@@ -172,11 +238,14 @@ struct ScanView: View {
                     Text("相机权限已关闭")
                         .font(T.font(15, .bold))
                         .foregroundColor(T.text)
-                    Text("扫码需要在 系统设置 → 朱批 中开启相机；\n也可以不扫码，直接输入桌面端地址连接")
+                    Text("扫码需要在 系统设置 → 朱批 中开启相机；\n也可从右上角相册选图，或直接输入连接地址与配对链接")
                         .font(T.font(12))
                         .foregroundColor(T.text3)
                         .multilineTextAlignment(.center)
                         .lineSpacing(3)
+                }
+                if let error = inlineError {
+                    inlineErrorRow(error)
                 }
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -191,18 +260,17 @@ struct ScanView: View {
                         .clipShape(RoundedRectangle(cornerRadius: T.rM))
                 }
                 .accessibilityIdentifier("l1-s-btn-settings")
-                if settings.effectiveDeveloperMode {
-                    Button {
-                        closeTapped()
-                    } label: {
-                        Label("改用手动输入连接", systemImage: "server.rack")
-                            .font(T.font(14, .semibold))
-                            .foregroundColor(T.text)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
-                    }
-                    .accessibilityIdentifier("l1-s-btn-manual-denied")
+                Button {
+                    manualTapped()
+                } label: {
+                    Label("输入地址或配对链接连接", systemImage: "link")
+                        .font(T.font(14, .semibold))
+                        .foregroundColor(T.text)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(RoundedRectangle(cornerRadius: T.rM))
+                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                 }
+                .accessibilityIdentifier("l1-s-btn-manual-denied")
             }
             .card(padding: 20)
             .padding(.horizontal, T.sp6)

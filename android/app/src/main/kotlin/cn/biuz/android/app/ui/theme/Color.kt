@@ -46,6 +46,10 @@ data class BiuZPalette(
     val sealPress: Color,
     val sealDim: Color,
     val onSeal: Color,
+    val codeKeyword: Color,
+    val codeString: Color,
+    val codeNumber: Color,
+    val codeComment: Color,
 )
 
 val BiuZDarkPalette = BiuZPalette(
@@ -80,6 +84,10 @@ val BiuZDarkPalette = BiuZPalette(
     sealPress = Color(0xFFB03020), // 朱磦加深（按压）
     sealDim = Color(0x29D2402E), // 朱磦 16% alpha（深档 dim）
     onSeal = Color(0xFFF7F3EC), // 印面纸字
+    codeKeyword = Color(0xFFC792FF), // 对齐 iOS Theme.swift T.codeKw dark（#1B1C1F 底对比度 7.29:1）
+    codeString = Color(0xFF46BF72), // 对齐 iOS Theme.swift T.green dark（对比度 7.27:1）
+    codeNumber = Color(0xFFFF8A30), // 对齐 iOS Theme.swift T.orange dark（对比度 7.25:1）
+    codeComment = Color(0xFF8A8F98), // 钤灰（对比度 5.24:1 ≥ 4.5:1）
 )
 
 val BiuZLightPalette = BiuZPalette(
@@ -123,6 +131,10 @@ val BiuZLightPalette = BiuZPalette(
     sealPress = Color(0xFFB03020),
     sealDim = Color(0x1AD2402E), // 朱磦 10% alpha（浅档 dim）
     onSeal = Color(0xFFF7F3EC),
+    codeKeyword = Color(0xFF7C3AED), // 对齐 iOS Theme.swift T.codeKw light（#F1ECE3 底对比度 4.84:1）
+    codeString = Color(0xFF166534), // 浅档深绿（#F1ECE3 底对比度 6.08:1）
+    codeNumber = Color(0xFF9A3412), // 浅档深琥珀（#F1ECE3 底对比度 5.86:1）
+    codeComment = Color(0xFF5C6068), // 浅档墨灰（#F1ECE3 底对比度 5.36:1）
 )
 
 /** 当前生效调色板（[BiuZTheme] 在组合前写入；**默认浅色**——2026-11-24 用户裁决朱批默认浅色主题）。 */
@@ -162,6 +174,10 @@ val BiuZSeal: Color get() = BiuZColors.current.seal
 val BiuZSealPress: Color get() = BiuZColors.current.sealPress
 val BiuZSealDim: Color get() = BiuZColors.current.sealDim
 val BiuZOnSeal: Color get() = BiuZColors.current.onSeal
+val BiuZCodeKeyword: Color get() = BiuZColors.current.codeKeyword
+val BiuZCodeString: Color get() = BiuZColors.current.codeString
+val BiuZCodeNumber: Color get() = BiuZColors.current.codeNumber
+val BiuZCodeComment: Color get() = BiuZColors.current.codeComment
 val BiuZTabbarBg: Color get() = BiuZColors.current.bg
 val BiuZBadgeFg: Color get() = if (BiuZColors.current === BiuZDarkPalette) Color(0xFF17181A) else Color(0xFFFFFFFF)
 val BiuZOrangeBright: Color = Color(0xFFF5A623)

@@ -31,10 +31,11 @@
   width: 77rpx;
   height: 77rpx;
   border-radius: var(--radius-md);
-  background-color: var(--color-accent);
-  color: var(--color-on-accent);
+  background-color: var(--color-seal);
+  color: var(--color-on-seal);
+  font-family: "Songti SC", serif;
   font-size: 38rpx;
-  font-weight: 700;
+  font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -103,19 +104,26 @@
   color: var(--color-accent-pill-text);
 }
 
-.jwt-section { margin: 24rpx 32rpx 0; padding: 20rpx 24rpx; background: #ffffff; border: 1rpx solid #e5e7eb; border-radius: 16rpx; }
-.jwt-issue { padding: 8rpx 0 12rpx; border-bottom: 1rpx solid #f3f4f6; }
-.jwt-issue__text { font-size: 24rpx; color: #b45309; line-height: 1.5; }
+.jwt-section {
+  margin: 24rpx 32rpx 0;
+  padding: 20rpx 24rpx;
+  background: var(--color-elevated);
+  border: 1rpx solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.jwt-issue { padding: 8rpx 0 12rpx; border-bottom: 1rpx solid var(--color-border); }
+.jwt-issue__text { font-size: 24rpx; color: var(--color-warning); line-height: 1.5; }
 .jwt-row { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 0; }
-.jwt-row + .jwt-row { border-top: 1rpx solid #f3f4f6; }
-.jwt-label { font-size: 26rpx; color: #374151; }
-.jwt-action { font-size: 24rpx; color: #2563eb; }
+.jwt-row + .jwt-row { border-top: 1rpx solid var(--color-border); }
+.jwt-label { font-size: 26rpx; color: var(--color-foreground); }
+.jwt-label--danger { color: var(--color-destructive); }
+.jwt-action { font-size: 24rpx; color: var(--color-seal); }
 
 .relay-btn {
   margin: 24rpx 32rpx 0;
-  background: #111827;
-  color: #ffffff;
-  border-radius: 12rpx;
+  background: var(--color-seal);
+  color: var(--color-on-seal);
+  border-radius: var(--radius-md);
   font-size: 28rpx;
   text-align: center;
   padding: 20rpx 0;

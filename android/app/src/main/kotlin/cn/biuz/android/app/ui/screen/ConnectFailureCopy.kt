@@ -46,24 +46,29 @@ private val FAILURE_COPY = mapOf(
         listOf("继续使用新接入的设备。", "如果要用本设备控制，请重新扫描桌面端二维码。"), "重新连接",
     ),
     "workspace-closed" to ConnectFailureCopy(
-        "workspace-closed", "neutral", "工作区关闭", "当前工作区已关闭",
-        "桌面端已经关闭了共享工作区，手机端无法继续访问这个 workspace。", "桌面端返回",
-        listOf("在桌面端重新打开目标工作区。", "重新发起 Web 远程控制。"), "重新加载",
+        "workspace-closed", "neutral", "项目关闭", "当前项目已关闭",
+        "电脑端已经关闭了当前项目，手机暂时无法继续访问。", "电脑端返回",
+        listOf("在电脑端重新打开目标项目。", "重新发起远程连接。"), "重新加载",
     ),
     "desktop-disconnected" to ConnectFailureCopy(
         "desktop-disconnected", "danger", "电脑端离线", "桌面端已离线",
-        "电脑端已经断开连接，当前手机页面不能继续控制桌面工作区。", "Relay 返回",
-        listOf("确认电脑端 ZCode 仍在运行并联网。", "在电脑端重新开启 Web 远程控制后再连接。"), "重新连接",
+        "电脑端已经断开连接，当前手机页面不能继续控制电脑端项目。", "服务返回",
+        listOf("确认电脑端应用仍在运行并联网。", "在电脑端重新开启远程控制后再连接。"), "重新连接",
     ),
     "invalid-mobile-connection" to ConnectFailureCopy(
         "invalid-mobile-connection", "warning", "校验失败", "手机连接已失效",
-        "当前页面的二维码参数无效，请扫描桌面端的最新二维码。", "失败原因",
-        listOf("不要复用旧截图或旧链接。", "回到桌面端扫描最新二维码。"), "重新连接",
+        "当前连接凭证已失效，请重新扫描电脑端的最新二维码。", "失败原因",
+        listOf("不要复用旧截图或旧链接。", "回到电脑端扫描最新二维码。"), "重新连接",
+    ),
+    "lan-token-expired" to ConnectFailureCopy(
+        "lan-token-expired", "warning", "凭证已更新", "配对凭证已更新",
+        "电脑端重启后本地连接凭证已更新，请重新扫描电脑上的二维码。", "失败原因",
+        listOf("在电脑端查看最新的远程连接二维码。", "用手机重新扫码配对。"), "重新扫码配对",
     ),
     "desktop-bootstrap-timeout" to ConnectFailureCopy(
-        "desktop-bootstrap-timeout", "warning", "响应超时", "桌面端响应超时",
-        "手机端已经连上 relay，但桌面端没有及时返回工作区数据。", "超时详情",
-        listOf("确认桌面端没有休眠或卡在确认弹窗。", "保持电脑和手机网络可用后重试。"), "重试",
+        "desktop-bootstrap-timeout", "warning", "响应超时", "电脑端响应超时",
+        "手机已发起连接，但电脑端没有及时响应。", "超时详情",
+        listOf("确认电脑没有休眠或卡在系统确认弹窗。", "保持电脑和手机网络畅通后重试。"), "重试",
     ),
     "connection-recovery-timeout" to ConnectFailureCopy(
         "connection-recovery-timeout", "warning", "恢复超时", "连接恢复超时",
@@ -96,10 +101,23 @@ private val FAILURE_COPY = mapOf(
 
 private const val DEFAULT_REASON = "unexpected-error"
 
-/** ConnectError → web 12 种文案 reason 映射。 */
-fun failureReasonForConnectError(error: cn.biuz.android.connection.ConnectError): String = when (error) {
+/**
+ * ConnectError → 失败文案 reason 映射。
+ *
+ * P-04 关键分流：
+ * - 云中继（[isRelay] == true）遇到 `RelayAuthRequired` 或 `Http(401)` → `"relay-auth-required"`（主 CTA 登录账号）；
+ * - 局域网直连（[isRelay] == false）遇到 `Http(401)` → `"lan-token-expired"`（主 CTA 重新扫码配对，绝不误导去登录云账号）。
+ */
+fun failureReasonForConnectError(
+    error: cn.biuz.android.connection.ConnectError,
+    isRelay: Boolean = false,
+): String = when (error) {
     is cn.biuz.android.connection.ConnectError.Http ->
-        if (error.status == 401) "invalid-mobile-connection" else DEFAULT_REASON
+        if (error.status == 401) {
+            if (isRelay) "relay-auth-required" else "lan-token-expired"
+        } else {
+            DEFAULT_REASON
+        }
     is cn.biuz.android.connection.ConnectError.Timeout -> "desktop-bootstrap-timeout"
     is cn.biuz.android.connection.ConnectError.ProtocolVersion -> DEFAULT_REASON
     is cn.biuz.android.connection.ConnectError.EmptyWorkspaces -> "workspace-closed"
@@ -111,8 +129,10 @@ fun failureReasonForConnectError(error: cn.biuz.android.connection.ConnectError)
 fun failureCopyFor(reason: String): ConnectFailureCopy =
     FAILURE_COPY[reason] ?: FAILURE_COPY[DEFAULT_REASON]!!
 
-fun failureCopyForConnectError(error: cn.biuz.android.connection.ConnectError): ConnectFailureCopy =
-    failureCopyFor(failureReasonForConnectError(error))
+fun failureCopyForConnectError(
+    error: cn.biuz.android.connection.ConnectError,
+    isRelay: Boolean = false,
+): ConnectFailureCopy = failureCopyFor(failureReasonForConnectError(error, isRelay = isRelay))
 
 // MARK: - 失败卡简化呈现层（2026-11-24 交互重构，用户裁决「简化错误信息」）
 
@@ -139,7 +159,7 @@ enum class ConnectRecovery {
 /** 失败 reason → 恢复动作。 */
 fun recoveryForConnectFailure(reason: String): ConnectRecovery = when (reason) {
     "relay-auth-required", "device-not-owned" -> ConnectRecovery.LOGIN
-    "session-not-found", "invalid-mobile-connection" -> ConnectRecovery.RESCAN
+    "session-not-found", "invalid-mobile-connection", "lan-token-expired" -> ConnectRecovery.RESCAN
     else -> ConnectRecovery.RECONNECT
 }
 
@@ -147,6 +167,7 @@ fun recoveryForConnectFailure(reason: String): ConnectRecovery = when (reason) {
 fun connectFailureTitleRes(reason: String): Int = when (reason) {
     "relay-auth-required" -> cn.biuz.android.app.R.string.connect_fail_s_auth_title
     "device-not-owned" -> cn.biuz.android.app.R.string.connect_fail_s_owned_title
+    "lan-token-expired" -> cn.biuz.android.app.R.string.connect_fail_s_lan_auth_title
     "session-not-found", "invalid-mobile-connection" -> cn.biuz.android.app.R.string.connect_fail_s_stale_title
     "session-expired" -> cn.biuz.android.app.R.string.connect_fail_s_closed_title
     "session-conflict" -> cn.biuz.android.app.R.string.connect_fail_s_conflict_title
@@ -161,6 +182,7 @@ fun connectFailureTitleRes(reason: String): Int = when (reason) {
 fun connectFailureBodyRes(reason: String): Int = when (reason) {
     "relay-auth-required" -> cn.biuz.android.app.R.string.connect_fail_s_auth_body
     "device-not-owned" -> cn.biuz.android.app.R.string.connect_fail_s_owned_body
+    "lan-token-expired" -> cn.biuz.android.app.R.string.connect_fail_s_lan_auth_body
     "session-not-found", "invalid-mobile-connection" -> cn.biuz.android.app.R.string.connect_fail_s_stale_body
     "session-expired" -> cn.biuz.android.app.R.string.connect_fail_s_closed_body
     "session-conflict" -> cn.biuz.android.app.R.string.connect_fail_s_conflict_body
@@ -170,3 +192,32 @@ fun connectFailureBodyRes(reason: String): Int = when (reason) {
     "relay-unavailable" -> cn.biuz.android.app.R.string.connect_fail_s_network_body
     else -> cn.biuz.android.app.R.string.connect_fail_s_generic_body
 }
+
+/**
+ * P-04 重连门页主 CTA 严格分流（消除局域网 401 误导跳云登录死循环）：
+ * - 云中继 `RelayAuthRequired` 或 `server.relay != null` 下 `Http(401)` → [LOGIN_ZAI]（「登录 Z.ai 账号」）；
+ * - 局域网直连（`server.relay == null`）下 `Http(401)` → [RESCAN_PAIR]（「重新扫码配对」）；
+ * - 其余断线/网络超时 → [RECONNECT]（「立即重连」）。
+ */
+enum class GatePrimaryAction {
+    LOGIN_ZAI,
+    RESCAN_PAIR,
+    RECONNECT,
+}
+
+fun resolveGatePrimaryAction(
+    server: cn.biuz.android.connection.ServerConfig?,
+    error: cn.biuz.android.connection.ConnectError?,
+): GatePrimaryAction {
+    val isRelay = server?.relay != null
+    return when {
+        error is cn.biuz.android.connection.ConnectError.RelayAuthRequired -> GatePrimaryAction.LOGIN_ZAI
+        error is cn.biuz.android.connection.ConnectError.Http && error.status == 401 ->
+            if (isRelay) GatePrimaryAction.LOGIN_ZAI else GatePrimaryAction.RESCAN_PAIR
+        else -> GatePrimaryAction.RECONNECT
+    }
+}
+
+/** P-04「查看离线缓存」诚实化：仅在当前内存确实存在已缓存的非空会话数据时才展示。 */
+fun shouldShowOfflineCacheButton(cachedConversationCount: Int): Boolean =
+    cachedConversationCount > 0

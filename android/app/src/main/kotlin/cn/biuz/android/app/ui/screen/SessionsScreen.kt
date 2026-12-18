@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.PermMedia
@@ -2291,7 +2293,7 @@ private fun NewConversationSheet(
                                     .clip(BiuZRadius.small)
                                     .background(BiuZBgCard)
                                     .border(1.dp, BiuZBorderStrong, BiuZRadius.small)
-                                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+                                    .padding(start = BiuZSpacing.sm),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -2302,17 +2304,23 @@ private fun NewConversationSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 120.dp),
                                 )
-                                Spacer(Modifier.size(BiuZSpacing.xs))
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = null,
-                                    tint = BiuZText3,
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(14.dp)
+                                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                                        .clip(BiuZRadius.small)
                                         .clickable {
                                             stagedFiles = stagedFiles.toMutableList().apply { removeAt(idx) }
-                                        },
-                                )
+                                        }
+                                        .testTag("04-new-att-remove-$idx"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.action_close),
+                                        tint = BiuZText3,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -3133,7 +3141,12 @@ private fun ArchivedRow(
             .testTag("04-archivedrow-${conversation.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = "📦", fontSize = 14.sp, color = BiuZText3)
+        Icon(
+            imageVector = Icons.Outlined.Inventory2,
+            contentDescription = null,
+            tint = BiuZText3,
+            modifier = Modifier.size(16.dp),
+        )
         Spacer(Modifier.size(BiuZSpacing.sm))
         Column(modifier = Modifier.weight(1f)) {
             Text(

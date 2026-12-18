@@ -338,6 +338,10 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     var conversationSubscriptionGeneration: [String: Int] = [:]
     /// M8：每会话单飞向上翻页任务（防滚动抖动并发打重游标）
     var inFlightLoadOlder: [String: Task<Bool, Never>] = [:]
+    /// P-01：常驻会话索引本地通知状态机（冷启首帧快照仅建基线，增量/重同步帧触发待批/完成/失败）
+    var notificationTracker = SessionNotificationTracker()
+    var hasSeededPrimaryNotificationSnapshot = false
+    var seededForeignNotificationTopics: Set<String> = []
 
     init(connection: ZCodeServerConnection, workspace: ServerWorkspaceInfo) {
         self.connection = connection
@@ -781,7 +785,9 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         sub.watermarkLogEpoch = nextEpoch
         foreignSessionsIndexSubscriptions[topicKey] = sub
         if let snapshot = frame.snapshot {
-            applyForeignSessionsSnapshot(snapshot)
+            let isInitial = !seededForeignNotificationTopics.contains(topicKey)
+            seededForeignNotificationTopics.insert(topicKey)
+            applyForeignSessionsSnapshot(snapshot, isInitialSnapshot: isInitial)
         }
         for delta in frame.deltas {
             applyForeignSessionsDelta(delta)
@@ -834,10 +840,17 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     /// 跨区 sessions-index 快照 → 既有行字段级刷新。web 真值【实证·上游仓】：
     /// applyProjectTaskActivities（project-sidebar/view.ts:35-41）只对 tasks-index
     /// 持久行（左表）map 附着 activity——sessions-index 行**不建列表行**。
-    func applyForeignSessionsSnapshot(_ snapshot: JSONValue) {
+    func applyForeignSessionsSnapshot(_ snapshot: JSONValue, isInitialSnapshot: Bool = true) {
         guard case .object(let dict) = snapshot else { return }
+        var notificationRows: [SessionNotificationRowSnapshot] = []
         for item in dict["sessions"]?.arrayValue ?? [] {
-            applyForeignSessionsRow(item)
+            if let updated = applyForeignSessionsRow(item) {
+                notificationRows.append(makeNotificationRowSnapshot(for: updated, fallbackTitle: updated.title))
+            }
+        }
+        if !notificationRows.isEmpty {
+            let events = notificationTracker.ingest(notificationRows, isInitialSnapshot: isInitialSnapshot)
+            dispatchSessionNotificationEvents(events)
         }
     }
 
@@ -849,12 +862,17 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         guard case .object(let dict) = delta else { return }
         switch dict["op"]?.stringValue {
         case "session.upserted":
-            if let sessionJSON = dict["session"] {
-                applyForeignSessionsRow(sessionJSON)
+            if let sessionJSON = dict["session"],
+               let updated = applyForeignSessionsRow(sessionJSON) {
+                let events = notificationTracker.ingest(
+                    [makeNotificationRowSnapshot(for: updated, fallbackTitle: updated.title)],
+                    isInitialSnapshot: false)
+                dispatchSessionNotificationEvents(events)
             }
         case "session.removed":
             if let sessionId = dict["sessionId"]?.stringValue {
                 foreignSessionsOverlay.removeValue(forKey: sessionId)
+                notificationTracker.removeSession(sessionId)
                 if sessions[sessionId] != nil {
                     sessions[sessionId]?.phase = "completedSuccess"
                     sessions[sessionId]?.phaseExplicit = false
@@ -871,7 +889,7 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     func replayForeignSessionsOverlay() {
         let snapshotIds = lastCurrentScopeSnapshotIds
         for (sessionId, summary) in foreignSessionsOverlay where !snapshotIds.contains(sessionId) {
-            applyForeignSessionsSummaryRow(summary)
+            _ = applyForeignSessionsSummaryRow(summary)
         }
     }
 
@@ -881,11 +899,14 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     /// 同构）、hasBackgroundWork（排序运行层第二源）、待交互投影块（upserted=全量对象，
     /// 缺席即无挂起——整块替换）、preview（非空回填）。**不动** title/workspacePath/
     /// taskStatus（归属与持久态权威在 task-index 侧）。
-    func applyForeignSessionsRow(_ item: JSONValue) {
-        guard let summary = SessionSummary.parse(item) else { return }
+    @discardableResult
+    func applyForeignSessionsRow(_ item: JSONValue) -> SessionSummary? {
+        guard let summary = SessionSummary.parse(item) else { return nil }
         if applyForeignSessionsSummaryRow(summary) {
             foreignSessionsOverlay[summary.sessionId] = summary
+            return sessions[summary.sessionId]
         }
+        return nil
     }
 
     func applyForeignSessionsSummaryRow(_ summary: SessionSummary) -> Bool {
@@ -948,6 +969,48 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     /// 标题用；跨区聚合与实时订阅仍由 conversations()/后台链负责
     func cachedConversation(_ conversationID: String) -> Conversation? {
         sortedConversations().first { $0.id == conversationID }
+    }
+
+    /// P-04：当前内存中是否确有非空会话缓存可浏览（供断线/重连闸门判定是否渲染「查看离线缓存」按钮）
+    func hasNonEmptyCachedConversations() -> Bool {
+        !sortedConversations().isEmpty
+    }
+
+    private func makeNotificationRowSnapshot(
+        for summary: SessionSummary,
+        fallbackTitle: String? = nil
+    ) -> SessionNotificationRowSnapshot {
+        let overrideTitle = localTitleOverrides[summary.sessionId]
+        let trimmedSummaryTitle = summary.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = overrideTitle
+            ?? (trimmedSummaryTitle.isEmpty ? (fallbackTitle ?? "") : summary.title)
+        let pending = summary.pendingPermissionCount + summary.pendingUserInputCount
+        let detail = pending > 0
+            ? (summary.pendingInteractionToolName ?? summary.lastAssistantPreview)
+            : summary.lastAssistantPreview
+        return SessionNotificationRowSnapshot(
+            sessionID: summary.sessionId,
+            title: resolvedTitle,
+            phase: summary.phase,
+            pendingApprovalCount: pending,
+            pendingInteractionID: summary.pendingInteractionId,
+            detailSummary: detail
+        )
+    }
+
+    private func dispatchSessionNotificationEvents(_ events: [SessionNotificationEvent]) {
+        guard !events.isEmpty else { return }
+        Task { @MainActor in
+            for event in events {
+                NotificationService.shared.handleTaskStatusChange(
+                    taskID: event.sessionID,
+                    taskTitle: event.title,
+                    status: event.status,
+                    changeSummary: event.summary,
+                    requestID: event.requestID
+                )
+            }
+        }
     }
 
     /// 会话列表级失败文本（M1 读面如实呈现：nil = 正常；非 nil = UI 出错误页/横幅）
@@ -1433,6 +1496,13 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             }
             // 外区实时活性重放（整表替换同样清掉外区行的 phase/后台工作）
             replayForeignSessionsOverlay()
+            let isInitial = !hasSeededPrimaryNotificationSnapshot
+            hasSeededPrimaryNotificationSnapshot = true
+            let notificationRows = next.keys.compactMap { id in
+                sessions[id].map { makeNotificationRowSnapshot(for: $0, fallbackTitle: $0.title) }
+            }
+            let events = notificationTracker.ingest(notificationRows, isInitialSnapshot: isInitial)
+            dispatchSessionNotificationEvents(events)
             yieldConversationsReplaced()
         } catch {
             // 兜底亦失败：列表保持空态（离线可用的兜底由装配层负责）
@@ -1508,14 +1578,20 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
                     // 归属同口径保全：增量行无 workspacePath，覆写会把 task-index 已回填
                     // 的项目归属抹成空（分组塌「其它」；Android applySessionDelta :511-513
                     // 同构——此前 iOS 漏配）
+                    let fallbackTitle = sessions[summary.sessionId]?.title
                     if summary.workspacePath == nil {
                         summary.workspacePath = sessions[summary.sessionId]?.workspacePath
                     }
                     sessions[summary.sessionId] = summary
+                    let events = notificationTracker.ingest(
+                        [makeNotificationRowSnapshot(for: summary, fallbackTitle: fallbackTitle)],
+                        isInitialSnapshot: false)
+                    dispatchSessionNotificationEvents(events)
                 }
             case "session.removed":
                 if let sessionId = dict["sessionId"]?.stringValue {
                     sessions.removeValue(forKey: sessionId)
+                    notificationTracker.removeSession(sessionId)
                 }
             default:
                 break
@@ -1561,6 +1637,13 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         // 跨区 sessions-index 活性重放（快照整表替换会把外区行的实时 phase/
         // hasBackgroundWork 一并清掉——转圈随连接区快照闪断；Android 同构）
         replayForeignSessionsOverlay()
+        let isInitial = !hasSeededPrimaryNotificationSnapshot
+        hasSeededPrimaryNotificationSnapshot = true
+        let notificationRows = next.keys.compactMap { id in
+            sessions[id].map { makeNotificationRowSnapshot(for: $0, fallbackTitle: previous[id]?.title) }
+        }
+        let events = notificationTracker.ingest(notificationRows, isInitialSnapshot: isInitial)
+        dispatchSessionNotificationEvents(events)
     }
 
 }

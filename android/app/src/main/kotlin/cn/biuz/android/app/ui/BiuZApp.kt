@@ -1,4 +1,8 @@
 package cn.biuz.android.app.ui
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -16,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +60,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import cn.biuz.android.app.notifications.ConversationNotificationTracker
+import cn.biuz.android.app.notifications.LocalNotificationNotifier
 import cn.biuz.android.app.settings.AppSettingsStore
 import cn.biuz.android.app.ui.screen.AboutScreen
 import cn.biuz.android.app.ui.screen.ArchivesScreen
@@ -81,6 +88,7 @@ import cn.biuz.android.app.ui.screen.TaskOutputScreen
 import cn.biuz.android.app.ui.screen.SettingsScreen
 import cn.biuz.android.app.ui.screen.UsageStatsScreen
 import cn.biuz.android.connection.AppSession
+import cn.biuz.android.store.ConversationEvent
 import kotlinx.coroutines.launch
 
 /** AppSession 装配面（深层占位屏后续经此取 Store 面而不必逐层传参）。 */
@@ -114,9 +122,24 @@ fun BiuZApp(
     settings: AppSettingsStore,
     /** 009：冷启/热链带进来的分享 code（null = 非分享进入）。 */
     initialShareCode: String? = null,
+    /** P-01：点击本地通知带入的目标会话 id（null = 非通知进入）。 */
+    openSessionId: String? = null,
+    onConsumeOpenSessionId: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val uiScope = androidx.compose.runtime.rememberCoroutineScope()
+    val context = LocalContext.current
+    val developerModePersisted by settings.developerMode.collectAsStateWithLifecycle()
+    val effectiveDeveloperMode = developerModePersisted || settings.developerModeStartupArgument
+    val notificationsEnabled by settings.notificationsEnabled.collectAsStateWithLifecycle()
+    var openManualConnectRequested by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val autoNotifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        settings.markNotificationPermissionPrompted()
+    }
     CompositionLocalProvider(
         LocalAppSession provides session,
         LocalAppSettings provides settings,
@@ -153,7 +176,12 @@ fun BiuZApp(
         val tabRoutes = setOf(Routes.SESSIONS, Routes.PENDING_APPROVALS, Routes.SETTINGS)
         val currentRoute by navController.currentBackStackEntryAsState()
         val currentRouteName = currentRoute?.destination?.route
-        val bypassGateRoutes = setOf(Routes.CONNECT, Routes.LOGIN, Routes.SCAN, Routes.SHARE)
+        val activeChatSessionId = if (currentRouteName == Routes.CHAT) {
+            currentRoute?.arguments?.getString("sessionId")
+        } else {
+            null
+        }
+        val bypassGateRoutes = setOf(Routes.CONNECT, Routes.LOGIN, Routes.SCAN, Routes.SHARE, Routes.DEVICES)
         val onConnectRoute = currentRouteName in bypassGateRoutes
         val gateActive = !allowOfflineBrowsing && !onConnectRoute && when (mode) {
             is AppSession.Mode.Disconnected, is AppSession.Mode.ConnectFailed -> true
@@ -206,6 +234,16 @@ fun BiuZApp(
         androidx.compose.runtime.LaunchedEffect(initialShareCode) {
             if (initialShareCode != null) navController.navigate(Routes.share(initialShareCode))
         }
+        // P-01 本地通知点击跳转：连接就绪即直达目标会话并核销 intent 状态
+        androidx.compose.runtime.LaunchedEffect(openSessionId, mode) {
+            val targetId = openSessionId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+            if (mode is AppSession.Mode.Connected) {
+                onConsumeOpenSessionId()
+                navController.navigate(Routes.chat(targetId)) {
+                    launchSingleTop = true
+                }
+            }
+        }
         // D18 显示思考过程（iOS ChatView.swift:141 随装配写入 remote.showThinkingProcess
         // 同口径）：装配面（epoch 换源）落持久化偏好初值——新 Store 默认 true，不回写
         // 会让「关闭思考过程」在重连后失守；开关变更即时写入由设置页 toggle 承担
@@ -213,6 +251,40 @@ fun BiuZApp(
         androidx.compose.runtime.LaunchedEffect(surfaceForThinking.epoch) {
             (surfaceForThinking.conversation as? cn.biuz.android.store.RemoteConversationStore)
                 ?.setShowThinkingProcessInPlace(settings.showThinkingProcess.value)
+        }
+        // P-01 / P-09 本地通知：连接态首次按需申请 POST_NOTIFICATIONS + 监听常驻 sessions-index
+        // 待批 0→N 与运行态完成/失败（首帧快照仅建基线不炸历史通知）
+        androidx.compose.runtime.LaunchedEffect(mode, notificationsEnabled) {
+            if (mode is AppSession.Mode.Connected && notificationsEnabled) {
+                LocalNotificationNotifier.ensureChannels(context)
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    !settings.notificationPermissionPrompted &&
+                    !LocalNotificationNotifier.hasRuntimePostPermission(context)
+                ) {
+                    settings.markNotificationPermissionPrompted()
+                    autoNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        androidx.compose.runtime.LaunchedEffect(surfaceForThinking.epoch, mode) {
+            if (mode !is AppSession.Mode.Connected) return@LaunchedEffect
+            val indexStore = surfaceForThinking.sessionsIndex ?: return@LaunchedEffect
+            val tracker = ConversationNotificationTracker()
+            runCatching { indexStore.ensureSubscribed() }
+            indexStore.observeConversations().collect { event ->
+                if (event is ConversationEvent.ConversationsReplaced) {
+                    val items = tracker.onSnapshot(event.conversations)
+                    if (settings.notificationsEnabled.value) {
+                        val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(
+                            androidx.lifecycle.Lifecycle.State.RESUMED,
+                        )
+                        for (item in items) {
+                            if (isResumed && activeChatSessionId == item.taskID) continue
+                            LocalNotificationNotifier.post(context, item)
+                        }
+                    }
+                }
+            }
         }
         // R1 底部导航壳（2026-11-25 与 iOS 三 tab 对位——会话/待批/设置）。
         // 保持 Scaffold / NavHost 常驻不因重连闸门销毁栈状态；闸门激活时以覆盖层承接，
@@ -422,6 +494,8 @@ fun BiuZApp(
                     onOpenLogin = { navController.navigate(Routes.LOGIN) },
                     onOpenDevices = { navController.navigate(Routes.DEVICES) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                    openManualOnLaunch = openManualConnectRequested,
+                    onManualLaunchConsumed = { openManualConnectRequested = false },
                 )
             }
             // 001-登录（Relay V2 账户层：拿 JWT → 设备目录自动落点）
@@ -433,6 +507,7 @@ fun BiuZApp(
                     onScanPair = {
                         navController.navigate(Routes.SCAN) { launchSingleTop = true }
                     },
+                    developerMode = effectiveDeveloperMode,
                 )
             }
             // 003-设备列表（登录后自动发现已配对电脑；点选即连 V2）
@@ -464,6 +539,12 @@ fun BiuZApp(
                     session = session,
                     settings = settings,
                     onClose = { navController.popBackStack() },
+                    onManualInput = {
+                        openManualConnectRequested = true
+                        if (!navController.popBackStack(Routes.CONNECT, inclusive = false)) {
+                            navController.navigate(Routes.CONNECT) { launchSingleTop = true }
+                        }
+                    },
                 )
             }
             // 设置能力清单（记忆/技能/MCP/插件；iOS RemoteCapabilityListPage 对位，只读）
@@ -725,6 +806,10 @@ fun BiuZApp(
                 },
                 onScanPair = {
                     navController.navigate(Routes.SCAN) { launchSingleTop = true }
+                },
+                onSwitchComputer = {
+                    val targetRoute = if (session.isLoggedIn) Routes.DEVICES else Routes.CONNECT
+                    navController.navigate(targetRoute) { launchSingleTop = true }
                 },
             )
         }

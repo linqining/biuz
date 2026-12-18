@@ -2270,7 +2270,7 @@ struct StartWorkflowSheet: View {
                     get: { boolValues[field.key] ?? false },
                     set: { boolValues[field.key] = $0 }))
                     .labelsHidden()
-                    .tint(T.accent)
+                    .tint(T.seal)
                     .accessibilityIdentifier("12-wfstart-field-\(field.key)")
             case .choice:
                 // identifier 挂 Menu 本体而非 label（门禁实证口径，AGENTS §5-14）
@@ -2569,7 +2569,6 @@ struct DesktopSettingsPage: View {
         "localePreference": String(localized: "界面语言偏好"),
         "receivePreviewUpdates": String(localized: "接收预览版更新"),
         "autoDownloadAndInstallUpdates": String(localized: "自动下载并安装更新"),
-        "mobilePushEnabled": String(localized: "手机推送通知"),
         "closeToTrayOnWindows": String(localized: "关闭时隐藏到托盘"),
         "keepAwakeWhileRunning": String(localized: "任务运行时保持电脑唤醒"),
         "desktopZoomLevel": String(localized: "界面缩放"),
@@ -2610,7 +2609,7 @@ struct DesktopSettingsPage: View {
     /// 表外的键（理论上不会出现）排到最后按字母序。
     private static let keyOrder: [String] = [
         "locale", "localePreference",
-        "receivePreviewUpdates", "autoDownloadAndInstallUpdates", "mobilePushEnabled",
+        "receivePreviewUpdates", "autoDownloadAndInstallUpdates",
         "closeToTrayOnWindows", "keepAwakeWhileRunning",
         "desktopZoomLevel", "desktopChromiumHardwareAccelerationEnabled", "dataBaseDir",
         "terminalInheritSystemProfile", "terminalFontFamily", "integratedTerminalShell",
@@ -2925,7 +2924,7 @@ struct DesktopSettingsPage: View {
                     pendingChange = PendingChange(key: entry.key, newValue: .bool(newValue))
                 }))
                 .labelsHidden()
-                .tint(T.accent)
+                .tint(T.seal)
                 .accessibilityIdentifier("12-desktop-toggle-\(entry.key)")
         default:
             if entry.readonly {
@@ -3328,7 +3327,7 @@ private func settingsToggleRow(
         Spacer()
         Toggle("", isOn: isOn)
             .labelsHidden()
-            .tint(T.accent)
+            .tint(T.seal)
             .disabled(disabled)
     }
     .padding(.horizontal, T.sp3)

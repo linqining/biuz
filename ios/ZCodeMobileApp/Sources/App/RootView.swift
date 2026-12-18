@@ -19,6 +19,8 @@ struct RootView: View {
     /// 连不上时越过闸门查看离线缓存（2026-11-25 用户裁决「连不上什么功能都没意义」——
     /// 默认整屏闸门，只留一个明确的「查看离线缓存」出口，连上后自动收起）
     @State private var allowOfflineBrowsing = false
+    /// P-04：当前内存中是否确有非空会话缓存可看（无缓存时隐藏「查看离线缓存」，避免点进空白页）
+    @State private var hasOfflineCache = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -28,6 +30,7 @@ struct RootView: View {
                 // 连不上时不给「三 tab 空列表」这种没意义的界面：整屏重连/加载页
                 ReconnectLoadingPage(
                     session: session,
+                    hasOfflineCache: hasOfflineCache,
                     onBrowseOffline: { allowOfflineBrowsing = true })
             } else {
                 // Tab 切换无动画直达、保留各栈滚动位置；PendingApprovalsView 已迁至 ScrollView，
@@ -81,10 +84,24 @@ struct RootView: View {
         // 连上即撤「离线浏览」豁免：下次断线重新拦（否则一次放行永久放行）
         .onChange(of: session.mode) { _, newMode in
             if case .connected = newMode { allowOfflineBrowsing = false }
+            Task { await refreshOfflineCacheAvailability() }
         }
         // mock→remote 换源后重绑观察器（store 换实例时角标重算——Empty↔remote 换源
         // 同口径；单任务绑定，避免原 .task + .task(id:) 双并发观察）
-        .task(id: ObjectIdentifier(conversationStore)) { await observeConversationBadges() }
+        .task(id: ObjectIdentifier(conversationStore)) {
+            await refreshOfflineCacheAvailability()
+            await observeConversationBadges()
+        }
+    }
+
+    private func refreshOfflineCacheAvailability() async {
+        if let remote = conversationStore as? RemoteConversationStore {
+            hasOfflineCache = await remote.hasNonEmptyCachedConversations()
+        } else if let remote = session.remoteConversationStore {
+            hasOfflineCache = await remote.hasNonEmptyCachedConversations()
+        } else {
+            hasOfflineCache = false
+        }
     }
 
     // MARK: - 未连接根页（连接引导）
@@ -151,8 +168,15 @@ struct RootView: View {
         }
         .animation(.easeOut(duration: 0.22), value: session.mode)
         .fullScreenCover(isPresented: $showScanner) {
-            ScanView(updateTokenMode: scannerUpdateToken,
-                     onClose: { showScanner = false })
+            ScanView(
+                updateTokenMode: scannerUpdateToken,
+                onClose: { showScanner = false },
+                onManual: {
+                    let tokenOnly = scannerUpdateToken
+                    showScanner = false
+                    session.cancelConnecting()
+                    connectPath = [.manual(tokenFocusOnly: tokenOnly)]
+                })
         }
     }
 
@@ -211,6 +235,7 @@ struct RootView: View {
     private func observeConversationBadges() async {
         for await event in conversationStore.observeConversations() {
             if case .conversationsReplaced(let list) = event {
+                hasOfflineCache = !list.isEmpty
                 badges.unreadChats = list.reduce(0) { $0 + $1.unreadCount }
                 badges.pendingApprovals = list.reduce(0) { $0 + $1.pendingApprovalCount }
             }
@@ -230,6 +255,7 @@ struct RootView: View {
 
 struct ReconnectLoadingPage: View {
     let session: AppSession
+    var hasOfflineCache: Bool = false
     let onBrowseOffline: () -> Void
     @State private var busy = false
 
@@ -407,16 +433,18 @@ struct ReconnectLoadingPage: View {
                     .accessibilityIdentifier("13-gate-rescan")
                 }
             }
-            Button {
-                onBrowseOffline()
-            } label: {
-                Text("查看离线缓存")
-                    .font(T.font(13))
-                    .foregroundColor(T.text3)
-                    .frame(minHeight: 44)
+            if hasOfflineCache {
+                Button {
+                    onBrowseOffline()
+                } label: {
+                    Text("查看离线缓存")
+                        .font(T.font(13))
+                        .foregroundColor(T.text3)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("13-gate-offline")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("13-gate-offline")
             if let lastConnectedLine {
                 Text(lastConnectedLine)
                     .font(T.font(11))

@@ -148,4 +148,13 @@ class Batch2CFeatureTests {
         assertEquals("files" to "Main.kt", parseCommandCenterQuery("@Main.kt", "all"))
         assertEquals("conversations" to "登录", parseCommandCenterQuery("#登录", "all"))
     }
+
+    @Test
+    fun diffDecisionModeMatchesGitStageUnstageSemanticsAndDesktopSettingsDropsMobilePush() {
+        assertEquals(DiffCardDecisionMode.STAGE_ONLY, diffDecisionModeFor(DiffSource.WorkspaceUnstaged))
+        assertEquals(DiffCardDecisionMode.STAGE_ONLY, diffDecisionModeFor(DiffSource.Session))
+        assertEquals(DiffCardDecisionMode.UNSTAGE_ONLY, diffDecisionModeFor(DiffSource.WorkspaceStaged))
+        assertEquals(DiffCardDecisionMode.NONE, diffDecisionModeFor(DiffSource.Branch))
+        assertTrue("mobilePushEnabled" !in keyNameRes, "移动端无承接的 mobilePushEnabled 必须自桌面设置展示表移除")
+    }
 }

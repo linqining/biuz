@@ -263,11 +263,61 @@ test('页面逻辑回归：command-center 未连接不崩且跳文件预览 + ch
 
   let lastResolved = null;
   chatPage.resolveCard = function (id, answer, approved) { lastResolved = { id: id, answer: answer, approved: approved }; };
+  chatPage.data.cards = [{
+    id: 'plan-1',
+    kind: 'plan_approval',
+    questions: [{ question: '批准此计划？' }],
+    planFeedbackDraft: '',
+    hasPlanFeedback: false,
+  }];
+  // 无修改意见批准 → 权威 answer='approve' + 朱印(approved=true)
   chatPage.onPlanAccept({ currentTarget: { dataset: { id: 'plan-1' } } });
-  assert.deepStrictEqual(lastResolved.answer, { action: 'accept', content: { decision: 'approve' } });
+  assert.deepStrictEqual(lastResolved.answer, {
+    action: 'accept',
+    content: { answers: { '批准此计划？': 'approve' }, answer_0: 'approve', answer: 'approve' },
+  });
+  assert.strictEqual(lastResolved.approved, true);
+  // U-02：填写修改意见后点主按钮 → 绝不静默丢弃意见，自动走带意见重拟 + 墨印(approved=false)
+  chatPage.onPlanFeedbackInput({ currentTarget: { dataset: { id: 'plan-1' } }, detail: { value: '请补充鉴权单测' } });
+  assert.strictEqual(chatPage.data.cards[0].hasPlanFeedback, true);
+  chatPage.onPlanAccept({ currentTarget: { dataset: { id: 'plan-1' } } });
+  assert.deepStrictEqual(lastResolved.answer, {
+    action: 'accept',
+    content: { answers: { '批准此计划？': '请补充鉴权单测' }, answer_0: '请补充鉴权单测', answer: '请补充鉴权单测' },
+  });
+  assert.strictEqual(lastResolved.approved, false);
+  // 无意见驳回 → { action: 'decline' } + 墨印(approved=false)
+  chatPage.onPlanFeedbackInput({ currentTarget: { dataset: { id: 'plan-1' } }, detail: { value: '  ' } });
   chatPage.onPlanDecline({ currentTarget: { dataset: { id: 'plan-1' } } });
-  assert.deepStrictEqual(lastResolved.answer, { action: 'accept', content: { decision: 'revise' } });
+  assert.deepStrictEqual(lastResolved.answer, { action: 'decline' });
+  assert.strictEqual(lastResolved.approved, false);
+
+  // U-03：多题向导「跳过本题」只推进题目不整卷取消；右上角取消落墨印(approved=false)而非照办红印
+  lastResolved = null;
+  chatPage.data.cards = [{
+    id: 'wiz-1',
+    kind: 'userInput',
+    questions: [
+      { question: 'Q1', options: [{ id: 'a', label: 'A' }] },
+      { question: 'Q2', options: [{ id: 'b', label: 'B' }] },
+    ],
+    wizardIndex: 0,
+    wizardSelections: { 0: ['a'] },
+    wizardTexts: {},
+  }];
+  chatPage.data.cards[0].qnow = chatPage.wizardView(chatPage.data.cards[0]);
+  chatPage.onWizardSkip({ currentTarget: { dataset: { id: 'wiz-1' } } });
+  assert.strictEqual(lastResolved, null, '跳过单题不得直接下发 cancel 整卷取消');
+  assert.strictEqual(chatPage.data.cards[0].wizardIndex, 1);
+  assert.strictEqual(chatPage.data.cards[0].wizardSelections[0], undefined);
+  chatPage.onWizardCancel({ currentTarget: { dataset: { id: 'wiz-1' } } });
+  assert.deepStrictEqual(lastResolved, { id: 'wiz-1', answer: { action: 'cancel' }, approved: false });
+
   assert.strictEqual(chatPage.permissionOptionId({ options: [], scope: 'once' }, false), 'deny');
+
+  // U-04：胶囊右侧避让宽度计算 >= 88px
+  const layout = require('../utils/layout.js');
+  assert.ok(layout.capsuleRightPadding() >= 88);
 
   // 3) files.js 中文内容 UTF-8 字节长 == totalBytes 时不得误判截断
   const cjk = '朱批中文预览内容';

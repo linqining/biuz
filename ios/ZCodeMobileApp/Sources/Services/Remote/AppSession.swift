@@ -626,6 +626,7 @@ final class AppSession {
         // 先装配 Store 再切 mode（装配完成后 UI 才切换数据源）
         await assembleRemoteStores(info: info, workspace: connection.workspace)
         mode = .connected(server)
+        Task { await NotificationService.shared.requestAuthorizationIfNeeded() }
         // 008 版本守卫：链接声明 vs 实际桌面版本（web webRemoteControlVersion 同口径）
         versionMismatch = VersionGuard.mismatch(
             linkVersion: server.relay?.desktopAppVersion,
@@ -1528,6 +1529,7 @@ final class AppSession {
         switch mode {
         case .connecting(let server) where server.relay != nil:
             mode = .connected(server)
+            Task { await NotificationService.shared.requestAuthorizationIfNeeded() }
         case .connected:
             break
         default:

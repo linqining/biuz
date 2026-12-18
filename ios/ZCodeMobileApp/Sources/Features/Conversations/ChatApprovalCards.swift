@@ -315,9 +315,10 @@ struct ApprovalInteractionCard: View {
                     } label: {
                         Text("拒绝")
                             .font(T.font(14, .semibold))
-                            .foregroundColor(T.red)
+                            .foregroundColor(T.text)
                             .frame(maxWidth: .infinity, minHeight: 48)
-                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.redLine, lineWidth: 1))
+                            .contentShape(RoundedRectangle(cornerRadius: T.rM))
+                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                     }
                     .disabled(deciding || snoozing
                               || !matrix.canDecide(approved: false, always: scope == .always))
@@ -353,7 +354,7 @@ struct ApprovalInteractionCard: View {
         .padding(T.sp3)
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.orange.opacity(0.55), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
         // 首帧按服务端 options 组合定默认档（首个两方向齐全的档）
         .onAppear {
             scope = matrix.defaultScopeAlways() ? .always : .once
@@ -539,8 +540,9 @@ struct PluginInstallInteractionCard: View {
                 } label: {
                     Text("跳过")
                         .font(T.font(14, .semibold))
-                        .foregroundColor(T.text2)
+                        .foregroundColor(T.text)
                         .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(RoundedRectangle(cornerRadius: T.rM))
                         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                 }
                 .disabled(deciding)
@@ -571,7 +573,7 @@ struct PluginInstallInteractionCard: View {
         .padding(T.sp3)
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.seal.opacity(0.5), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-plugin-card")
     }
@@ -603,8 +605,28 @@ struct PlanApprovalCard: View {
     let interaction: RemotePendingInteraction
     @State private var deciding = false
     @State private var feedbackText = ""
+    @State private var showFullscreenReview = false
     // A-3/U-5：计划决议失败如实回显（回执拒绝/未送达），卡片不撤、按钮恢复
     @State private var decisionError: String?
+
+    private var trimmedFeedback: String {
+        feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasFeedback: Bool {
+        !trimmedFeedback.isEmpty
+    }
+
+    /// U-02 纯函数：主按钮决议路由。当用户输入非空修改意见时，主按钮自动切为修订路径
+    /// （`action: "decline"` + `feedback: trimmed`，由 `buildPlanApprovalAnswer` 封装为带意见修订载荷），
+    /// 绝不静默传 `nil` 吞掉用户已填文字。
+    static func resolvePrimaryDecision(feedbackText: String) -> (action: String, approved: Bool, feedback: String?) {
+        let trimmed = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return (action: "accept", approved: true, feedback: nil)
+        }
+        return (action: "decline", approved: false, feedback: trimmed)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
@@ -615,7 +637,24 @@ struct PlanApprovalCard: View {
                 Text("计划待确认")
                     .font(T.font(14, .semibold))
                     .foregroundColor(T.text)
-                Spacer()
+                Spacer(minLength: 4)
+                if let plan = interaction.planText, !plan.isEmpty {
+                    Button {
+                        showFullscreenReview = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("全屏审阅")
+                                .font(T.font(12, .semibold))
+                        }
+                        .foregroundColor(T.text2)
+                        .padding(.horizontal, T.sp2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("05-act-plan-fullscreen")
+                }
                 StatusPill(text: "待审批", kind: .wait, compact: true)
             }
             if let title = interaction.title, !title.isEmpty {
@@ -645,9 +684,10 @@ struct PlanApprovalCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: T.rS))
                 .accessibilityIdentifier("05-plan-body")
             }
-            TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText)
+            TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText, axis: .vertical)
+                .lineLimit(1...4)
                 .textFieldStyle(.plain)
-                .font(T.font(12))
+                .font(T.font(13))
                 .foregroundColor(T.text)
                 .padding(.horizontal, T.sp2)
                 .padding(.vertical, 8)
@@ -656,21 +696,22 @@ struct PlanApprovalCard: View {
                 .accessibilityIdentifier("05-plan-feedback")
             HStack(spacing: 10) {
                 Button {
-                    decide(approved: false)
+                    decideReject()
                 } label: {
                     Text("驳回计划")
                         .font(T.font(14, .semibold))
-                        .foregroundColor(T.red)
+                        .foregroundColor(T.text)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.redLine, lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: T.rM))
+                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                 }
                 .disabled(deciding)
                 .accessibilityIdentifier("05-act-plan-reject")
 
                 Button {
-                    decide(approved: true)
+                    decidePrimary()
                 } label: {
-                    Text("放行计划")
+                    Text(hasFeedback ? LocalizedStringKey("按修改意见重拟") : LocalizedStringKey("放行计划"))
                         .font(T.font(14, .semibold))
                         .foregroundColor(T.onSeal)
                         .frame(maxWidth: .infinity, minHeight: 48)
@@ -693,28 +734,149 @@ struct PlanApprovalCard: View {
         .padding(T.sp3)
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.blue.opacity(0.55), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .sheet(isPresented: $showFullscreenReview) {
+            PlanFullscreenReviewSheet(
+                title: interaction.title,
+                planText: interaction.planText ?? "",
+                feedbackText: $feedbackText,
+                deciding: deciding,
+                decisionError: decisionError,
+                hasFeedback: hasFeedback,
+                onReject: { decideReject() },
+                onPrimary: { decidePrimary() },
+                onClose: { showFullscreenReview = false }
+            )
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-plan-card")
     }
 
-    /// A-3：计划族 answer={action:"accept"|"decline"}（原 approved/scope 平铺形态是
-    /// wire 不存在的键）。cancel 不设按钮——「稍后处理」snooze 独立命令承担挂起语义
-    /// ；content（可选理由）首版不做输入，键缺省不发。
-    private func decide(approved: Bool) {
+    private func decideReject() {
+        runDecision(action: "decline", feedback: hasFeedback ? trimmedFeedback : nil)
+    }
+
+    private func decidePrimary() {
+        let resolved = Self.resolvePrimaryDecision(feedbackText: feedbackText)
+        runDecision(action: resolved.action, feedback: resolved.feedback)
+    }
+
+    private func runDecision(action: String, feedback: String?) {
         deciding = true
         Task {
             if let failure = await viewModel.decidePlan(
                 interaction,
-                action: approved ? "accept" : "decline",
-                feedback: approved ? nil : feedbackText) {
+                action: action,
+                feedback: feedback) {
                 decisionError = failure
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             } else {
                 decisionError = nil
+                showFullscreenReview = false
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
             deciding = false
+        }
+    }
+}
+
+/// U-02：计划全屏审阅 Sheet（完整阅读长 Markdown 计划书 + 底部吸底多行批注与决议按钮）
+private struct PlanFullscreenReviewSheet: View {
+    let title: String?
+    let planText: String
+    @Binding var feedbackText: String
+    let deciding: Bool
+    let decisionError: String?
+    let hasFeedback: Bool
+    let onReject: () -> Void
+    let onPrimary: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: T.sp3) {
+                    if let title, !title.isEmpty {
+                        Text(title)
+                            .font(T.font(17, .bold))
+                            .foregroundColor(T.text)
+                    }
+                    MarkdownMessageBody(text: planText, streaming: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(T.sp4)
+            }
+            .background(T.bg)
+            .navigationTitle("计划审阅")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        onClose()
+                    } label: {
+                        Text("完成")
+                            .font(T.font(15, .semibold))
+                            .foregroundColor(T.text)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("05-plan-review-close")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: T.sp2) {
+                    TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText, axis: .vertical)
+                        .lineLimit(1...4)
+                        .textFieldStyle(.plain)
+                        .font(T.font(13))
+                        .foregroundColor(T.text)
+                        .padding(.horizontal, T.sp3)
+                        .padding(.vertical, 10)
+                        .background(T.bgInput)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                        .accessibilityIdentifier("05-plan-review-feedback")
+                    if let decisionError {
+                        Text(decisionError)
+                            .font(T.font(11))
+                            .foregroundColor(T.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    HStack(spacing: 10) {
+                        Button(action: onReject) {
+                            Text("驳回计划")
+                                .font(T.font(14, .semibold))
+                                .foregroundColor(T.text)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .contentShape(RoundedRectangle(cornerRadius: T.rM))
+                                .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+                        }
+                        .disabled(deciding)
+                        .accessibilityIdentifier("05-plan-review-reject")
+
+                        Button(action: onPrimary) {
+                            Text(hasFeedback ? LocalizedStringKey("按修改意见重拟") : LocalizedStringKey("放行计划"))
+                                .font(T.font(14, .semibold))
+                                .foregroundColor(T.onSeal)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(T.seal)
+                                .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                        }
+                        .buttonStyle(PressableButtonStyle(ctaHaptic: true))
+                        .disabled(deciding)
+                        .accessibilityIdentifier("05-plan-review-approve")
+                    }
+                }
+                .padding(.horizontal, T.sp4)
+                .padding(.top, T.sp3)
+                .padding(.bottom, T.sp2)
+                .background(
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Rectangle().fill(T.tabbarBg))
+                        .overlay(alignment: .top) { Divider().overlay(T.border) }
+                        .ignoresSafeArea(edges: .bottom)
+                )
+            }
         }
     }
 }
@@ -769,7 +931,7 @@ struct WorkspaceHookReviewCard: View {
         .padding(T.sp3)
         .background(T.bgCard)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.orange.opacity(0.55), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
         .onAppear {
             preselectPendingItems()
         }
@@ -1036,15 +1198,60 @@ struct UserInputInteractionCard: View {
     @State private var snoozeUnsupported = false
     @State private var autoSnoozeSent = false
     @State private var errorText: String?
+    @State private var showCancelConfirm = false
     /// G22 多题向导索引（questions.count>1 时逐题呈现；selections/texts 按 qid 键
     /// 天然保留——上游「drafts 引用不重置，回退不清已答」同语义，ElicitationDialog
     /// .ts:353-373【实证·上游仓】；hasPrevious = index>0 :686）
     @State private var questionIndex = 0
 
+    /// U-03 纯函数：判断当前用户是否已选或已填至少 1 题草稿（右上角 ✕ 取消前需二次确认防误触）
+    static func hasAnyDraftAnswer(
+        selections: [String: Set<String>],
+        texts: [String: String],
+        simpleSelection: String? = nil,
+        simpleText: String = ""
+    ) -> Bool {
+        if selections.values.contains(where: { !$0.isEmpty }) { return true }
+        if texts.values.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return true }
+        if simpleSelection != nil { return true }
+        return !simpleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// U-03 纯函数：跳过当前题——清空本题选择与输入；非末题推进下一题，末题停留原位（绝不直接裸交整卷）。
+    static func applySkipCurrentQuestion(
+        index: Int,
+        questions: [RemoteInteractionQuestion],
+        selections: inout [String: Set<String>],
+        texts: inout [String: String]
+    ) -> Int {
+        guard !questions.isEmpty else { return 0 }
+        let clamped = min(max(0, index), questions.count - 1)
+        let qid = questions[clamped].id
+        selections.removeValue(forKey: qid)
+        texts.removeValue(forKey: qid)
+        if clamped < questions.count - 1 {
+            return clamped + 1
+        }
+        return clamped
+    }
+
     private var prompt: String {
         interaction.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             ? interaction.title!
             : String(localized: "Agent 提问")
+    }
+
+    private func requestCancel() {
+        if Self.hasAnyDraftAnswer(
+            selections: selections,
+            texts: texts,
+            simpleSelection: simpleSelection,
+            simpleText: simpleText
+        ) {
+            showCancelConfirm = true
+        } else {
+            skip()
+        }
     }
 
     var body: some View {
@@ -1058,6 +1265,17 @@ struct UserInputInteractionCard: View {
                     .foregroundColor(T.text)
                 Spacer()
                 StatusPill(text: String(localized: "提问"), kind: .wait, compact: true)
+                Button {
+                    requestCancel()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(T.text3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(submitting)
+                .accessibilityIdentifier("05-userinput-cancel")
             }
             if interaction.questions.isEmpty {
                 simpleQuestion
@@ -1084,22 +1302,13 @@ struct UserInputInteractionCard: View {
                         .accessibilityIdentifier("05-userinput-previous")
                     }
                     Spacer()
-                    Button(String(localized: "取消")) { skip() }
-                        .font(T.font(13, .medium))
-                        .foregroundColor(T.text3)
-                        .frame(minHeight: 44)
-                        .disabled(submitting)
-                        .accessibilityIdentifier("05-userinput-cancel")
                     Button(String(localized: "跳过此题")) {
                         snoozeAutoResolutionOnInteract()
-                        let qid = questions[index].id
-                        selections.removeValue(forKey: qid)
-                        texts.removeValue(forKey: qid)
-                        if index < questions.count - 1 {
-                            questionIndex = index + 1
-                        } else {
-                            submitQuestions()
-                        }
+                        questionIndex = Self.applySkipCurrentQuestion(
+                            index: index,
+                            questions: questions,
+                            selections: &selections,
+                            texts: &texts)
                     }
                         .font(T.font(13, .medium))
                         .foregroundColor(T.text3)
@@ -1135,7 +1344,7 @@ struct UserInputInteractionCard: View {
                     questionBlock(question)
                 }
                 HStack(spacing: T.sp2) {
-                    Button(String(localized: "跳过")) { skip() }
+                    Button(String(localized: "跳过")) { requestCancel() }
                         .font(T.font(13, .medium))
                         .foregroundColor(T.text3)
                         .frame(minHeight: 44)
@@ -1173,7 +1382,21 @@ struct UserInputInteractionCard: View {
                     .disabled(snoozing || submitting)
             }
         }
-        .card()
+        .padding(T.sp3)
+        .background(T.bgCard)
+        .clipShape(RoundedRectangle(cornerRadius: T.rM))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .confirmationDialog(
+            "放弃已填写的回答并取消提问？",
+            isPresented: $showCancelConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("放弃并取消", role: .destructive) {
+                skip()
+            }
+            .accessibilityIdentifier("05-userinput-confirm-cancel")
+            Button("继续填写", role: .cancel) {}
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-userinput-card")
     }

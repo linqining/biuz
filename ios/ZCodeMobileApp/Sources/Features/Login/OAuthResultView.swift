@@ -4,6 +4,7 @@ import SwiftUI
 
 struct OAuthSuccessView: View {
     @Environment(AppSession.self) private var session
+    @Environment(AppSettingsModel.self) private var settings
     var onContinue: () -> Void
 
     /// 登录直达会话（项 1）状态机：进入本页即自动尝试连上已配对的桌面端
@@ -36,8 +37,10 @@ struct OAuthSuccessView: View {
 
                 if let userInfo = session.oauthUserInfo, let tokenSet = session.oauthTokenSet {
                     userCard(userInfo)
-                    tokenSetSummary(tokenSet)
-                    bearerNote
+                    if settings.effectiveDeveloperMode {
+                        tokenSetSummary(tokenSet)
+                        bearerNote
+                    }
                 }
                 autoLinkSection
                 Spacer(minLength: 16)
@@ -288,7 +291,9 @@ struct OAuthSuccessView: View {
                 Text(userInfo.displayName)
                     .font(T.font(17, .heavy))
                     .foregroundColor(T.text)
-                Text("@\(userInfo.username) · \(userInfo.id)")
+                Text(settings.effectiveDeveloperMode
+                     ? "@\(userInfo.username) · \(userInfo.id)"
+                     : (userInfo.username.isEmpty ? "Z.ai" : "@\(userInfo.username)"))
                     .font(T.mono(12))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
@@ -403,7 +408,7 @@ struct OAuthAvatar: View {
     private var fallback: some View {
         Text(String(userInfo.displayName.prefix(1)).uppercased())
             .font(T.font(size * 0.4, .heavy))
-            .foregroundColor(.white)
+            .foregroundColor(T.text)
             .frame(width: size, height: size)
             .background(T.bgInput)
     }
@@ -421,6 +426,7 @@ struct OAuthAvatar: View {
 // MARK: - O3-B 失败 / 用户取消 · 重试（五态对照）
 
 struct OAuthFailureView: View {
+    @Environment(AppSettingsModel.self) private var settings
     let error: OAuthError
     let stateValue: String
     var onRetry: () -> Void
@@ -460,9 +466,13 @@ struct OAuthFailureView: View {
                     .accessibilityIdentifier("o3-btn-skip")
                 }
 
-                comparisonList
+                if settings.effectiveDeveloperMode {
+                    comparisonList
+                }
                 Spacer(minLength: 12)
-                Text(String(localized: "重试保留发起参数（client_id / redirect_uri）并重置一次性 state\n登录非使用前提：可跳过登录直接连接局域网桌面端"))
+                Text(settings.effectiveDeveloperMode
+                     ? String(localized: "重试保留发起参数（client_id / redirect_uri）并重置一次性 state\n登录非使用前提：可跳过登录直接连接局域网桌面端")
+                     : String(localized: "局域网直连电脑无需登录账号，可直接跳过并扫码配对"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
                     .multilineTextAlignment(.center)
@@ -488,18 +498,20 @@ struct OAuthFailureView: View {
                     Text(error.title)
                         .font(T.font(15, .bold))
                         .foregroundColor(T.text)
-                    HStack(spacing: 8) {
-                        Text(errCode)
-                            .font(T.mono(11))
-                            .foregroundColor(T.text2)
-                            .padding(.horizontal, T.sp2)
-                            .padding(.vertical, 3)
-                            .background(T.bgInput)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .accessibilityIdentifier("o3-err-code")
-                        Text("state=\(OAuthCredentialStore.maskPrefixSuffix(stateValue))")
-                            .font(T.mono(11))
-                            .foregroundColor(T.text3)
+                    if settings.effectiveDeveloperMode {
+                        HStack(spacing: 8) {
+                            Text(errCode)
+                                .font(T.mono(11))
+                                .foregroundColor(T.text2)
+                                .padding(.horizontal, T.sp2)
+                                .padding(.vertical, 3)
+                                .background(T.bgInput)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .accessibilityIdentifier("o3-err-code")
+                            Text("state=\(OAuthCredentialStore.maskPrefixSuffix(stateValue))")
+                                .font(T.mono(11))
+                                .foregroundColor(T.text3)
+                        }
                     }
                 }
             }
@@ -523,17 +535,31 @@ struct OAuthFailureView: View {
     }
 
     private var explanation: String {
+        if settings.effectiveDeveloperMode {
+            switch error {
+            case .userCancelled:
+                return String(localized: "你在授权 Sheet 中取消了授权（✕ / 下拉抓手 / 页内「取消」等价），未产生 code 亦无 error 参数。重新登录即可再次发起，登录状态不受影响。")
+            case .serverError(let detail):
+                return String(localized: "授权服务器返回 error=\(detail)。可重试或改用 BigModel 登录；若持续出现请检查账号状态。")
+            case .stateMismatch:
+                return String(localized: "回调 state 与发起值不一致或缺失（state 必填，防 CSRF）。为安全起见不接受降级，请重新发起授权。")
+            case .exchangeFailed(let detail):
+                return String(localized: "POST /api/v1/oauth/token 失败（\(detail)）。请检查网络后重试；code/token 不回显。")
+            case .keychainFailed:
+                return String(localized: "令牌交换成功但凭据写入 Keychain 失败。请重试登录；若持续失败请检查系统存储设置。")
+            }
+        }
         switch error {
         case .userCancelled:
-            return String(localized: "你在授权 Sheet 中取消了授权（✕ / 下拉抓手 / 页内「取消」等价），未产生 code 亦无 error 参数。重新登录即可再次发起，登录状态不受影响。")
-        case .serverError(let detail):
-            return String(localized: "授权服务器返回 error=\(detail)。可重试或改用 BigModel 登录；若持续出现请检查账号状态。")
+            return String(localized: "你已取消本次登录授权。可随时点击重新登录，或跳过登录先连接局域网电脑。")
+        case .serverError:
+            return String(localized: "账号授权未通过，请重试或切换登录方式；若持续失败请检查账号状态。")
         case .stateMismatch:
-            return String(localized: "回调 state 与发起值不一致或缺失（state 必填，防 CSRF）。为安全起见不接受降级，请重新发起授权。")
-        case .exchangeFailed(let detail):
-            return String(localized: "POST /api/v1/oauth/token 失败（\(detail)）。请检查网络后重试；code/token 不回显。")
+            return String(localized: "本次登录安全校验已过期或未通过，请重新发起登录。")
+        case .exchangeFailed:
+            return String(localized: "登录验证请求失败，请检查手机网络连接后重试。")
         case .keychainFailed:
-            return String(localized: "令牌交换成功但凭据写入 Keychain 失败。请重试登录；若持续失败请检查系统存储设置。")
+            return String(localized: "登录信息未能保存到本机安全存储，请重试登录。")
         }
     }
 

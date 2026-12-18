@@ -170,7 +170,10 @@
     <string name="chat_card_reject">拒绝</string>
     <string name="chat_card_plan_title">计划待确认</string>
     <string name="chat_card_plan_accept">放行计划</string>
+    <string name="chat_card_plan_revise">按修改意见重拟</string>
     <string name="chat_card_plan_decline">驳回计划</string>
+    <string name="chat_card_plan_feedback_placeholder">修改意见或拒绝理由（可选）</string>
+    <string name="chat_card_plan_fullscreen">全屏审阅</string>
     <string name="chat_card_question_title">Agent 提问</string>
     <string name="chat_card_question_hint">输入回答…</string>
     <string name="chat_card_question_send">发送</string>
@@ -200,6 +203,11 @@
     <string name="attach_camera_fail">拍照读取失败，已跳过</string>
     <string name="chat_wizard_previous">上一题</string>
     <string name="chat_wizard_next">下一题</string>
+    <string name="chat_wizard_skip_current">跳过此题</string>
+    <string name="chat_wizard_cancel_confirm_title">放弃已填写的回答？</string>
+    <string name="chat_wizard_cancel_confirm_body">取消后本次提问将直接关闭，已选择或填写的内容不会提交。</string>
+    <string name="chat_wizard_cancel_confirm_act">放弃并取消</string>
+    <string name="chat_wizard_cancel_keep_act">继续填写</string>
     <string name="chat_card_question_skip">跳过</string>
     <string name="chat_card_question_submit_all">提交回答</string>
     <string name="chat_wizard_supplement">补充回答（可选）</string>
@@ -432,7 +440,14 @@
     <string name="settings_row_about_sub">版本与执行边界</string>
     <string name="settings_dev_group_title">开发者</string>
     <string name="settings_row_dev_mode">开发者模式</string>
-    <string name="settings_row_dev_mode_sub">连接页显示手动输入 / 桌面端开启指引 / 令牌说明</string>
+    <string name="settings_row_dev_mode_sub">显示连接诊断详情、命令行参数与调试工具</string>
+    <string name="settings_row_notifications">通知提醒</string>
+    <string name="settings_row_notifications_sub">待审批请求与任务完成或失败时发送提醒</string>
+    <string name="settings_row_notifications_denied_sub">系统通知权限未开启 · 点按前往设置</string>
+    <string name="notif_channel_approvals_name">待审批提醒</string>
+    <string name="notif_channel_approvals_desc">需要你批准的操作与提问提醒</string>
+    <string name="notif_channel_tasks_name">任务进度通知</string>
+    <string name="notif_channel_tasks_desc">任务完成或失败通知</string>
     <string name="settings_dev_announce_on">开发者模式已开启</string>
     <string name="settings_dev_announce_off">开发者模式已关闭</string>
     <string name="settings_foot_brand">朱批 · works with ZCode</string>
@@ -518,13 +533,19 @@
     <string name="connect_delete_record">删除记录</string>
     <string name="connect_dev_target_fmt">目标 %1$s（开发者模式可在连接页手动改址/改令牌）</string>
     <string name="connect_manual_show">手动输入地址连接</string>
+    <string name="connect_manual_link_entry">通过地址或配对链接连接</string>
     <string name="connect_manual_hide">收起手动连接</string>
     <string name="connect_address_label">地址 · host:port 或完整链接</string>
+    <string name="connect_address_label_simple">电脑地址或配对链接</string>
     <string name="connect_address_hint">192.168.1.24:3030</string>
     <string name="connect_token_label">访问令牌（可选）</string>
     <string name="connect_token_hint">安全输入 · 可选：--no-token 部署可留空；完整链接里的 token 自动拆解</string>
+    <string name="connect_token_hint_simple">粘贴完整配对链接时会自动识别，无需单独填写</string>
     <string name="connect_guide_title">如何在桌面端开启？ · $ zcode --web --host 0.0.0.0</string>
+    <string name="connect_guide_title_simple">如何在电脑上开启远程连接？</string>
     <string name="connect_guide_body">① 桌面机执行 zcode --web --host 0.0.0.0 [--port 3030]，终端打印带令牌链接（http://&lt;LAN-IP&gt;:&lt;port&gt;/?token=…）\n② 手机与桌面端须同一局域网；Android 无「本地网络」权限弹窗，若超时先查热点/VPN 隔离\n③ 令牌随链接下发、仅保存在本机应用私有存储；--no-token 部署（authRequired=false）令牌可留空</string>
+    <string name="connect_guide_body_simple">① 在电脑端打开应用，进入「远程控制」并开启手机连接，屏幕会显示二维码与配对链接。\n② 点上方「扫码连接」扫描二维码，或复制配对链接粘贴到地址栏。\n③ 若使用局域网直连，请确认手机与电脑连接在同一 Wi‑Fi 网络下。</string>
+    <string name="connect_forget_computer">忘记此电脑</string>
     <string name="connect_delete_title">删除此服务器记录？</string>
     <string name="connect_delete_msg_fmt">将清除已保存的「%1$s」地址与访问令牌。</string>
     <string name="connect_delete_confirm">删除</string>
@@ -552,6 +573,8 @@
     <string name="connect_fail_s_owned_body">这台电脑用的是另一个 Z.ai 账号，请切换到相同的账号。</string>
     <string name="connect_fail_s_stale_title">连接已失效</string>
     <string name="connect_fail_s_stale_body">电脑上的连接二维码已更新，请重新扫码。</string>
+    <string name="connect_fail_s_lan_auth_title">配对凭证已更新</string>
+    <string name="connect_fail_s_lan_auth_body">电脑端重启后本地连接凭证已更新，请重新扫描电脑上的二维码。</string>
     <string name="connect_fail_s_closed_title">远程控制已关闭</string>
     <string name="connect_fail_s_closed_body">请在电脑上重新打开远程控制，再重连。</string>
     <string name="connect_fail_s_conflict_title">已被其他手机接管</string>
@@ -578,11 +601,15 @@
     <string name="scan_fallback_manual">改用手动输入连接</string>
     <string name="scan_retry_permission">重新请求相机权限</string>
     <string name="scan_close_cd">关闭</string>
+    <string name="scan_gallery_action">相册</string>
+    <string name="scan_gallery_no_qr">未在图片中识别到二维码，请选择清晰的配对二维码截图</string>
     <string name="scan_viewfinder_hint">对准桌面端出示的连接二维码\nhttp(s)://host:port/?token=…</string>
+    <string name="scan_viewfinder_hint_simple">支持扫描电脑端远程控制二维码，或点右上角从相册选图</string>
+    <string name="scan_denied_body_simple">扫码识别电脑端二维码需要相机权限。你也可以从相册选取二维码截图，或直接输入连接地址。</string>
     <string name="scan_cam_init_fail_fmt">相机初始化失败 · %1$s</string>
     <string name="scan_cam_unavailable_fmt">相机不可用 · %1$s</string>
     <string name="scan_back_fallback">返回 · 改用剪贴板/手动输入</string>
-    <string name="scan_unrecognized">未识别的二维码内容 · 期望 http(s)://host:port/?token=…</string>
+    <string name="scan_unrecognized">未识别到有效的配对二维码，请扫描电脑端「远程控制」显示的二维码</string>
 
     <!-- 会话列表（横幅/空态/分组之外的存量文案已用 chat_* 系键） -->
     <string name="sessions_connect_failed_fmt">桌面端连接失败 · %1$s</string>
@@ -702,9 +729,9 @@
     <string name="files_load_failed_title">文件变更读取失败</string>
     <string name="files_action_retry">重试</string>
     <string name="files_empty_clean">工作区是干净的</string>
-    <string name="files_empty_clean_detail">没有待审查的变更，或已全部处理完毕</string>
+    <string name="files_empty_clean_detail">当前列表暂无文件变更</string>
     <string name="files_empty_session">本会话暂无文件变更</string>
-    <string name="files_empty_session_detail">该会话尚未产生文件写入，或变更已回退</string>
+    <string name="files_empty_session_detail">该会话尚未产生文件写入</string>
     <string name="files_browse_tree">浏览工作区文件</string>
     <string name="files_tab_unstaged">未暂存</string>
     <string name="files_tab_staged">已暂存</string>
@@ -712,13 +739,13 @@
     <string name="files_tab_branch">分支对比</string>
     <string name="files_n_files">%1$d 个文件</string>
     <string name="files_more_notice">仅显示前 20 个文件，更多变更请在桌面端查看</string>
-    <string name="files_card_approve">批准</string>
-    <string name="files_card_reject">拒绝</string>
+    <string name="files_card_approve">暂存</string>
+    <string name="files_card_reject">取消暂存</string>
     <string name="files_card_processing">处理中…</string>
-    <string name="files_card_approved">已批准</string>
-    <string name="files_card_rejected">已回退</string>
-    <string name="files_approve_all">全部批准（%1$d）</string>
-    <string name="files_approve_all_processing">全部批准中…</string>
+    <string name="files_card_approved">已暂存</string>
+    <string name="files_card_rejected">已取消暂存</string>
+    <string name="files_approve_all">全部暂存（%1$d）</string>
+    <string name="files_approve_all_processing">全部暂存中…</string>
     <string name="tree_title">工作区文件</string>
     <string name="tree_search_hint">搜索文件</string>
     <string name="tree_loading">正在读取工作区…</string>
@@ -987,6 +1014,8 @@
     <string name="gate_reconnect">立即重连</string>
     <string name="gate_login">登录 Z.ai 账号</string>
     <string name="gate_rescan">重新扫码配对</string>
+    <string name="gate_lan_401_detail">电脑端重启后本地连接凭证已更新，请重新扫码配对</string>
+    <string name="gate_switch_computer">切换其他电脑</string>
     <string name="gate_switch_title">连不上？换一种方式试试</string>
     <string name="gate_last_connected_fmt">上次连接：%1$s</string>
     <string name="gate_day_today">今天</string>

@@ -15,7 +15,7 @@
   ],
   "window": {
     "navigationStyle": "custom",
-    "backgroundColor": "#171717",
+    "backgroundColor": "#f7f3ec",
     "backgroundTextStyle": "dark",
     "enablePullDownRefresh": false
   },

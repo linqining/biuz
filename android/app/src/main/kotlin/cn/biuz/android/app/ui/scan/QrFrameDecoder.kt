@@ -3,10 +3,13 @@ package cn.biuz.android.app.ui.scan
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.LuminanceSource
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
+import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import java.nio.ByteBuffer
 
@@ -87,6 +90,44 @@ object QrFrameDecoder {
             }
         }
         return null
+    }
+
+    /**
+     * P-05 相册选图二维码解码（纯 JVM ARGB 像素数组进出，零 Android 类依赖，单测可直测）：
+     * 依次尝试 RGBLuminanceSource（Hybrid + GlobalHistogram + 反色适配暗色截图）与
+     * BT.601 Y 亮度平面（含 90° 旋转重试），未识别到二维码返回 null（绝不外抛）。
+     */
+    fun decodeArgbQr(pixels: IntArray, width: Int, height: Int): String? {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        fun tryDecodeSource(source: LuminanceSource): String? {
+            for (bitmap in listOf(
+                BinaryBitmap(HybridBinarizer(source)),
+                BinaryBitmap(GlobalHistogramBinarizer(source)),
+            )) {
+                try {
+                    return MultiFormatReader().decode(bitmap, HINTS).text
+                } catch (_: Exception) {
+                    // 继续尝试下一二值化器
+                }
+            }
+            return null
+        }
+        try {
+            val rgbSource = RGBLuminanceSource(width, height, pixels)
+            tryDecodeSource(rgbSource)?.let { return it }
+            tryDecodeSource(rgbSource.invert())?.let { return it }
+        } catch (_: Exception) {
+            // 回落亮度平面路径
+        }
+        val luma = ByteArray(width * height)
+        for (i in 0 until width * height) {
+            val argb = pixels[i]
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            luma[i] = (((77 * r + 150 * g + 29 * b) shr 8) and 0xFF).toByte()
+        }
+        return decodeYQr(luma, width, height)
     }
 
     /**

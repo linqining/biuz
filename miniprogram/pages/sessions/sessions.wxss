@@ -49,7 +49,7 @@
   border-radius: var(--radius-md);
 }
 .nav__new:active {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--color-press);
 }
 .nav__new-icon {
   font-size: var(--font-base);
@@ -90,7 +90,7 @@
   font-size: var(--font-base);
 }
 .toolbar__action:active {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--color-press);
 }
 
 /* ---- 列表 ---- */
@@ -207,13 +207,13 @@
   justify-content: center;
 }
 
-/* 片三：未连接态「连接桌面端」入口 */
+/* 片三：未连接态「连接桌面端」入口（主 CTA 朱磦实底，深浅双档可见） */
 .list__connect-btn {
   margin: 24rpx auto 0;
   width: 320rpx;
-  background: #111827;
-  color: #ffffff;
-  border-radius: 12rpx;
+  background: var(--color-seal);
+  color: var(--color-on-seal);
+  border-radius: var(--radius-md);
   font-size: 28rpx;
 }
 
@@ -221,7 +221,7 @@
 .pinned-more {
   padding: 16rpx 24rpx;
   font-size: 26rpx;
-  color: #8a8f98;
+  color: var(--color-muted);
 }
 
 /* G36 分组组头色点 */
@@ -229,4 +229,4 @@
   width: 16rpx; height: 16rpx; border-radius: 50%;
   margin-right: 12rpx; flex-shrink: 0;
 }
-.group-head__dot--gray { background: #d4d4d8; }
+.group-head__dot--gray { background: var(--color-border-strong); }

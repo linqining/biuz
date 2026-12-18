@@ -513,6 +513,47 @@ function savedWorkflowForRun(sessionId, runId) {
 }
 
 /**
+ * 新建会话（v4 `createSession`，sessionId: null）。
+ * firstText 非空时作为 `firstInput.text` 随建会话一并下发启动首轮；留空则建空草稿会话。
+ */
+function createSession(firstText) {
+  const face = commandFace;
+  if (!face.client) {
+    return Promise.resolve({ ok: false, text: '未连接桌面端' });
+  }
+  const rpcCommand = require('./rpc-command.js');
+  const trimmed = typeof firstText === 'string' ? firstText.trim() : '';
+  const payload = trimmed ? { firstInput: { text: trimmed } } : {};
+  const createArgs = rpcCommand.makeSendConversationArgs({
+    clientId: face.clientId,
+    type: 'createSession',
+    payload: payload,
+    sessionId: null,
+    workspacePath: face.workspacePath,
+    workspaceIdentity: face.workspaceIdentity || undefined,
+  });
+  return face.client.call('zcode-agent', 'sendConversationCommandV4', createArgs)
+    .then(function (createAck) {
+      const status = rpcCommand.ackStatus(createAck);
+      if (!rpcCommand.isAuthoritativeSuccess(status)) {
+        return {
+          ok: false,
+          text: (createAck && (createAck.message || createAck.reasonCode)) || status || '创建会话失败',
+        };
+      }
+      const res = rpcCommand.ackResult(createAck);
+      const newSessionId = res && res.sessionId ? String(res.sessionId) : '';
+      if (!newSessionId) {
+        return { ok: false, text: '创建会话成功但未返回 sessionId' };
+      }
+      return { ok: true, sessionId: newSessionId };
+    })
+    .catch(function (err) {
+      return { ok: false, text: (err && err.message) || '命令未送达' };
+    });
+}
+
+/**
  * P7 两步启动已保存工作流：
  * Step 1: `createSession` (sessionId: null) → 取 ACK `result.sessionId`；
  * Step 2: `startSavedWorkflow` (sessionId: newSessionId, payload: { name, scope? })。
@@ -1092,6 +1133,7 @@ module.exports = {
   workflowRunsFor: workflowRunsFor,
   savedWorkflowForRun: savedWorkflowForRun,
   saveWorkflowRun: saveWorkflowRun,
+  createSession: createSession,
   rerunWorkflow: rerunWorkflow,
   saveTaskGroupColor: saveTaskGroupColor,
   pinTaskGroupToTop: pinTaskGroupToTop,

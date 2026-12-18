@@ -77,8 +77,8 @@ struct SessionChangesSheet: View {
                             .font(T.font(13, .semibold))
                             .foregroundColor(T.text)
                             .lineLimit(1)
-                        if viewModel.pendingCount > 0 {
-                            Text(String(localized: "\(viewModel.pendingCount) 个文件待批准"))
+                        if showsApproveAll, viewModel.pendingCount > 0 {
+                            Text(String(localized: "\(viewModel.pendingCount) 个文件待暂存"))
                                 .font(T.font(11))
                                 .foregroundColor(T.text3)
                         }
@@ -139,8 +139,8 @@ struct SessionChangesSheet: View {
 
     private var emptyDetail: String {
         viewModel.source == .session
-            ? String(localized: "该会话尚未产生文件写入，或变更已回退")
-            : String(localized: "没有待审查的变更，或已全部处理完毕")
+            ? String(localized: "该会话尚未产生文件写入")
+            : String(localized: "没有待处理的变更，或已全部处理完毕")
     }
 
     /// 「全部批准」可见性：会话源 + 未暂存源（已暂存集已入 index，无「批准」语义）
@@ -224,13 +224,13 @@ struct SessionChangesSheet: View {
                 HStack(spacing: T.sp1) {
                     if isApprovingAll { SpinnerView(size: 14) }
                     Text(isApprovingAll
-                         ? String(localized: "批准中…")
-                         : String(localized: "全部批准（\(viewModel.pendingCount)）"))
+                         ? String(localized: "暂存中…")
+                         : String(localized: "全部暂存（\(viewModel.pendingCount)）"))
                         .font(T.font(15, .semibold))
                         .foregroundColor(isApprovingAll ? T.text2 : T.onAccent)
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)
-                .background(isApprovingAll ? T.bgInput : T.seal)
+                .background(isApprovingAll ? T.bgInput : T.accent)
                 .clipShape(RoundedRectangle(cornerRadius: T.rM))
             }
             .disabled(isApprovingAll || viewModel.pendingCount == 0)
@@ -251,7 +251,7 @@ struct SessionChangesSheet: View {
     private func approveAll() {
         guard !isApprovingAll else { return }
         let pendingPaths = viewModel.files
-            .filter { !$0.isApproved && !$0.isRejected }
+            .filter { !$0.isApproved }
             .map { $0.stagePath ?? $0.path }
         guard !pendingPaths.isEmpty else { return }
         let source = viewModel.source

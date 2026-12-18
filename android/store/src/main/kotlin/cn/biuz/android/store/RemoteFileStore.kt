@@ -588,9 +588,10 @@ class RemoteFileStore(
                     val approved: Boolean
                     val rejected: Boolean
                     mutex.withLock {
-                        // 已暂存 = 桌面 git index 实态（stagePaths 落地结果）：批准标记以
-                        // 桌面实态对账，Store 重建（重连/换工作区）丢内存 localApprovals
-                        // 后「已批准」投影仍可恢复；未暂存维持本地批准回显
+                        // P-02 真实 Git 暂存对账：服务端 getChanges(unstaged) 权威表明该文件当前未暂存，
+                        // 清掉旧 localApprovals；getChanges(staged) 权威表明当前已暂存，清掉旧 localRejections。
+                        if (sourceId == "unstaged") localApprovals.remove(path)
+                        if (sourceId == "staged") localRejections.remove(path)
                         approved = sourceId == "staged" || localApprovals.contains(path)
                         rejected = localRejections.contains(path)
                     }

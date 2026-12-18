@@ -388,13 +388,12 @@ private data class PendingChange(val key: String, val newValue: JSONValue)
  * 原样上屏就是一列英文 camelCase 键（2026-11-25 用户报「桌面设置还有些英文没有对应的
  * 中文」）。只有本表收录的键才渲染；未知键（含桌面后续新增项）不展示，收录后再开。
  */
-private val keyNameRes: Map<String, Int> = mapOf(
+internal val keyNameRes: Map<String, Int> = mapOf(
     // 通用
     "locale" to R.string.desktop_key_locale,
     "localePreference" to R.string.desktop_key_localePreference,
     "receivePreviewUpdates" to R.string.desktop_key_receivePreviewUpdates,
     "autoDownloadAndInstallUpdates" to R.string.desktop_key_autoDownloadAndInstallUpdates,
-    "mobilePushEnabled" to R.string.desktop_key_mobilePushEnabled,
     "closeToTrayOnWindows" to R.string.desktop_key_closeToTrayOnWindows,
     "keepAwakeWhileRunning" to R.string.desktop_key_keepAwakeWhileRunning,
     "desktopZoomLevel" to R.string.desktop_key_desktopZoomLevel,

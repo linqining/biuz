@@ -1,11 +1,16 @@
 package cn.biuz.android.app.ui.screen
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -21,6 +26,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +39,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -74,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.settings.AppSettingsStore
 import cn.biuz.android.app.ui.scan.QrAnalyzer
+import cn.biuz.android.app.ui.scan.QrFrameDecoder
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBgCard
@@ -90,7 +100,9 @@ import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.protocol.ConnectURLParser
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 扫码取景器（L1-S / L1-S-D 同位，全屏模态）：CameraX PreviewView 取景 + ImageAnalysis
@@ -112,6 +124,7 @@ fun ScanScreen(
     session: AppSession,
     settings: AppSettingsStore,
     onClose: () -> Unit,
+    onManualInput: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -159,12 +172,16 @@ fun ScanScreen(
         }
     }
 
-    // 识别回调（分析线程到达 → 主线程处理；连接动作经 ConnectFlow 三路共用）
-    fun handleDecoded(raw: String) {
+    // 识别回调（分析线程或相册解码到达 → 主线程处理；连接动作经 ConnectFlow 三路共用）
+    fun handleDecoded(raw: String, fromGallery: Boolean = false) {
         scope.launch {
             if (connectStarted) return@launch
             if (ConnectURLParser.extractLink(raw) == null) {
-                inlineError = context.getString(R.string.scan_unrecognized)
+                val msg = context.getString(R.string.scan_unrecognized)
+                inlineError = msg
+                if (fromGallery) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
                 return@launch
             }
             connectStarted = true
@@ -172,10 +189,39 @@ fun ScanScreen(
             if (error != null) {
                 inlineError = error
                 connectStarted = false
+                if (fromGallery) {
+                    Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+                }
             } else {
                 onClose()
             }
         }
+    }
+
+    // P-05 相册选二维码截图：后台采样解码喂入 QrFrameDecoder，命中走同一 handleDecoded 回调
+    val galleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val decoded = withContext(Dispatchers.Default) {
+                decodeQrFromImageUri(context, uri)
+            }
+            if (decoded != null) {
+                handleDecoded(decoded, fromGallery = true)
+            } else {
+                val msg = context.getString(R.string.scan_gallery_no_qr)
+                inlineError = msg
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun launchGalleryPicker() {
+        inlineError = null
+        galleryLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
     }
 
     // MARK: 相机会话装配（future 监听回调承接，禁主线程阻塞等待）
@@ -198,7 +244,7 @@ fun ScanScreen(
                     val analysis = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
-                    analysis.setAnalyzer(analyzerExecutor, QrAnalyzer(onDecoded = ::handleDecoded))
+                    analysis.setAnalyzer(analyzerExecutor, QrAnalyzer(onDecoded = { raw -> handleDecoded(raw) }))
                     provider.bindToLifecycle(
                         lifecycleOwner,
                         CameraSelector.DEFAULT_BACK_CAMERA,
@@ -266,21 +312,22 @@ fun ScanScreen(
 
             permissionDenied -> {
                 CameraDeniedCard(
-                    developerMode = developerMode,
+                    inlineError = inlineError,
                     onOpenSystemSettings = {
                         context.startActivity(
                             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                                 .setData(Uri.parse("package:${context.packageName}")),
                         )
                     },
+                    onPickGallery = ::launchGalleryPicker,
                     onRetryPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    onFallback = onClose,
+                    onFallback = onManualInput ?: onClose,
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
 
             cameraError != null -> {
-                // 无相机设备/启动失败：如实呈现 + 逃生口（uses-feature 非必需的同口径降级）
+                // 无相机设备/启动失败：如实呈现 + 相册/手动输入逃生口
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -294,8 +341,11 @@ fun ScanScreen(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(BiuZSpacing.md))
-                    OutlinedButton(onClick = onClose, modifier = Modifier.height(44.dp)) {
-                        Text(stringResource(R.string.scan_back_fallback))
+                    OutlinedButton(
+                        onClick = onManualInput ?: onClose,
+                        modifier = Modifier.height(44.dp),
+                    ) {
+                        Text(stringResource(R.string.scan_fallback_manual))
                     }
                 }
             }
@@ -355,9 +405,12 @@ fun ScanScreen(
                     )
                     Spacer(Modifier.height(BiuZSpacing.xs))
                     Text(
-                        text = stringResource(R.string.scan_viewfinder_hint),
+                        text = stringResource(
+                            if (developerMode) R.string.scan_viewfinder_hint
+                            else R.string.scan_viewfinder_hint_simple,
+                        ),
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = if (developerMode) FontFamily.Monospace else FontFamily.Default,
                         color = Color.White.copy(alpha = BiuZAlpha.dense),
                         textAlign = TextAlign.Center,
                     )
@@ -373,39 +426,94 @@ fun ScanScreen(
                         )
                     }
                 }
+            }
+        }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
-                ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.scan_close_cd),
-                            tint = Color.White,
-                        )
-                    }
-                    Text(
-                        text = "扫描连接二维码",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.size(44.dp))
-                }
+        // 顶栏全状态常驻（含相机拒权态/无相机态均可点关闭或从相册选二维码）
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.scan_close_cd),
+                    tint = Color.White,
+                )
+            }
+            Text(
+                text = "扫描连接二维码",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xxs),
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(BiuZRadius.small)
+                    .clickable(onClick = ::launchGalleryPicker)
+                    .padding(horizontal = BiuZSpacing.sm)
+                    .testTag("l1-s-btn-gallery"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PhotoLibrary,
+                    contentDescription = stringResource(R.string.scan_gallery_action),
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.scan_gallery_action),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                )
             }
         }
     }
 }
+
+/**
+ * 相册 Uri → 有界采样 Bitmap（最大边 ≤ 2048px 防大图 OOM）→ ARGB 像素喂入 [QrFrameDecoder.decodeArgbQr]。
+ */
+private fun decodeQrFromImageUri(context: Context, uri: Uri): String? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, bounds)
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 2048) {
+        sample *= 2
+    }
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+        BitmapFactory.decodeStream(stream, null, decodeOpts)
+    } ?: return null
+    try {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        QrFrameDecoder.decodeArgbQr(pixels, w, h)
+    } finally {
+        bitmap.recycle()
+    }
+}.getOrNull()
 
 /**
  * 预览互操作层禁触摸拦截（Modifier 承载）：全尺寸消费全部指针事件，
@@ -423,8 +531,9 @@ private fun Modifier.androidNoTouchInterceptor(): Modifier = this.then(
 
 @Composable
 private fun CameraDeniedCard(
-    developerMode: Boolean,
+    inlineError: String?,
     onOpenSystemSettings: () -> Unit,
+    onPickGallery: () -> Unit,
     onRetryPermission: () -> Unit,
     onFallback: () -> Unit,
     modifier: Modifier = Modifier,
@@ -440,7 +549,7 @@ private fun CameraDeniedCard(
             .border(1.dp, BiuZBorder, BiuZRadius.large)
             .padding(BiuZSpacing.lg),
     ) {
-        // l1-s-card-denied：相机权限拒绝引导卡（iOS ScanView.deniedCard 同构）
+        // l1-s-card-denied：相机权限拒绝引导卡（提供系统设置、相册选码、直跳手动输入三路出口）
         Box(
             modifier = Modifier
                 .size(56.dp)
@@ -462,17 +571,19 @@ private fun CameraDeniedCard(
             color = BiuZText,
         )
         Text(
-            text = stringResource(
-                R.string.scan_denied_body_fmt,
-                stringResource(
-                    if (developerMode) R.string.scan_denied_dev_suffix
-                    else R.string.scan_denied_default_suffix,
-                ),
-            ),
+            text = stringResource(R.string.scan_denied_body_simple),
             fontSize = 12.sp,
             color = BiuZText3,
             textAlign = TextAlign.Center,
         )
+        inlineError?.let { error ->
+            Text(
+                text = error,
+                fontSize = 12.sp,
+                color = BiuZRed,
+                textAlign = TextAlign.Center,
+            )
+        }
         Button(
             onClick = onOpenSystemSettings,
             modifier = Modifier
@@ -491,13 +602,35 @@ private fun CameraDeniedCard(
             )
         }
         OutlinedButton(
+            onClick = onPickGallery,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .testTag("l1-s-denied-gallery"),
+            shape = BiuZRadius.medium,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PhotoLibrary,
+                contentDescription = null,
+                tint = BiuZText,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(BiuZSpacing.xs))
+            Text(
+                text = stringResource(R.string.scan_gallery_action),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZText,
+            )
+        }
+        OutlinedButton(
             onClick = onFallback,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp),
+                .heightIn(min = 44.dp)
+                .testTag("l1-s-btn-manual"),
             shape = BiuZRadius.medium,
         ) {
-            // l1-s-btn-manual 逃生口（两态共用语义）：回连接页（剪贴板横幅/开发者模式手输）
             Text(
                 text = stringResource(R.string.scan_fallback_manual),
                 fontSize = 14.sp,

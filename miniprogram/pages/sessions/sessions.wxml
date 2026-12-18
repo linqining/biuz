@@ -1,6 +1,6 @@
 <!-- 010-任务主页：设备行 + 新建任务 + 任务列表头 + 分区列表 + 底部账号 -->
 <view class="page">
-  <view class="nav" style="padding-top: {{statusBarHeight + 12}}px">
+  <view class="nav" style="padding-top: {{statusBarHeight + 12}}px; padding-right: {{capsuleRightPad}}px">
     <view class="nav__device" bind:tap="onSwitchDevice">
       <text class="nav__device-icon">💻</text>
       <text class="nav__device-name">{{deviceName}}</text>

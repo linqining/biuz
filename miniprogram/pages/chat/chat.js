@@ -5,6 +5,7 @@
 //
 // 本轮落地：顶栏 / 消息流（用户气泡 + 助手块渲染 + 工具卡 + 思考块）/ composer / 空错态。
 // 未接：RPC 数据源（连接层接入后 setSource 即亮）、行级动作（复制/赞踩）、审批卡。
+const layout = require('../../utils/layout.js');
 const model = require('../../utils/chat-model.js');
 const store = require('../../utils/chat-store.js');
 
@@ -37,6 +38,7 @@ Page({
     // G49 滚动恢复目标（null = 不设；恢复后清零避免再次触发跳动）
     scrollTop: null,
     statusBarHeight: 0,
+    capsuleRightPad: 96,
     // 审批卡（盖章子轮 2026-11-22）：pendingInteractions 投影 + 落印态（id → true=朱印/false=墨印）
     cards: [],
     stamps: {},
@@ -47,16 +49,10 @@ Page({
 
   onLoad(query) {
     const sessionId = (query && query.sessionId) || '';
-    let statusBarHeight = 0;
-    try {
-      const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-      statusBarHeight = info.statusBarHeight || 0;
-    } catch (err) {
-      statusBarHeight = 0;
-    }
     this.setData({
       sessionId: sessionId,
-      statusBarHeight: statusBarHeight,
+      statusBarHeight: layout.statusBarHeight(),
+      capsuleRightPad: layout.capsuleRightPadding(),
       // 项目行数据（web 第二行「📁 项目名」）；连接层接入后按会话归属填充
       projectName: (query && query.projectName) || '',
       // G50 草稿持久化恢复（web composerDraftStore 同构；进程死/切会话不丢）
@@ -157,9 +153,15 @@ Page({
   /** 审批卡渲染：投影解析后的规整卡 + 本地决议遮罩（停驻期满移除）。 */
   renderCards(state) {
     const resolved = this.resolvedIds || {};
+    const prevById = {};
+    (this.data.cards || []).forEach(function (existing) {
+      prevById[existing.id] = existing;
+    });
     const cards = (state.pendingInteractions || []).filter(function (c) {
       return !resolved[c.id];
     }).map(function (c) {
+      const prev = prevById[c.id] || {};
+      const planFeedbackDraft = prev.planFeedbackDraft || '';
       return {
         id: c.id,
         kind: c.kind,
@@ -169,17 +171,16 @@ Page({
         options: c.options,
         questions: c.questions,
         plan: c.plan,
-        scope: c.scope || 'once',
-        error: c.error || '',
-        // G21/G23（2026-11-25 与 iOS 同步）：反馈文本框开关 + 插件卡字段族
+        scope: prev.scope || c.scope || 'once',
+        error: prev.error || c.error || '',
         permissionFreeText: c.permissionFreeText === true,
         freeTextEnabled: c.freeTextEnabled === true,
-        feedbackDraft: '',
-        // G22 多题向导状态（questions.length>1 逐题呈现；drafts 按题序保留——
-        // 上游 ElicitationDialog「回退不清已答」同语义；iOS/Android 同构）
-        wizardIndex: 0,
-        wizardSelections: {},
-        wizardTexts: {},
+        feedbackDraft: prev.feedbackDraft || '',
+        planFeedbackDraft: planFeedbackDraft,
+        hasPlanFeedback: planFeedbackDraft.trim().length > 0,
+        wizardIndex: prev.wizardIndex || 0,
+        wizardSelections: prev.wizardSelections || {},
+        wizardTexts: prev.wizardTexts || {},
         qnow: null,
         pluginName: c.pluginName,
         pluginDescription: c.pluginDescription,
@@ -188,7 +189,6 @@ Page({
         pluginAction: c.pluginAction,
       };
     });
-    // G22 预装饰当前题视图（WXML 表达式不支持方法调用——options.on 在 JS 侧算好）
     const self = this;
     cards.forEach(function (c) { c.qnow = self.wizardView(c); });
     this.setData({ cards: cards });
@@ -279,11 +279,53 @@ Page({
     });
   },
 
-  /** 跳过 = {action:'cancel'}（iOS skip 同构；盖章随 approved=true 朱印「照办」）。 */
+  /** U-03 跳过本题：仅清空当前题选择/补充文本并推进到下一题（末题只清空本题，不直接提交或整卷取消）。 */
   onWizardSkip(event) {
     const id = event.currentTarget.dataset.id;
     if (this.data.stamps[id] !== undefined) return;
-    this.resolveCard(id, { action: 'cancel' }, true);
+    this.wizardUpdate(id, function (c) {
+      const idx = c.wizardIndex || 0;
+      const total = (c.questions || []).length;
+      const selections = Object.assign({}, c.wizardSelections);
+      const texts = Object.assign({}, c.wizardTexts);
+      delete selections[idx];
+      delete texts[idx];
+      const nextIndex = idx < total - 1 ? idx + 1 : idx;
+      return Object.assign(c, {
+        wizardSelections: selections,
+        wizardTexts: texts,
+        wizardIndex: nextIndex,
+      });
+    });
+  },
+
+  /** U-03 右上角 ✕ 取消提问：已有作答时先确认；取消落墨印「不准」（approved=false，绝不盖红印「照办」）。 */
+  onWizardCancel(event) {
+    const id = event.currentTarget.dataset.id;
+    if (this.data.stamps[id] !== undefined) return;
+    const card = (this.data.cards || []).filter(function (c) { return c.id === id; })[0];
+    if (!card) return;
+    const hasAnswered = Object.keys(card.wizardSelections || {}).some(function (k) {
+      return (card.wizardSelections[k] || []).length > 0;
+    }) || Object.keys(card.wizardTexts || {}).some(function (k) {
+      return String(card.wizardTexts[k] || '').trim().length > 0;
+    });
+    const self = this;
+    const doCancel = function () {
+      self.resolveCard(id, { action: 'cancel' }, false);
+    };
+    if (hasAnswered && wx.showModal) {
+      wx.showModal({
+        title: '取消本次提问？',
+        content: '已填写的回答将被放弃，是否确认取消？',
+        confirmText: '确认取消',
+        success: function (res) {
+          if (res && res.confirm) doCancel();
+        },
+      });
+    } else {
+      doCancel();
+    }
   },
 
   /** 提交全部回答（chat-model.questionAnswersAnswer：iOS submitQuestions 信封同构）。 */
@@ -396,17 +438,68 @@ Page({
     this.resolveCard(id, answer, false);
   },
 
-  // P1：plan_approval 使用上游 elicitation content.decision 合同（approve / revise）
+  /** U-02 计划审批修改意见输入（非空时主按钮自动切为「按修改意见重拟」，防静默丢弃）。 */
+  onPlanFeedbackInput(event) {
+    const id = event.currentTarget.dataset.id;
+    const text = event.detail.value || '';
+    const cards = this.data.cards.map(function (c) {
+      if (c.id !== id) return c;
+      return Object.assign({}, c, {
+        planFeedbackDraft: text,
+        hasPlanFeedback: text.trim().length > 0,
+      });
+    });
+    this.setData({ cards: cards });
+  },
+
+  /**
+   * 构造上游 ExitPlanMode 权威应答载荷（对齐 ChatViewModel.buildPlanApprovalAnswer）：
+   * - 无意见批准：{ action: 'accept', content: { answers: { [q]: 'approve' }, answer_0: 'approve', answer: 'approve' } }
+   * - 带意见重拟：{ action: 'accept', content: { answers: { [q]: feedback }, answer_0: feedback, answer: feedback } }
+   * - 无意见驳回：{ action: 'decline' }
+   */
+  buildPlanApprovalAnswer(card, action, feedback) {
+    const firstQ = card && card.questions && card.questions[0] && card.questions[0].question;
+    const promptKey = (firstQ && String(firstQ).trim()) || 'Review this implementation plan.';
+    const trimmed = typeof feedback === 'string' ? feedback.trim() : '';
+    if (action === 'accept' && !trimmed) {
+      const answers = {};
+      answers[promptKey] = 'approve';
+      return {
+        action: 'accept',
+        content: { answers: answers, answer_0: 'approve', answer: 'approve' },
+      };
+    }
+    if (trimmed) {
+      const answers = {};
+      answers[promptKey] = trimmed;
+      return {
+        action: 'accept',
+        content: { answers: answers, answer_0: trimmed, answer: trimmed },
+      };
+    }
+    return { action: 'decline' };
+  },
+
   onPlanAccept(event) {
     const id = event.currentTarget.dataset.id;
     if (this.data.stamps[id] !== undefined) return;
-    this.resolveCard(id, { action: 'accept', content: { decision: 'approve' } }, true);
+    const card = (this.data.cards || []).filter(function (c) { return c.id === id; })[0];
+    const feedback = (card && card.planFeedbackDraft ? card.planFeedbackDraft : '').trim();
+    // U-02：输入框有修改意见时，点击主按钮自动走带意见重拟（墨印），绝不静默丢弃用户输入
+    if (feedback) {
+      this.resolveCard(id, this.buildPlanApprovalAnswer(card, 'decline', feedback), false);
+      return;
+    }
+    this.resolveCard(id, this.buildPlanApprovalAnswer(card, 'accept', ''), true);
   },
 
   onPlanDecline(event) {
     const id = event.currentTarget.dataset.id;
     if (this.data.stamps[id] !== undefined) return;
-    this.resolveCard(id, { action: 'accept', content: { decision: 'revise' } }, false);
+    const card = (this.data.cards || []).filter(function (c) { return c.id === id; })[0];
+    const feedback = (card && card.planFeedbackDraft ? card.planFeedbackDraft : '').trim();
+    this.resolveCard(id, this.buildPlanApprovalAnswer(card, 'decline', feedback), false);
   },
 
   /** 提问族选项：点选即发（{optionId}；A-3 提问族分形）。 */
@@ -469,6 +562,26 @@ Page({
         rollback();
         wx.showToast({ title: (err && err.message) || '反馈失败', icon: 'none' });
       });
+  },
+
+  /** U-04 错误行点击重试：重新加载当前会话并重订阅，绝不退回上一页。 */
+  onRetryLoad() {
+    if (this.data.sessionId) {
+      store.refresh(this.data.sessionId);
+      require('../../utils/connection.js').subscribeConversation(this.data.sessionId);
+    }
+  },
+
+  /** P-13 项目行 ⋯ 真实快捷菜单（跳转工作区文件或 Git 变更）。 */
+  onProjectMore() {
+    if (!wx.showActionSheet) return;
+    wx.showActionSheet({
+      itemList: ['查看 Git 变更', '浏览工作区文件'],
+      success: function (res) {
+        if (res.tapIndex === 0) wx.navigateTo({ url: '/pages/git/git' });
+        if (res.tapIndex === 1) wx.navigateTo({ url: '/pages/files/files' });
+      },
+    });
   },
 
   onBack() {

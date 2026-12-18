@@ -9,6 +9,7 @@
 //   底部账号      button[data-testid=login-trigger] + task-settings-button
 //
 // 数据：来自 utils/store.js 的会话快照。未连接时如实给空态，不填假数据（AGENTS.md §5-13）。
+const layout = require('../../utils/layout.js');
 const model = require('../../utils/session-model.js');
 const store = require('../../utils/store.js');
 const nav = require('../../utils/nav.js');
@@ -28,6 +29,7 @@ Page({
     pinnedOverflow: 0,
     groupColors: {},
     statusBarHeight: 0,
+    capsuleRightPad: 96,
     versionNotice: '',
   },
 
@@ -55,14 +57,10 @@ Page({
     this.acceptanceQuery = query || {};
     // 自定义导航（navigationStyle: custom）需自己让出状态栏；env(safe-area-inset-top)
     // 在微信模拟器里取不到状态栏高度，改读系统信息。
-    let statusBarHeight = 0;
-    try {
-      const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
-      statusBarHeight = info.statusBarHeight || 0;
-    } catch (err) {
-      statusBarHeight = 0;
-    }
-    this.setData({ statusBarHeight: statusBarHeight });
+    this.setData({
+      statusBarHeight: layout.statusBarHeight(),
+      capsuleRightPad: layout.capsuleRightPadding(),
+    });
     this.unsubscribe = store.subscribe((state) => this.render(state));
     this.render(store.getState());
     // 测试缝：?acceptance=1&view=grouped 直达指定视图（仅测试用途，零用户影响）
@@ -284,10 +282,11 @@ Page({
     // APP-DIFF[D006] platform: web 靠 hover 显现行内文件/归档按钮；触屏无 hover，
     // 长按行（session-row bind:longpress）触发 wx.showActionSheet 菜单
     wx.showActionSheet({
-      itemList: ['查看文件', '归档'],
+      itemList: ['浏览工作区文件', '查看 Git 变更', '归档'],
       success: (res) => {
-        if (res.tapIndex === 0) nav.push('/pages/git/git');
-        if (res.tapIndex === 1) store.archive(id);
+        if (res.tapIndex === 0) nav.push('/pages/files/files');
+        if (res.tapIndex === 1) nav.push('/pages/git/git');
+        if (res.tapIndex === 2) store.archive(id);
       },
     });
   },
@@ -297,8 +296,31 @@ Page({
       wx.showToast({ title: '未连接桌面端', icon: 'none' });
       return;
     }
-    // 新建任务需要 createSession 写链（W2 接入），此处不伪造草稿
-    wx.showToast({ title: '新建任务待接入', icon: 'none' });
+    const conn = require('../../utils/connection.js');
+    const doCreate = function (firstText) {
+      conn.createSession(firstText).then(function (res) {
+        if (!res || !res.ok) {
+          wx.showToast({ title: (res && res.text) || '创建会话失败', icon: 'none' });
+          return;
+        }
+        store.refresh();
+        nav.push('/pages/chat/chat?sessionId=' + encodeURIComponent(res.sessionId));
+      });
+    };
+    if (wx.showModal) {
+      wx.showModal({
+        title: '新建会话',
+        editable: true,
+        placeholderText: '输入首条指令（可留空创建空会话）',
+        confirmText: '开始',
+        success: function (res) {
+          if (!res || !res.confirm) return;
+          doCreate(res.content || '');
+        },
+      });
+    } else {
+      doCreate('');
+    }
   },
 
   onSwitchDevice() {

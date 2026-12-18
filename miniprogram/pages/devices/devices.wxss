@@ -294,8 +294,8 @@
 
 .relay-btn {
   margin: 24rpx 24rpx 40rpx;
-  background: #111827;
-  color: #ffffff;
-  border-radius: 12rpx;
+  background: var(--color-seal);
+  color: var(--color-on-seal);
+  border-radius: var(--radius-md);
   font-size: 28rpx;
 }

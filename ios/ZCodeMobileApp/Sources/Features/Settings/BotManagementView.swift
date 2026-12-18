@@ -681,7 +681,7 @@ struct BotDetailView: View {
                         Task { await store.setEnabled(connection: session.connection, bot: bot, enabled: newValue) }
                     }))
                     .labelsHidden()
-                    .tint(T.accent)
+                    .tint(T.seal)
                     .disabled(!isConnected)
                     .accessibilityIdentifier("12-bot-toggle-enabled")
             }

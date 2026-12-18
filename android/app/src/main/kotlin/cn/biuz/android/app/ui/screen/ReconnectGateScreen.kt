@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.connection.AppSession
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WifiOff
@@ -67,10 +68,19 @@ fun ReconnectGateScreen(
     onBrowseOffline: () -> Unit,
     onOpenLogin: () -> Unit = {},
     onScanPair: () -> Unit = {},
+    onSwitchComputer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    val surface by session.storeSurface.collectAsStateWithLifecycle()
+    var cachedConversationCount by remember(surface.epoch, mode) { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(surface, mode) {
+        cachedConversationCount = runCatching {
+            surface.sessionsIndex?.currentConversations()?.size ?: 0
+        }.getOrDefault(0)
+    }
+    val showOfflineCache = shouldShowOfflineCacheButton(cachedConversationCount)
     val server = when (mode) {
         is AppSession.Mode.Connected -> mode.server
         is AppSession.Mode.Disconnected -> mode.server
@@ -79,19 +89,19 @@ fun ReconnectGateScreen(
         else -> null
     }
     val connecting = mode is AppSession.Mode.Connecting
-    // 真机反馈 2026-11-26「去掉专业术语」：detail 只留电脑名；失败原因走
-    // ConnectError.friendlyLine 人话表（原 headline「无法建立 WebSocket」/ mono
-    // hostname 术语直出撤除——raw 词表留开发者模式面，本轮门页无 dev 入口全撤）
+    val error = (mode as? AppSession.Mode.ConnectFailed)?.error
+    val primaryAction = resolveGatePrimaryAction(server, error)
+    // P-03 / P-04：按云中继 vs 局域网 401 精确给出人话引导，消除局域网 401 误导跳登录死循环
     val failureLine = when {
         connecting -> ""
-        mode is AppSession.Mode.ConnectFailed -> (mode.error as? cn.biuz.android.connection.ConnectError)?.friendlyLine.orEmpty()
+        mode is AppSession.Mode.ConnectFailed -> when (primaryAction) {
+            GatePrimaryAction.RESCAN_PAIR -> stringResource(R.string.gate_lan_401_detail)
+            GatePrimaryAction.LOGIN_ZAI -> stringResource(R.string.connect_fail_s_auth_body)
+            GatePrimaryAction.RECONNECT -> (mode.error as? cn.biuz.android.connection.ConnectError)?.friendlyLine.orEmpty()
+        }
         mode is AppSession.Mode.Disconnected -> stringResource(R.string.gate_drop_generic)
         else -> ""
     }
-    // 2026-11-26 用户裁决：令牌失效（401）/中继需登录 → 主 CTA 跳登录页而非重连
-    val error = (mode as? AppSession.Mode.ConnectFailed)?.error
-    val tokenInvalid = (error is cn.biuz.android.connection.ConnectError.Http &&
-        error.status == 401) || error is cn.biuz.android.connection.ConnectError.RelayAuthRequired
     // 裁决 C：断开页显示「上次连接：今天 21:04」帮助判断电脑是否在身边
     val lastConnectedLine = server?.lastConnectedAt?.takeIf { it > 0 }?.let { ts ->
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = ts }
@@ -215,97 +225,184 @@ fun ReconnectGateScreen(
                 )
             }
         } else {
-            // 主 CTA 随原因切换（2026-11-26 裁决：令牌失效跳登录页不走注定失败的重连）
-            if (tokenInvalid) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .background(BiuZSeal, BiuZRadius.medium)
-                        .ctaPress(interaction)
-                        .androidxClickable(interaction) { onOpenLogin() }
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                        .testTag("13-gate-login"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.gate_login),
-                        fontSize = BiuZFont.subtitle.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BiuZOnSeal,
-                        textAlign = TextAlign.Center,
-                    )
+            // P-04 主 CTA 严格区分云中继登录 vs 局域网直连重新扫码 vs 普通立即重连
+            when (primaryAction) {
+                GatePrimaryAction.LOGIN_ZAI -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .background(BiuZSeal, BiuZRadius.medium)
+                            .ctaPress(interaction)
+                            .androidxClickable(interaction) { onOpenLogin() }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                            .testTag("13-gate-login"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_login),
+                            fontSize = BiuZFont.subtitle.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZOnSeal,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Spacer(Modifier.height(BiuZSpacing.sm))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                            .androidxClickable(remember {
+                                androidx.compose.foundation.interaction.MutableInteractionSource()
+                            }) { onScanPair() }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                            .testTag("13-gate-rescan"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_rescan),
+                            fontSize = BiuZFont.subtitle.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = BiuZText,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
-            } else {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .background(BiuZSeal, BiuZRadius.medium)
-                        .ctaPress(interaction)
-                        .androidxClickable(interaction) {
-                            val target = server
-                            if (target != null) {
-                                busy = true
-                                scope.launch {
-                                    session.connect(target)
-                                    busy = false
+
+                GatePrimaryAction.RESCAN_PAIR -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .background(BiuZSeal, BiuZRadius.medium)
+                            .ctaPress(interaction)
+                            .androidxClickable(interaction) { onScanPair() }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                            .testTag("13-gate-rescan"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_rescan),
+                            fontSize = BiuZFont.subtitle.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZOnSeal,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Spacer(Modifier.height(BiuZSpacing.sm))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                            .androidxClickable(remember {
+                                androidx.compose.foundation.interaction.MutableInteractionSource()
+                            }) { onSwitchComputer() }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                            .testTag("13-gate-switch-computer"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_switch_computer),
+                            fontSize = BiuZFont.subtitle.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = BiuZText,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+
+                GatePrimaryAction.RECONNECT -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .background(BiuZSeal, BiuZRadius.medium)
+                            .ctaPress(interaction)
+                            .androidxClickable(interaction) {
+                                val target = server
+                                if (target != null) {
+                                    busy = true
+                                    scope.launch {
+                                        session.connect(target)
+                                        busy = false
+                                    }
                                 }
                             }
-                        }
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                        .testTag("13-gate-reconnect"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.gate_reconnect),
-                        fontSize = BiuZFont.subtitle.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BiuZOnSeal,
-                        textAlign = TextAlign.Center,
-                    )
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                            .testTag("13-gate-reconnect"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_reconnect),
+                            fontSize = BiuZFont.subtitle.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZOnSeal,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    Spacer(Modifier.height(BiuZSpacing.sm))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                            .androidxClickable(remember {
+                                androidx.compose.foundation.interaction.MutableInteractionSource()
+                            }) { onScanPair() }
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                            .testTag("13-gate-rescan"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_rescan),
+                            fontSize = BiuZFont.subtitle.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = BiuZText,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
-            }
-            // 次级退路恒显（iOS RootView 同构：全宽描边 48dp）
-            Spacer(Modifier.height(BiuZSpacing.sm))
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
-                    .androidxClickable(remember {
-                        androidx.compose.foundation.interaction.MutableInteractionSource()
-                    }) { onScanPair() }
-                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                    .testTag("13-gate-rescan"),
-            ) {
-                Text(
-                    text = stringResource(R.string.gate_rescan),
-                    fontSize = BiuZFont.subtitle.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = BiuZText,
-                    textAlign = TextAlign.Center,
-                )
             }
         }
         Spacer(Modifier.height(BiuZSpacing.sm))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .heightIn(min = 44.dp)
-                .androidxClickable(remember {
-                    androidx.compose.foundation.interaction.MutableInteractionSource()
-                }) { onBrowseOffline() }
-                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                .testTag("13-gate-offline"),
-        ) {
-            Text(
-                text = stringResource(R.string.gate_offline),
-                fontSize = BiuZFont.bodyCompact.sp,
-                color = BiuZText3,
-                textAlign = TextAlign.Center,
-            )
+        if (showOfflineCache) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .androidxClickable(remember {
+                        androidx.compose.foundation.interaction.MutableInteractionSource()
+                    }) { onBrowseOffline() }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                    .testTag("13-gate-offline"),
+            ) {
+                Text(
+                    text = stringResource(R.string.gate_offline),
+                    fontSize = BiuZFont.bodyCompact.sp,
+                    color = BiuZText3,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else if (!connecting && primaryAction != GatePrimaryAction.RESCAN_PAIR) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .androidxClickable(remember {
+                        androidx.compose.foundation.interaction.MutableInteractionSource()
+                    }) { onSwitchComputer() }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                    .testTag("13-gate-switch-computer"),
+            ) {
+                Text(
+                    text = stringResource(R.string.gate_switch_computer),
+                    fontSize = BiuZFont.bodyCompact.sp,
+                    color = BiuZText3,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         // 裁决 C：上次连接时间（断开/失败态呈现；连接中无意义）
         if (!connecting && lastConnectedLine != null) {
@@ -358,9 +455,15 @@ fun ReconnectGateScreen(
                     showSwitchSheet = false
                     onOpenLogin()
                 }
-                GateSwitchRow(stringResource(R.string.gate_offline)) {
+                GateSwitchRow(stringResource(R.string.gate_switch_computer)) {
                     showSwitchSheet = false
-                    onBrowseOffline()
+                    onSwitchComputer()
+                }
+                if (showOfflineCache) {
+                    GateSwitchRow(stringResource(R.string.gate_offline)) {
+                        showSwitchSheet = false
+                        onBrowseOffline()
+                    }
                 }
             }
         }

@@ -160,6 +160,24 @@ class AppSettingsStore(
         persistence.saveBoolean("showThinkingProcess", enabled)
     }
 
+    // P-01 / P-09 本地通知总开关（默认开启；配合 Android 13+ POST_NOTIFICATIONS 按需授权）
+    private val _notificationsEnabled =
+        MutableStateFlow(persistence.loadBoolean("notificationsEnabled", default = true))
+    val notificationsEnabled: StateFlow<Boolean>
+        get() = _notificationsEnabled
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        _notificationsEnabled.value = enabled
+        persistence.saveBoolean("notificationsEnabled", enabled)
+    }
+
+    val notificationPermissionPrompted: Boolean
+        get() = persistence.loadBoolean("notificationPermissionPrompted", default = false)
+
+    fun markNotificationPermissionPrompted() {
+        persistence.saveBoolean("notificationPermissionPrompted", true)
+    }
+
     private val _language = MutableStateFlow(AppLanguagePreference.fromStored(persistence.loadLanguage()))
 
     /** 应用语言偏好（语言页唯一写入点；生效面在 MainActivity attachBaseContext 注入）。 */

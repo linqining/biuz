@@ -82,8 +82,15 @@ struct ConnectFlowView: View {
         }
         .animation(.easeOut(duration: 0.22), value: session.mode)
         .fullScreenCover(isPresented: $showScanner) {
-            ScanView(updateTokenMode: scannerUpdateToken,
-                     onClose: { showScanner = false })
+            ScanView(
+                updateTokenMode: scannerUpdateToken,
+                onClose: { showScanner = false },
+                onManual: {
+                    let tokenOnly = scannerUpdateToken
+                    showScanner = false
+                    session.cancelConnecting()
+                    path = [.manual(tokenFocusOnly: tokenOnly)]
+                })
         }
         .task {
             // 上一次连接失败的残留态不得遮挡本次配置编辑（L4-B「更新令牌」入口）
@@ -141,18 +148,19 @@ struct ConnectHomeView: View {
                     .buttonStyle(PressableButtonStyle())
                     .accessibilityIdentifier("l1-btn-login")
                 }
-                if developerMode {
-                    Button(action: onManual) {
-                        Label(String(localized: "手动输入地址连接"), systemImage: "server.rack")
-                            .font(T.font(15, .semibold))
-                            .foregroundColor(T.text)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
-                    }
-                    .buttonStyle(PressableButtonStyle())
-                    .accessibilityIdentifier("l1-btn-manual")
-                    helpRow
+                // P-05：手动输入地址/配对链接与电脑端开启指引对所有用户常驻开放（解绑 developerMode）；
+                // 令牌安全技术页脚维持开发者模式呈现
+                Button(action: onManual) {
+                    Label(String(localized: "手动输入地址连接"), systemImage: "server.rack")
+                        .font(T.font(14, .medium))
+                        .foregroundColor(T.text2)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(RoundedRectangle(cornerRadius: T.rM))
+                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
                 }
+                .buttonStyle(PressableButtonStyle())
+                .accessibilityIdentifier("l1-btn-manual")
+                helpRow
                 Spacer(minLength: 24)
                 if developerMode { footer }
             }
@@ -164,11 +172,19 @@ struct ConnectHomeView: View {
         // T.bg，露出窗口默认底色——深色下默认黑≈墨底无人察觉，浅色下是纯白而非纸色
         .background(T.bg.ignoresSafeArea())
         .task {
-            // 剪贴板横幅：检测到连接链接形态即出现（中继配对链接 / 局域网链接；
-            // iOS 16+ 受「允许粘贴」约束，拒绝则横幅不出现）
-            if let text = UIPasteboard.general.string ?? UIPasteboard.general.string,
-               let parsed = ConnectURLParser.extractLink(from: text) {
-                clipboardLink = parsed
+            // P-05 剪贴板防骚扰：先用无弹窗的 hasURLs/hasStrings + detectPatterns 探测是否确有 URL，
+            // 仅命中 .probableWebURL 时才单次读取剪贴板正文，避免进页无故强弹系统粘贴隐私横幅。
+            if UIPasteboard.general.hasURLs || UIPasteboard.general.hasStrings {
+                let detected: Set<UIPasteboard.DetectionPattern>? = await withCheckedContinuation { continuation in
+                    UIPasteboard.general.detectPatterns(for: [.probableWebURL]) { result in
+                        continuation.resume(returning: try? result.get())
+                    }
+                }
+                if detected?.contains(.probableWebURL) == true,
+                   let text = UIPasteboard.general.string,
+                   let parsed = ConnectURLParser.extractLink(from: text) {
+                    clipboardLink = parsed
+                }
             }
             // 中性探测点：进入页面后台探测 server-info（1.5s 超时；中继服务器跳过）
             if let result = await session.probeSavedServer() {
@@ -280,15 +296,17 @@ struct ConnectHomeView: View {
     private var helpRow: some View {
         Button(action: onHelp) {
             HStack(spacing: T.sp3) {
-                Image(systemName: "terminal")
+                Image(systemName: developerMode ? "terminal" : "questionmark.circle")
                     .font(.system(size: 13))
                     .foregroundColor(T.text3)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(String(localized: "如何在桌面端开启？"))
+                    Text(String(localized: "如何在电脑端开启？"))
                         .font(T.font(13, .semibold))
                         .foregroundColor(T.text)
-                    Text("$ zcode --web --host 0.0.0.0")
-                        .font(T.mono(11))
+                    Text(developerMode
+                         ? "$ zcode --web --host 0.0.0.0"
+                         : String(localized: "查看电脑端开启远程控制与配对步骤"))
+                        .font(developerMode ? T.mono(11) : T.font(11))
                         .foregroundColor(T.text3)
                         .lineLimit(1)
                 }

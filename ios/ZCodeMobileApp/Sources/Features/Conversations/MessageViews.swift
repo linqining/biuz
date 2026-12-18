@@ -1557,6 +1557,7 @@ struct ToolResultImageFullscreen: View {
 // MARK: - 文件类型徽标（桌面端语言图标同构：.swift → Swift 字形，其余扩展名色块缩写）
 
 struct FileTypeBadgeView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let path: String
 
     private var ext: String { (path as NSString).pathExtension.lowercased() }
@@ -1568,15 +1569,14 @@ struct FileTypeBadgeView: View {
                     .font(.system(size: 13))
                     .foregroundColor(Color(red: 1.0, green: 0.47, blue: 0.24))
             } else {
-                // 双色调徽标（web `FileDisplayIcon` 的 accent + background 同构：
-                // 图标本体用 accent 色，底板用浅 background——用户 2026-11-29
-                // 「图标也没有和 web 的保持一致」）
+                // 双色调徽标：浅色档维持 web Material File Icons 双色调；
+                // 暗色档改用 16% 低饱和半透明底，避免浅粉彩实心块在深墨底上刺眼。
                 Text(abbr)
                     .font(T.mono(10, .bold))
                     .foregroundColor(palette.accent)
                     .padding(.horizontal, 3.5)
                     .padding(.vertical, 2.5)
-                    .background(palette.background)
+                    .background(colorScheme == .dark ? palette.accent.opacity(0.16) : palette.background)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5))
             }
         }
@@ -2054,13 +2054,12 @@ struct AttachmentThumbView: View {
         preview?.mediaType.hasPrefix("video/") == true
     }
 
-    /// 非媒体附件的类型字形（audio / pdf / 文本 / 其它二进制）——与 Android
-    /// `fileKindGlyph` 同表，保证两端读同一条附件时显示同一个字形。
-    static func fileKindGlyph(_ mediaType: String) -> String {
-        if mediaType.hasPrefix("audio/") { return "♪" }
-        if mediaType == "application/pdf" { return "📕" }
-        if mediaType.hasPrefix("text/") { return "📄" }
-        return "📎"
+    /// 非媒体附件的 SF Symbols 线性图标（audio / pdf / 文本 / 其它二进制，清除彩绘 Emoji）
+    static func fileKindSymbol(_ mediaType: String) -> String {
+        if mediaType.hasPrefix("audio/") { return "waveform" }
+        if mediaType == "application/pdf" { return "doc.richtext" }
+        if mediaType.hasPrefix("text/") { return "doc.text" }
+        return "paperclip"
     }
 
     var body: some View {
@@ -2095,9 +2094,9 @@ struct AttachmentThumbView: View {
                         fullscreenItem = .text(preview.mediaType, String(decoded.prefix(12_000)))
                     }
                 } label: {
-                    VStack(spacing: 2) {
-                        Text(Self.fileKindGlyph(preview.mediaType))
-                            .font(.system(size: 20))
+                    VStack(spacing: 4) {
+                        Image(systemName: Self.fileKindSymbol(preview.mediaType))
+                            .font(.system(size: 20, weight: .medium))
                             .foregroundColor(T.text2)
                         Text(preview.mediaType)
                             .font(T.font(10))

@@ -345,6 +345,7 @@ struct CardBackground: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(T.bgCard)
             .clipShape(RoundedRectangle(cornerRadius: T.rM))
+            .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
     }
 }
 
@@ -354,18 +355,29 @@ extension View {
     }
 }
 
-// MARK: - 头像（Agent 渐变 Z）
+// MARK: - 头像（朱批品牌主印，废除白字抠 Z）
 
 struct AgentAvatar: View {
     var size: CGFloat = 40
 
     var body: some View {
-        Text("Z")
-            .font(T.font(size * 0.45, .bold))
-            .foregroundColor(.white)
-            .frame(width: size, height: size)
-            .background(T.bgInput)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.28))
+        Group {
+            if UIImage(named: "ZhupiSeal") != nil {
+                Image("ZhupiSeal")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+            } else {
+                Image(systemName: "seal.fill")
+                    .font(.system(size: size * 0.54, weight: .semibold))
+                    .foregroundColor(T.seal)
+                    .frame(width: size, height: size)
+                    .background(T.bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.28))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 

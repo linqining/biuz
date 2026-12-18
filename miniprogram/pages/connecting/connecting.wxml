@@ -5,8 +5,8 @@
     <!-- 004 连接中 -->
     <block wx:if="{{mode === 'connecting'}}">
       <view class="brand">
-        <view class="brand__logo">Z</view>
-        <text class="brand__name">ZCode</text>
+        <view class="brand__logo">批</view>
+        <text class="brand__name">朱批</text>
       </view>
       <view class="connecting">
         <view class="connecting__spinner"></view>

@@ -149,6 +149,24 @@ enum class DiffSource(val id: String) {
         }
 }
 
+/** P-02 Diff 卡片动作语义：彻底废除误导性的「批准/拒绝/已回退」，严格对齐 git.stagePaths / git.unstagePaths。 */
+internal enum class DiffCardDecisionMode {
+    /** 未暂存 / 本次会话：仅允许暂存（git.stagePaths） */
+    STAGE_ONLY,
+
+    /** 已暂存：仅允许取消暂存（git.unstagePaths，中性墨框不伪装成代码回滚） */
+    UNSTAGE_ONLY,
+
+    /** 分支对比：只读查看无暂存动作 */
+    NONE,
+}
+
+internal fun diffDecisionModeFor(source: DiffSource): DiffCardDecisionMode = when (source) {
+    DiffSource.WorkspaceUnstaged, DiffSource.Session -> DiffCardDecisionMode.STAGE_ONLY
+    DiffSource.WorkspaceStaged -> DiffCardDecisionMode.UNSTAGE_ONLY
+    DiffSource.Branch -> DiffCardDecisionMode.NONE
+}
+
 /**
  * Diff 审查（文件页根）：分段数据源 + 统计行 + 文件卡列表 + 底部「全部批准」。
  * 演示态（EmptyFileStore）不渲染分段、行为退化为单维度空读。
@@ -243,7 +261,11 @@ fun FilesScreen(
 
     val addedTotal = files.sumOf { it.added }
     val removedTotal = files.sumOf { it.removed }
-    val pending = files.filter { !it.isApproved && !it.isRejected }
+    val decisionMode = diffDecisionModeFor(source)
+    val pending = when (decisionMode) {
+        DiffCardDecisionMode.STAGE_ONLY -> files.filter { !it.isApproved }
+        DiffCardDecisionMode.UNSTAGE_ONLY, DiffCardDecisionMode.NONE -> emptyList()
+    }
 
     Column(
         modifier = modifier
@@ -588,17 +610,17 @@ fun FilesScreen(
                 items(files, key = { it.id }) { file ->
                     DiffFileCard(
                         file = file,
+                        decisionMode = decisionMode,
                         expanded = file.id in expanded,
                         deciding = file.id in deciding,
                         anyDeciding = deciding.isNotEmpty(),
-                        allowDecision = source != DiffSource.Branch,
                         onToggle = {
                             expanded = if (file.id in expanded) expanded - file.id else expanded + file.id
                         },
-                        onApprove = {
+                        onStage = {
                             scope.launch {
                                 deciding = deciding + file.id
-                                // 批准 → stagePaths（web 同参 stagePath 原始路径）；null = 成功
+                                // 暂存 → git.stagePaths（web 同参 stagePath 原始路径）；null = 成功
                                 actionError = fileStore.setFileDecision(
                                     path = file.stagePath ?: file.path,
                                     approved = true,
@@ -609,10 +631,10 @@ fun FilesScreen(
                                 }
                             }
                         },
-                        onReject = {
+                        onUnstage = {
                             scope.launch {
                                 deciding = deciding + file.id
-                                // 拒绝 → unstagePaths（仅退索引，安全可逆；改动不动）
+                                // 取消暂存 → git.unstagePaths（仅退索引，工作区磁盘代码不动）
                                 actionError = fileStore.setFileDecision(
                                     path = file.stagePath ?: file.path,
                                     approved = false,
@@ -628,9 +650,8 @@ fun FilesScreen(
                 item { Spacer(Modifier.height(BiuZSpacing.lg)) }
             }
         }
-        // 底部动作栏「全部批准」（F4：仅 Unstaged 与 Session 允许；Branch/Staged 不可批准，
-        // 且 Session 仅逐文件暂存本会话变更而非误暂存全工作区）
-        val showsApproveAll = source == DiffSource.WorkspaceUnstaged || source == DiffSource.Session
+        // 底部动作栏「全部暂存」（仅 Unstaged 与 Session 允许；Branch/Staged 不展示）
+        val showsApproveAll = decisionMode == DiffCardDecisionMode.STAGE_ONLY
         if (!isLoading && pending.isNotEmpty() && showsApproveAll) {
             Column(
                 modifier = Modifier
@@ -734,19 +755,18 @@ fun FilesScreen(
 @Composable
 private fun DiffFileCard(
     file: DiffFile,
+    decisionMode: DiffCardDecisionMode,
     expanded: Boolean,
     deciding: Boolean,
     anyDeciding: Boolean,
-    allowDecision: Boolean = true,
     onToggle: () -> Unit,
-    onApprove: () -> Unit,
-    onReject: () -> Unit,
+    onStage: () -> Unit,
+    onUnstage: () -> Unit,
 ) {
-    // 卡片内批准/拒绝 = 按钮（压实反馈，无触觉——触觉只给页面级主 CTA）
-    val approveInteraction = remember {
+    val stageInteraction = remember {
         androidx.compose.foundation.interaction.MutableInteractionSource()
     }
-    val rejectInteraction = remember {
+    val unstageInteraction = remember {
         androidx.compose.foundation.interaction.MutableInteractionSource()
     }
     Column(
@@ -757,8 +777,10 @@ private fun DiffFileCard(
             .border(
                 1.dp,
                 when {
-                    file.isApproved -> BiuZAccent.copy(alpha = BiuZAlpha.half)
-                    file.isRejected -> BiuZDel.copy(alpha = BiuZAlpha.half)
+                    decisionMode == DiffCardDecisionMode.STAGE_ONLY && file.isApproved ->
+                        BiuZAccent.copy(alpha = BiuZAlpha.half)
+                    decisionMode == DiffCardDecisionMode.UNSTAGE_ONLY && file.isRejected ->
+                        BiuZBorderStrong
                     else -> BiuZBorder
                 },
                 BiuZRadius.medium,
@@ -810,94 +832,110 @@ private fun DiffFileCard(
         }
         if (expanded) {
             DiffLineList(lines = file.lines)
-            if (allowDecision) {
-            when {
-                file.isApproved -> Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                ) {
-                    Text(text = "✓", fontSize = 13.sp, color = BiuZAccent)
-                    Text(
-                        text = stringResource(R.string.files_card_approved),
-                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                        color = BiuZAccent,
-                    )
-                }
-
-                file.isRejected -> Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                ) {
-                    Text(text = "↩", fontSize = 13.sp, color = BiuZDel)
-                    Text(
-                        text = stringResource(R.string.files_card_rejected),
-                        style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                        color = BiuZDel,
-                    )
-                }
-
-                else -> Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(BiuZSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .pressableScale(rejectInteraction)
-                            .clip(BiuZRadius.small)
-                            .border(1.dp, BiuZDel.copy(alpha = BiuZAlpha.half), BiuZRadius.small)
-                            .clickable(
-                                interactionSource = rejectInteraction,
-                                indication = null,
-                                enabled = !anyDeciding,
-                                onClick = onReject,
+            when (decisionMode) {
+                DiffCardDecisionMode.STAGE_ONLY -> {
+                    if (file.isApproved) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                        ) {
+                            Text(text = "✓", fontSize = 13.sp, color = BiuZAccent)
+                            Text(
+                                text = stringResource(R.string.files_card_approved),
+                                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                color = BiuZAccent,
                             )
-                            .padding(vertical = BiuZSpacing.md)
-                            .testTag("08-filecard-reject"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (deciding) R.string.files_card_processing else R.string.files_card_reject,
-                            ),
-                            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                            color = BiuZDel,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .pressableScale(approveInteraction)
-                            .clip(BiuZRadius.small)
-                            .background(if (anyDeciding) BiuZBgInput else BiuZAccent)
-                            .clickable(
-                                interactionSource = approveInteraction,
-                                indication = null,
-                                enabled = !anyDeciding,
-                                onClick = onApprove,
-                            )
-                            .padding(vertical = BiuZSpacing.md)
-                            .testTag("08-filecard-approve"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (deciding) R.string.files_card_processing else R.string.files_card_approve,
-                            ),
-                            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                            color = if (anyDeciding) BiuZText3 else BiuZOnAccent,
-                        )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(BiuZSpacing.md),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .pressableScale(stageInteraction)
+                                    .clip(BiuZRadius.small)
+                                    .background(if (anyDeciding) BiuZBgInput else BiuZAccent)
+                                    .clickable(
+                                        interactionSource = stageInteraction,
+                                        indication = null,
+                                        enabled = !anyDeciding,
+                                        onClick = onStage,
+                                    )
+                                    .padding(vertical = BiuZSpacing.sm)
+                                    .testTag("08-filecard-approve"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (deciding) R.string.files_card_processing else R.string.files_card_approve,
+                                    ),
+                                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (anyDeciding) BiuZText3 else BiuZOnAccent,
+                                )
+                            }
+                        }
                     }
                 }
-            }
+
+                DiffCardDecisionMode.UNSTAGE_ONLY -> {
+                    if (file.isRejected) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                        ) {
+                            Text(text = "↩", fontSize = 13.sp, color = BiuZText2)
+                            Text(
+                                text = stringResource(R.string.files_card_rejected),
+                                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                color = BiuZText2,
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(BiuZSpacing.md),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .pressableScale(unstageInteraction)
+                                    .clip(BiuZRadius.small)
+                                    .border(1.dp, BiuZBorderStrong, BiuZRadius.small)
+                                    .clickable(
+                                        interactionSource = unstageInteraction,
+                                        indication = null,
+                                        enabled = !anyDeciding,
+                                        onClick = onUnstage,
+                                    )
+                                    .padding(vertical = BiuZSpacing.sm)
+                                    .testTag("08-filecard-reject"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (deciding) R.string.files_card_processing else R.string.files_card_reject,
+                                    ),
+                                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (anyDeciding) BiuZText3 else BiuZText,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                DiffCardDecisionMode.NONE -> Unit
             }
         }
     }

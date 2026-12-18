@@ -306,12 +306,11 @@ struct ConnectFailureView: View {
                     VStack(spacing: T.sp3) {
                         errorCard
                         recoveryActions
-                        // R5 去技术化（2026-11-25，对齐 Android D018）：排查对照表 /
-                        // 删除记录 / Keychain·反向代理页脚全部收进开发者模式——
-                        // 普通失败页 = 一行结论 + 一句话说明 + 恢复按钮
+                        // P-04：删除失效旧电脑记录对所有用户常驻开放（保留二次确认 Sheet）
+                        deleteButton
+                        // P-03：排查对照表与 Keychain·反向代理技术页脚仅开发者模式呈现
                         if settings.effectiveDeveloperMode {
                             comparisonList
-                            deleteButton
                             Text(String(localized: "令牌随桌面进程存活 · 删除将同时清除 Keychain 中的令牌\n请仅在可信局域网使用 · wss:// 需自备反向代理"))
                                 .font(T.font(11))
                                 .foregroundColor(T.text3)
@@ -329,10 +328,12 @@ struct ConnectFailureView: View {
         .sheet(isPresented: $showDeleteConfirm) {
             ConfirmSheet(
                 title: String(localized: "删除「\(server.name ?? server.displayAddress)」？"),
-                message: String(localized: "将清除本机 Keychain 中的访问令牌与最近连接记录；桌面端服务不受影响，可随时重新扫码添加。"),
+                message: settings.effectiveDeveloperMode
+                    ? String(localized: "将清除本机 Keychain 中的访问令牌与最近连接记录；桌面端服务不受影响，可随时重新扫码添加。")
+                    : String(localized: "删除后将移除这台电脑的连接记录；电脑端不受影响，之后可随时重新扫码配对。"),
                 confirmTitle: String(localized: "删除服务器"), confirmIcon: "trash",
                 identifierPrefix: "l5-sheet-del") {
-                    onDoneConfirmed()
+                    showDeleteConfirm = false
                 } onConfirmAction: {
                     deleteServer()
                 }
@@ -341,9 +342,8 @@ struct ConnectFailureView: View {
 
     private func deleteServer() {
         showDeleteConfirm = false
-        if let target = sessionServer {
-            session.deleteServer(target)
-        }
+        let target = sessionServer ?? server
+        session.deleteServer(target)
         onDoneConfirmed()
     }
 
@@ -400,23 +400,43 @@ struct ConnectFailureView: View {
     }
 
     private var explanation: String {
+        if settings.effectiveDeveloperMode {
+            switch error {
+            case .http(let status, _):
+                return status == 401
+                    ? String(localized: "桌面端重启后令牌会重新生成（自动生成模式，无过期与撤销接口），旧令牌随即失效。重新扫码或粘贴新链接即可更新。")
+                    : String(localized: "服务返回 HTTP \(status)。请确认桌面端 zcode --web 进程存活后重试。")
+            case .timeout:
+                return String(localized: "请求超时。请自查三件事：手机与桌面机在同一局域网、zcode --web 进程运行中（端口 \(server.port)）、本地网络权限已允许（设置 → 隐私与安全性 → 本地网络，被拒时请求静默失败）。")
+            case .protocolVersion(let actual):
+                return String(localized: "服务端协议为 \(actual)，本端要求 remote v1 · v4 wire v3。请升级其中一端后重试（不做静默降级）。")
+            case .emptyWorkspaces:
+                return String(localized: "server-info 返回的工作区列表为空。请在桌面端检查 --workspace / ZCODE_SERVER_WORKSPACE 配置后重试。")
+            case .handshakeFailed(let detail):
+                return String(localized: "v4 握手失败（\(detail)）。请确认桌面端版本支持 v4 协议后重试。")
+            case .transport(let detail):
+                return String(localized: "无法建立 WebSocket（\(detail)）。请确认桌面端 zcode --web 进程运行中且端口可达。")
+            case .relayAuthRequired:
+                return String(localized: "云中继 V2 链接需要手机端已登录 Z.ai 账号（JWT 换一次性 token）。换包/重装后登录态不随迁移，登录成功后会自动重连；也可改用桌面端局域网二维码直连（免登录）。")
+            }
+        }
         switch error {
         case .http(let status, _):
             return status == 401
-                ? String(localized: "桌面端重启后令牌会重新生成（自动生成模式，无过期与撤销接口），旧令牌随即失效。重新扫码或粘贴新链接即可更新。")
-                : String(localized: "服务返回 HTTP \(status)。请确认桌面端 zcode --web 进程存活后重试。")
+                ? String(localized: "电脑端重启后连接凭证已更新，旧凭证已失效。请重新扫描电脑上的二维码完成更新。")
+                : String(localized: "电脑端服务暂不可用（状态码 \(status)）。请确认电脑端 ZCode 已打开远程控制后重试。")
         case .timeout:
-            return String(localized: "请求超时。请自查三件事：手机与桌面机在同一局域网、zcode --web 进程运行中（端口 \(server.port)）、本地网络权限已允许（设置 → 隐私与安全性 → 本地网络，被拒时请求静默失败）。")
-        case .protocolVersion(let actual):
-            return String(localized: "服务端协议为 \(actual)，本端要求 remote v1 · v4 wire v3。请升级其中一端后重试（不做静默降级）。")
+            return String(localized: "连接超时。请确认手机与电脑处于同一 Wi-Fi 网络、电脑端 ZCode 已开启远程控制，并在系统设置中允许「朱批」访问本地网络。")
+        case .protocolVersion:
+            return String(localized: "手机端与电脑端版本不兼容，请将「朱批」App 与电脑端 ZCode 均更新至最新版本后重试。")
         case .emptyWorkspaces:
-            return String(localized: "server-info 返回的工作区列表为空。请在桌面端检查 --workspace / ZCODE_SERVER_WORKSPACE 配置后重试。")
-        case .handshakeFailed(let detail):
-            return String(localized: "v4 握手失败（\(detail)）。请确认桌面端版本支持 v4 协议后重试。")
-        case .transport(let detail):
-            return String(localized: "无法建立 WebSocket（\(detail)）。请确认桌面端 zcode --web 进程运行中且端口可达。")
+            return String(localized: "这台电脑当前尚未打开任何项目文件夹。请先在电脑端 ZCode 中打开一个项目后再连接。")
+        case .handshakeFailed:
+            return String(localized: "与电脑端建立会话失败，请确认电脑端 ZCode 已更新至最新版本后重试。")
+        case .transport:
+            return String(localized: "无法连接到电脑端。请确认电脑在线、已开启远程控制且网络畅通后重试。")
         case .relayAuthRequired:
-            return String(localized: "云中继 V2 链接需要手机端已登录 Z.ai 账号（JWT 换一次性 token）。换包/重装后登录态不随迁移，登录成功后会自动重连；也可改用桌面端局域网二维码直连（免登录）。")
+            return String(localized: "通过云端连接电脑需要先登录 Z.ai 账号，登录成功后将自动恢复连接；如果在同一 Wi-Fi 下，也可直接扫描电脑上的局域网二维码连接。")
         }
     }
 

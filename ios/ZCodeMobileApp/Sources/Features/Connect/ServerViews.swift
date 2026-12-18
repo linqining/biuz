@@ -26,7 +26,9 @@ struct ServerAccountConfigView: View {
                 serverSection
                 testSection
                 Spacer(minLength: 12)
-                Text(String(localized: "退出登录仅清除账户层凭据（tokenSet），不影响已保存的服务器与令牌\n删除服务器请前往服务器详情"))
+                Text(settings.effectiveDeveloperMode
+                     ? String(localized: "退出登录仅清除账户层凭据（tokenSet），不影响已保存的服务器与令牌\n删除服务器请前往服务器详情")
+                     : String(localized: "退出登录不影响已配对的电脑连接记录\n如需移除电脑，请前往服务器详情"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
                     .multilineTextAlignment(.center)
@@ -49,7 +51,9 @@ struct ServerAccountConfigView: View {
         .sheet(isPresented: $showLogoutConfirm) {
             ConfirmSheet(
                 title: String(localized: "退出登录「\(session.oauthUserInfo?.displayName ?? "")」？"),
-                message: String(localized: "仅清除本机 Keychain 中的 OAuth tokenSet（账户层）；已保存的服务器与访问令牌不受影响。重新登录需再次走授权流程。"),
+                message: settings.effectiveDeveloperMode
+                    ? String(localized: "仅清除本机 Keychain 中的 OAuth tokenSet（账户层）；已保存的服务器与访问令牌不受影响。重新登录需再次走授权流程。")
+                    : String(localized: "退出后已配对的电脑连接记录不受影响，需要时可重新登录。"),
                 confirmTitle: String(localized: "退出登录"), confirmIcon: "xmark.circle",
                 identifierPrefix: "l4-b-sheet-logout") {
                     showLogoutConfirm = false
@@ -68,7 +72,9 @@ struct ServerAccountConfigView: View {
                 Text(String(localized: "账户"))
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
-                Text(String(localized: "OAuth · tokenSet 仅存 Keychain"))
+                Text(settings.effectiveDeveloperMode
+                     ? String(localized: "OAuth · tokenSet 仅存 Keychain")
+                     : String(localized: "仅加密保存在本机"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
             }
@@ -168,9 +174,14 @@ struct ServerAccountConfigView: View {
         if server.relay != nil {
             return String(localized: "Z.ai OAuth · 云中继配对")
         }
+        if settings.effectiveDeveloperMode {
+            return server.token.isEmpty
+                ? String(localized: "免鉴权（--no-token）· 无过期，随桌面进程存活")
+                : String(localized: "\(OAuthCredentialStore.mask(server.token)) · 无过期，随桌面进程存活")
+        }
         return server.token.isEmpty
-            ? String(localized: "免鉴权（--no-token）· 无过期，随桌面进程存活")
-            : String(localized: "\(OAuthCredentialStore.mask(server.token)) · 无过期，随桌面进程存活")
+            ? String(localized: "局域网免密码直连")
+            : String(localized: "已保存连接凭证")
     }
 
     /// G-028：真实刷新——refreshCodingPlanUsage 重拉 Coding Plan 额度，成功/失败均给反馈
@@ -211,7 +222,9 @@ struct ServerAccountConfigView: View {
                             .foregroundColor(T.text)
                         StatusPill(text: String(localized: "登录已过期"), kind: .wait, compact: true)
                     }
-                    Text(String(localized: "expiresAt=\(tokenSet.expiresAt.map { OAuthSuccessView.formatter.string(from: $0) } ?? "—") · 后续请求 401 → 引导重登"))
+                    Text(settings.effectiveDeveloperMode
+                         ? String(localized: "expiresAt=\(tokenSet.expiresAt.map { OAuthSuccessView.formatter.string(from: $0) } ?? "—") · 后续请求 401 → 引导重登")
+                         : (tokenSet.expiresAt.map { String(localized: "已于 \(OAuthSuccessView.formatter.string(from: $0)) 过期，请重新登录") } ?? String(localized: "登录状态已过期，请重新登录")))
                         .font(T.mono(11))
                         .foregroundColor(T.text3)
                 }
@@ -227,7 +240,9 @@ struct ServerAccountConfigView: View {
                     .background(T.accent)
                     .clipShape(RoundedRectangle(cornerRadius: T.rM))
             }
-            Text(String(localized: "仅失效账户层 tokenSet，连接功能与已保存服务器不受影响；重登走 O1 主按钮（重置一次性 state），不做静默续期"))
+            Text(settings.effectiveDeveloperMode
+                 ? String(localized: "仅失效账户层 tokenSet，连接功能与已保存服务器不受影响；重登走 O1 主按钮（重置一次性 state），不做静默续期")
+                 : String(localized: "局域网连接与已配对的电脑不受影响；重新登录即可恢复云端远程连接与额度查看。"))
                 .font(T.font(11))
                 .foregroundColor(T.text3)
                 .lineSpacing(2)
@@ -329,7 +344,9 @@ struct ServerAccountConfigView: View {
                 Text(String(localized: "服务地址与令牌"))
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
-                Text(String(localized: "服务器密码 · Keychain"))
+                Text(settings.effectiveDeveloperMode
+                     ? String(localized: "服务器密码 · Keychain")
+                     : String(localized: "仅保存在本机"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
             }
@@ -361,7 +378,7 @@ struct ServerAccountConfigView: View {
                     session.requestConnectFlow(editTokenOnly: false)
                 } label: {
                     serverRow(icon: "plus", title: String(localized: "尚未配置服务器"),
-                              detail: settings.effectiveDeveloperMode ? String(localized: "扫码 / 剪贴板 / 手动输入") : String(localized: "扫码 / 剪贴板"),
+                              detail: String(localized: "扫码 / 剪贴板 / 手动输入"),
                               value: String(localized: "添加"))
                 }
                 .accessibilityIdentifier("l4-b-row-host")
@@ -407,7 +424,9 @@ struct ServerAccountConfigView: View {
                 Text(String(localized: "连接测试"))
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
-                Text(String(localized: "GET /api/server-info · 1.5s 超时"))
+                Text(settings.effectiveDeveloperMode
+                     ? String(localized: "GET /api/server-info · 1.5s 超时")
+                     : String(localized: "检测电脑在线状态"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
             }
@@ -423,7 +442,9 @@ struct ServerAccountConfigView: View {
                         Text(testResult?.line1 ?? String(localized: "尚未测试"))
                             .font(T.font(13, .semibold))
                             .foregroundColor(T.text)
-                        Text(testResult?.line2 ?? String(localized: "测试仅探测可达性，不建立 WS 会话"))
+                        Text(testResult?.line2 ?? (settings.effectiveDeveloperMode
+                             ? String(localized: "测试仅探测可达性，不建立 WS 会话")
+                             : String(localized: "检查手机与当前配对电脑是否可正常通信")))
                             .font(T.mono(11))
                             .foregroundColor(T.text3)
                             .lineLimit(2)
@@ -473,9 +494,15 @@ struct ServerAccountConfigView: View {
         Task {
             let probe = await session.testConnection(to: server)
             if let info = probe.info, probe.error == nil {
-                let line1 = String(localized: "可达 · \(probe.status ?? 200) OK · \(probe.latencyMs)ms")
-                let line2 = "\(info.serverId) · v\(info.version) · authRequired=\(info.authRequired) · protocolVersion=\(info.protocolVersion)"
-                testResult = TestOutcome(ok: true, line1: line1, line2: line2)
+                if settings.effectiveDeveloperMode {
+                    let line1 = String(localized: "可达 · \(probe.status ?? 200) OK · \(probe.latencyMs)ms")
+                    let line2 = "\(info.serverId) · v\(info.version) · authRequired=\(info.authRequired) · protocolVersion=\(info.protocolVersion)"
+                    testResult = TestOutcome(ok: true, line1: line1, line2: line2)
+                } else {
+                    let line1 = String(localized: "连接正常 · 耗时 \(probe.latencyMs)ms")
+                    let line2 = String(localized: "桌面端版本 v\(info.version)")
+                    testResult = TestOutcome(ok: true, line1: line1, line2: line2)
+                }
             } else {
                 testResult = TestOutcome(
                     ok: false,
@@ -505,7 +532,9 @@ struct ServerDetailView: View {
                 if let server {
                     infoCard(server)
                     workspaceSection(server)
-                    capabilityCard
+                    if settings.effectiveDeveloperMode {
+                        capabilityCard
+                    }
                     securitySection(server)
                     deleteRow
                     Spacer(minLength: 12)
@@ -576,17 +605,21 @@ struct ServerDetailView: View {
                 }
                 Spacer()
             }
-            VStack(alignment: .leading, spacing: 5) {
-                fieldRow(String(localized: "地址"), server.baseURL)
-                fieldRow("serverId", probe?.info?.serverId ?? "—")
-                fieldRow(String(localized: "版本"), probe?.info?.version ?? "—")
-                fieldRow(String(localized: "协议 · 鉴权"), "remote v1 · v4 v3 · authReq=\(probe?.info?.authRequired.description ?? "—")")
-                // 桌面端登录（oauth getProviders/getActiveProvider/restoreCachedSessionState
-                // 三只读投影；连接态才拉取，断开隐藏）
-                if let desktop = session.desktopOAuthInfo {
-                    fieldRow(String(localized: "桌面端登录"), Self.desktopLoginText(desktop))
+                VStack(alignment: .leading, spacing: 5) {
+                    fieldRow(String(localized: "地址"), server.baseURL)
+                    if settings.effectiveDeveloperMode {
+                        fieldRow("serverId", probe?.info?.serverId ?? "—")
+                    }
+                    fieldRow(String(localized: "版本"), probe?.info?.version ?? "—")
+                    if settings.effectiveDeveloperMode {
+                        fieldRow(String(localized: "协议 · 鉴权"), "remote v1 · v4 v3 · authReq=\(probe?.info?.authRequired.description ?? "—")")
+                    }
+                    // 桌面端登录（oauth getProviders/getActiveProvider/restoreCachedSessionState
+                    // 三只读投影；连接态才拉取，断开隐藏）
+                    if let desktop = session.desktopOAuthInfo {
+                        fieldRow(String(localized: "桌面端登录"), Self.desktopLoginText(desktop))
+                    }
                 }
-            }
             .padding(.top, 8)
             .overlay(alignment: .top) { Divider().overlay(T.border) }
         }
@@ -637,13 +670,17 @@ struct ServerDetailView: View {
                 Text(String(localized: "工作区 · \(session.connection.serverInfo?.workspaces.count ?? 0)"))
                     .font(T.font(13, .bold))
                     .foregroundColor(T.text2)
-                Text(String(localized: "默认取 server-info workspaces[0]"))
-                    .font(T.font(11))
-                    .foregroundColor(T.text3)
+                if settings.effectiveDeveloperMode {
+                    Text(String(localized: "默认取 server-info workspaces[0]"))
+                        .font(T.font(11))
+                        .foregroundColor(T.text3)
+                }
             }
             let workspaces = session.connection.serverInfo?.workspaces ?? []
             if workspaces.isEmpty {
-                Text(String(localized: "尚未从 server-info 获取工作区（连接后显示）"))
+                Text(settings.effectiveDeveloperMode
+                     ? String(localized: "尚未从 server-info 获取工作区（连接后显示）")
+                     : String(localized: "连接电脑后自动同步已打开的项目工作区"))
                     .font(T.font(11))
                     .foregroundColor(T.text3)
             } else {
@@ -678,7 +715,12 @@ struct ServerDetailView: View {
                         .font(T.mono(13, selected ? .medium : .regular))
                         .foregroundColor(selected ? T.text : T.text2)
                         .lineLimit(1)
-                    Text(String(localized: "\(workspace.label ?? "") · \(selected ? String(localized: "当前") : "") · workspaces[\(index)]"))
+                    Text(settings.effectiveDeveloperMode
+                         ? String(localized: "\(workspace.label ?? "") · \(selected ? String(localized: "当前") : "") · workspaces[\(index)]")
+                         : [workspace.label, selected ? String(localized: "当前默认") : nil]
+                             .compactMap { $0 }
+                             .filter { !$0.isEmpty }
+                             .joined(separator: " · "))
                         .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
@@ -736,9 +778,13 @@ struct ServerDetailView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 9))
                         VStack(alignment: .leading, spacing: 1) {
                             Text(String(localized: "更新令牌")).font(T.font(15)).foregroundColor(T.text)
-                            Text(server.token.isEmpty
-                                 ? String(localized: "免鉴权（--no-token）")
-                                 : String(localized: "Keychain · \(OAuthCredentialStore.mask(server.token)) · 401 时重扫"))
+                            Text(settings.effectiveDeveloperMode
+                                 ? (server.token.isEmpty
+                                     ? String(localized: "免鉴权（--no-token）")
+                                     : String(localized: "Keychain · \(OAuthCredentialStore.mask(server.token)) · 401 时重扫"))
+                                 : (server.token.isEmpty
+                                     ? String(localized: "局域网免密码连接")
+                                     : String(localized: "已保存连接凭证 · 失效时可重新扫码")))
                                 .font(T.mono(11))
                                 .foregroundColor(T.text3)
                         }
@@ -762,9 +808,13 @@ struct ServerDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(String(localized: "传输安全")).font(T.font(15)).foregroundColor(T.text)
-                        Text(server.useTLS
-                             ? String(localized: "wss://（反向代理 TLS）")
-                             : String(localized: "当前 ws:// 无加密 · 可信局域网 / 反向代理启用 wss"))
+                        Text(settings.effectiveDeveloperMode
+                             ? (server.useTLS
+                                 ? String(localized: "wss://（反向代理 TLS）")
+                                 : String(localized: "当前 ws:// 无加密 · 可信局域网 / 反向代理启用 wss"))
+                             : (server.useTLS
+                                 ? String(localized: "已启用加密连接")
+                                 : String(localized: "局域网直连（建议仅在可信 Wi-Fi 下使用）")))
                             .font(T.font(11))
                             .foregroundColor(T.text3)
                     }
@@ -794,7 +844,9 @@ struct ServerDetailView: View {
                     Text(String(localized: "删除此服务器"))
                         .font(T.font(15, .semibold))
                         .foregroundColor(T.red)
-                    Text(String(localized: "二次确认后清除 Keychain 令牌"))
+                    Text(settings.effectiveDeveloperMode
+                         ? String(localized: "二次确认后清除 Keychain 令牌")
+                         : String(localized: "删除后可随时重新扫码配对"))
                         .font(T.font(11))
                         .foregroundColor(T.text3)
                 }

@@ -3,12 +3,15 @@
 // （全部/会话/文件——命令 scope 由 composer 斜杠承载）+ 400ms 防抖 +
 // 历史 chips（wx storage `zcode-command-center-search-history:<wsPath>` 同词面 limit 20）。
 const connection = require('../../utils/connection.js');
+const layout = require('../../utils/layout.js');
 
 const HISTORY_KEY_PREFIX = 'zcode-command-center-search-history:';
 const HISTORY_LIMIT = 20;
 
 Page({
   data: {
+    statusBarHeight: 20,
+    capsuleRightPad: 96,
     query: '',
     scope: 'all', // all | conversations | files
     searching: false,
@@ -22,7 +25,11 @@ Page({
   },
 
   onLoad() {
-    this.setData({ history: this.readHistory() });
+    this.setData({
+      statusBarHeight: layout.statusBarHeight(),
+      capsuleRightPad: layout.capsuleRightPadding(),
+      history: this.readHistory(),
+    });
   },
 
   historyKey() {

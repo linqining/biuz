@@ -81,4 +81,33 @@ class MotionAndPaletteTest {
             "onPrimary 必须成对映射到 onAccent",
         )
     }
+
+    @Test
+    fun codeSyntaxHighlightTokensMeetWcagContrastInBothTiers() {
+        fun channelLum(c: Float): Double =
+            if (c <= 0.04045f) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+        fun luminance(color: Color): Double =
+            0.2126 * channelLum(color.red) +
+                0.7152 * channelLum(color.green) +
+                0.0722 * channelLum(color.blue)
+        fun contrast(fg: Color, bg: Color): Double {
+            val l1 = maxOf(luminance(fg), luminance(bg))
+            val l2 = minOf(luminance(fg), luminance(bg))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+        listOf("dark" to BiuZDarkPalette, "light" to BiuZLightPalette).forEach { (tier, p) ->
+            listOf(
+                "codeKeyword" to p.codeKeyword,
+                "codeString" to p.codeString,
+                "codeNumber" to p.codeNumber,
+                "codeComment" to p.codeComment,
+            ).forEach { (name, fg) ->
+                val ratio = contrast(fg, p.bgCode)
+                assertTrue(
+                    ratio >= 4.5,
+                    "$tier.$name 在 bgCode 上对比度仅 ${"%.2f".format(ratio)}:1（须 ≥4.5:1）",
+                )
+            }
+        }
+    }
 }

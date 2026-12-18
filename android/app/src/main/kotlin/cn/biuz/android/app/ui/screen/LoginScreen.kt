@@ -108,6 +108,7 @@ fun LoginScreen(
     onClose: () -> Unit,
     onLoggedIn: () -> Unit,
     onScanPair: () -> Unit = {},
+    developerMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -117,8 +118,8 @@ fun LoginScreen(
     // 登录平台（2026-11-24：从「独立的选择页」收进主按钮下拉——默认 Z.ai，箭头就地切换）
     var provider by remember { mutableStateOf(LoginProvider.ZAI) }
     var menuExpanded by remember { mutableStateOf(false) }
-    // 调试入口（仅 debug 构建）：手填 ZCode JWT，跳过 OAuth 交换验证后续链路
-    val debugEnabled = cn.biuz.android.app.BuildConfig.DEBUG
+    // P-03 去技术黑话：手动填入 JWT 调试入口严格由开发者模式门控，普通用户态即使 debug 包也不露出
+    val debugEnabled = developerMode
     var showInject by remember { mutableStateOf(false) }
     var injectToken by remember { mutableStateOf("") }
 

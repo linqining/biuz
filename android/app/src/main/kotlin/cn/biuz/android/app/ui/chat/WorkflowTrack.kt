@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -134,7 +137,12 @@ private fun WorkflowRunRailRow(run: SessionWorkflowRunSummary) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Text(text = "⑂", fontSize = 10.sp, color = BiuZSeal)
+        Icon(
+            imageVector = Icons.Outlined.AccountTree,
+            contentDescription = null,
+            tint = BiuZSeal,
+            modifier = Modifier.size(12.dp),
+        )
         // 站点灯（●●●○○：running 蓝 / done 绿 / failed 红 / pending 灰空心；并行双线段）
         Row(verticalAlignment = Alignment.CenterVertically) {
             stations.forEachIndexed { index, station ->

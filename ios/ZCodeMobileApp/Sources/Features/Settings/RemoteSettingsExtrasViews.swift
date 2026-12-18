@@ -566,7 +566,7 @@ struct HooksPage: View {
                                 onToggle(newValue)
                             }))
                             .labelsHidden()
-                            .tint(T.accentText)
+                            .tint(T.seal)
                             .accessibilityIdentifier("24-toggle-\(hook.id)")
                         Button(action: onDelete) {
                             Image(systemName: "trash")
@@ -711,7 +711,7 @@ struct SubagentsPage: View {
         Group {
             if phase == .notConnected {
                 EmptyStateView(
-                    icon: "bot",
+                    icon: "cpu",
                     title: String(localized: "未连接桌面端"),
                     detail: String(localized: "子智能体定义存于桌面端；连接后此处同步清单"),
                     cta: String(localized: "连接桌面端"),
@@ -726,7 +726,7 @@ struct SubagentsPage: View {
                     list
                 case .loaded, .failed:
                     EmptyStateView(
-                        icon: "bot",
+                        icon: "cpu",
                         title: phase == .failed
                             ? (errorText ?? String(localized: "读取失败"))
                             : String(localized: "暂无子智能体"),
@@ -737,7 +737,7 @@ struct SubagentsPage: View {
                         ctaAction: { Task { await load() } },
                         ctaIdentifier: "26-act-reload")
                 default:
-                    EmptyStateView(icon: "bot", title: String(localized: "暂无子智能体"),
+                    EmptyStateView(icon: "cpu", title: String(localized: "暂无子智能体"),
                                    detail: String(localized: "在桌面端创建子智能体后，此处同步显示清单"))
                 }
             }
@@ -934,7 +934,7 @@ struct SubagentsPage: View {
                                 Task { await onToggle(newValue) }
                             }))
                             .labelsHidden()
-                            .tint(T.accentText)
+                            .tint(T.seal)
                             .accessibilityIdentifier("26-toggle-\(entry.id)")
                     }
                 } else {

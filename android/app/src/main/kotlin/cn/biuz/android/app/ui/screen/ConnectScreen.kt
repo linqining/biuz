@@ -135,6 +135,8 @@ fun ConnectScreen(
     onOpenDevices: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onClose: (() -> Unit)? = null,
+    openManualOnLaunch: Boolean = false,
+    onManualLaunchConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val mode by session.mode.collectAsStateWithLifecycle()
@@ -166,12 +168,18 @@ fun ConnectScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // MARK: 手动表单 / 帮助（开发者模式）与内联错误
+    // MARK: 手动表单 / 帮助与内联错误（P-05：向所有用户常驻开放为轻量次级入口）
     var manualExpanded by rememberSaveable { mutableStateOf(false) }
     var addressText by rememberSaveable { mutableStateOf("") }
     var tokenText by rememberSaveable { mutableStateOf("") }
     var manualError by remember { mutableStateOf<String?>(null) }
     var helpExpanded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(openManualOnLaunch) {
+        if (openManualOnLaunch) {
+            manualExpanded = true
+            onManualLaunchConsumed()
+        }
+    }
 
     // MARK: 最近连接卡探测点（进入页后台探测 server-info，1.5s 超时）
     var probe by remember { mutableStateOf<ServerInfoClient.ProbeResult?>(null) }
@@ -211,8 +219,11 @@ fun ConnectScreen(
     val oauthVersion by session.oauthSessionVersion.collectAsStateWithLifecycle()
     val loggedIn = remember(oauthVersion) { session.isLoggedIn }
     // 失败态恢复动作（决定次按钮的文案/去向与两钮主次；null = 非失败态）
-    val recovery = (mode as? AppSession.Mode.ConnectFailed)
-        ?.let { recoveryForConnectFailure(failureReasonForConnectError(it.error)) }
+    val recovery = (mode as? AppSession.Mode.ConnectFailed)?.let {
+        recoveryForConnectFailure(
+            failureReasonForConnectError(it.error, isRelay = it.server.relay != null),
+        )
+    }
 
     Scaffold(modifier = modifier) { padding ->
         Column(
@@ -395,7 +406,7 @@ fun ConnectScreen(
 
                 is AppSession.Mode.Disconnected -> {
                     // 断线保留断线前的数据（Store 快照未 teardown）；重连动作在下方动作区
-                    DisconnectedBanner(detail = m.detail)
+                    DisconnectedBanner(detail = m.detail, developerMode = developerMode)
                     Spacer(Modifier.height(BiuZSpacing.lg))
                 }
 
@@ -403,6 +414,7 @@ fun ConnectScreen(
                     RememberedServerCard(
                         server = savedServer,
                         probe = probe,
+                        developerMode = developerMode,
                         onConnect = { scope.launch { session.connect(savedServer) } },
                     )
                     Spacer(Modifier.height(BiuZSpacing.lg))
@@ -482,21 +494,25 @@ fun ConnectScreen(
                 }
             }
 
-            // MARK: 开发者模式（手动输入地址 / 桌面端指引 / 令牌说明；§5-17 收拢）
-            if (developerMode) {
-                Spacer(Modifier.height(BiuZSpacing.lg))
-                OutlinedButton(
-                    onClick = { manualExpanded = !manualExpanded },
+            // MARK: P-04 / P-05 轻量次级入口（常驻开放：地址/配对链接连接、电脑端开启指引、忘记此电脑）
+            if (mode !is AppSession.Mode.Connecting && mode !is AppSession.Mode.Connected) {
+                Spacer(Modifier.height(BiuZSpacing.md))
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
+                        .heightIn(min = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable { manualExpanded = !manualExpanded }
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
                         .testTag("l1-btn-manual"),
-                    shape = BiuZRadius.medium,
                 ) {
                     Text(
-                        stringResource(
-                            if (manualExpanded) R.string.connect_manual_hide else R.string.connect_manual_show,
+                        text = stringResource(
+                            if (manualExpanded) R.string.connect_manual_hide
+                            else R.string.connect_manual_link_entry,
                         ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BiuZText2,
                     )
                 }
                 if (manualExpanded) {
@@ -504,7 +520,8 @@ fun ConnectScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainer, BiuZRadius.medium)
+                            .background(BiuZBgInput, BiuZRadius.medium)
+                            .border(1.dp, BiuZBorder, BiuZRadius.medium)
                             .padding(BiuZSpacing.md),
                     ) {
                         OutlinedTextField(
@@ -513,7 +530,14 @@ fun ConnectScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("l1-field-address"),
-                            label = { Text(stringResource(R.string.connect_address_label)) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        if (developerMode) R.string.connect_address_label
+                                        else R.string.connect_address_label_simple,
+                                    ),
+                                )
+                            },
                             placeholder = { Text(stringResource(R.string.connect_address_hint)) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -529,7 +553,10 @@ fun ConnectScreen(
                             label = { Text(stringResource(R.string.connect_token_label)) },
                             supportingText = {
                                 Text(
-                                    stringResource(R.string.connect_token_hint),
+                                    stringResource(
+                                        if (developerMode) R.string.connect_token_hint
+                                        else R.string.connect_token_hint_simple,
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = BiuZText3,
                                 )
@@ -569,39 +596,63 @@ fun ConnectScreen(
                     }
                 }
 
-                Spacer(Modifier.height(BiuZSpacing.sm))
-                Text(
-                    text = stringResource(R.string.connect_guide_title),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.primary,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .heightIn(min = 44.dp)
                         .testTag("l1-link-guide")
                         .clickableNoRipple { helpExpanded = !helpExpanded }
-                        .padding(vertical = BiuZSpacing.sm),
-                )
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (developerMode) R.string.connect_guide_title
+                            else R.string.connect_guide_title_simple,
+                        ),
+                        style = if (developerMode) {
+                            MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                        } else {
+                            MaterialTheme.typography.labelMedium
+                        },
+                        color = BiuZText3,
+                    )
+                }
                 if (helpExpanded) {
                     Text(
-                        text = stringResource(R.string.connect_guide_body),
+                        text = stringResource(
+                            if (developerMode) R.string.connect_guide_body
+                            else R.string.connect_guide_body_simple,
+                        ),
                         style = MaterialTheme.typography.labelMedium,
-                        color = BiuZText3,
-                        modifier = Modifier.fillMaxWidth(),
+                        color = BiuZText2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(BiuZRadius.medium)
+                            .background(BiuZBgInput)
+                            .padding(BiuZSpacing.md),
                     )
                 }
 
-                // 删除这台电脑的连接记录：2026-11-24 从失败卡次级按钮收进开发者模式——
-                // 普通用户换电脑走「登录 → 选择电脑」，维护动作不再暴露；二次确认保留。
+                // P-04 忘记/删除此电脑对所有用户常驻开放（保留二次确认弹窗）
                 if (savedServer != null) {
-                    Spacer(Modifier.height(BiuZSpacing.sm))
-                    Text(
-                        text = stringResource(R.string.connect_delete_record),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BiuZText3,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(BiuZRadius.small)
                             .clickable { confirmDeleteFor = savedServer }
-                            .padding(vertical = BiuZSpacing.sm)
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
                             .testTag("l3-btn-delete"),
-                    )
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (developerMode) R.string.connect_delete_record
+                                else R.string.connect_forget_computer,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BiuZText3,
+                        )
+                    }
                 }
             }
 
@@ -634,6 +685,7 @@ private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.the
 private fun RememberedServerCard(
     server: ServerConfig,
     probe: ServerInfoClient.ProbeResult?,
+    developerMode: Boolean = false,
     onConnect: () -> Unit,
 ) {
     Row(
@@ -678,15 +730,17 @@ private fun RememberedServerCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(BiuZSpacing.xxs))
-            Text(
-                text = server.displayAddress,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = BiuZText3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (developerMode) {
+                Spacer(Modifier.height(BiuZSpacing.xxs))
+                Text(
+                    text = server.displayAddress,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = BiuZText3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             server.lastConnectedAt?.let { last ->
                 val lastSeenPattern = stringResource(R.string.connect_last_seen_pattern)
                 val format = remember(lastSeenPattern) {
@@ -721,7 +775,7 @@ private fun RememberedServerCard(
 
 /** 断线横幅（弱底 + 一句状态；重连动作在页面动作区，横幅内不放按钮）。 */
 @Composable
-private fun DisconnectedBanner(detail: String) {
+private fun DisconnectedBanner(detail: String, developerMode: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -735,10 +789,10 @@ private fun DisconnectedBanner(detail: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        detail.takeIf { it.isNotBlank() }?.let {
+        if (developerMode && detail.isNotBlank()) {
             Spacer(Modifier.height(BiuZSpacing.xs))
             Text(
-                text = it,
+                text = detail,
                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                 color = BiuZText3,
                 textAlign = TextAlign.Center,
@@ -1029,7 +1083,7 @@ private fun ConnectActionButton(
  */
 @Composable
 private fun ConnectFailedCard(server: ServerConfig, error: ConnectError, developerMode: Boolean) {
-    val reason = failureReasonForConnectError(error)
+    val reason = failureReasonForConnectError(error, isRelay = server.relay != null)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1069,8 +1123,12 @@ private fun ConnectFailedCard(server: ServerConfig, error: ConnectError, develop
         }
         Spacer(Modifier.height(BiuZSpacing.md))
         Text(
-            text = "${server.displayName} · ${server.displayAddress}",
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+            text = if (developerMode) "${server.displayName} · ${server.displayAddress}" else server.displayName,
+            style = if (developerMode) {
+                MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.labelMedium
+            },
             color = BiuZText3,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

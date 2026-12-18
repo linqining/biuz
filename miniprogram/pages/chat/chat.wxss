@@ -77,12 +77,13 @@
 .msg { display: flex; flex-direction: column; gap: 8rpx; margin-bottom: var(--space-4); }
 .msg--user { align-items: flex-end; }
 
-/* 用户气泡：web --color-user-message-bubble = 白 8% */
+/* 用户气泡：熟宣微深暖米底 + 细墨边（浅/深双档清晰可辨） */
 .msg__bubble {
   max-width: 88%;
   padding: 20rpx 24rpx;
   border-radius: var(--radius-md);
-  background-color: rgba(255, 255, 255, 0.08);
+  background-color: var(--color-input);
+  border: 1rpx solid var(--color-border);
 }
 .msg__text {
   font-size: var(--font-base);
@@ -217,7 +218,7 @@
 .md-table__cell { font-family: Menlo, Consolas, monospace; font-size: var(--font-xs); color: var(--color-foreground); }
 .md-table__cell--head { font-weight: 600; }
 
-.msg__action--active { color: #2563eb; font-weight: bold; }
+.msg__action--active { color: var(--color-seal); font-weight: bold; }
 
 /* ---- 审批卡区（盖章子轮 2026-11-22；token 用 app.wxss 印系变量） ---- */
 .cards {
@@ -265,10 +266,12 @@
 }
 .chip--on { background: var(--color-accent); color: var(--color-on-accent); }
 
-/* G22 多题向导：题面 + 进度（一次一题，iOS 向导段同构） */
-.card__qtitle { display: block; font-size: 14px; color: var(--color-foreground); margin-bottom: 4px; }
-.card__qcount { display: block; font-size: 11px; color: var(--color-muted); margin-bottom: 8px; }
-.card__actions { display: flex; gap: 16rpx; }
+/* G22 多题向导：题面 + 进度 + 右上角 ✕ 取消（一次一题，iOS 向导段同构） */
+.card__qhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }
+.card__qtitle { display: block; font-size: var(--font-base); color: var(--color-foreground); margin-bottom: 10rpx; }
+.card__qcount { display: block; font-size: var(--font-xs); color: var(--color-muted); }
+.card__qcancel { min-width: 72rpx; min-height: 64rpx; line-height: 64rpx; text-align: right; font-size: var(--font-base); color: var(--color-muted); }
+.card__actions { display: flex; gap: 16rpx; flex-wrap: wrap; }
 .btn {
   font-size: var(--font-sm);
   padding: 14rpx 34rpx;
@@ -276,7 +279,8 @@
   background: var(--color-accent);
   color: var(--color-on-accent);
 }
-.btn--ghost { background: var(--color-card); color: var(--color-foreground); border: 1rpx solid var(--color-border-strong); }
+.btn--seal { background: var(--color-seal); color: var(--color-on-seal); }
+.btn--ghost { background: transparent; color: var(--color-foreground); border: 1rpx solid var(--color-border-strong); }
 .card__input {
   border: 1rpx solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -286,21 +290,24 @@
   color: var(--color-foreground);
   margin-bottom: 14rpx;
 }
+.card__textarea { width: 100%; min-height: 88rpx; max-height: 240rpx; box-sizing: border-box; }
 .card__plan {
   background: var(--color-code);
   border-radius: var(--radius-sm);
   padding: 14rpx 18rpx;
   margin-bottom: 14rpx;
+  max-height: 360rpx;
+  overflow-y: auto;
 }
 .card__plan-text { font-size: var(--font-sm); color: var(--color-muted); white-space: pre-wrap; }
 .card__error {
   margin-top: 14rpx;
-  border: 1rpx solid rgba(210, 64, 46, 0.3);
-  background: var(--color-seal-dim);
+  border: 1rpx solid var(--color-destructive-border);
+  background: var(--color-destructive-dim);
   border-radius: var(--radius-sm);
   padding: 10rpx 14rpx;
 }
-.card__error-text { font-size: var(--font-xs); color: var(--color-seal); word-break: break-all; }
+.card__error-text { font-size: var(--font-xs); color: var(--color-destructive); word-break: break-all; }
 
 /* ---- 朱批盖章（motion-spec：460ms 三段 + 外溢圈 520ms/180ms；落印恒 −2.5°） ---- */
 .stamp {
@@ -355,71 +362,73 @@
   100% { transform: scale(1.45); opacity: 0; }
 }
 
-/* G15 @ 提及候选浮层 */
+/* G15 @ 提及候选浮层（全量接入双档 token，杜绝暗色亮白破相） */
 .mention { position: fixed; inset: 0; z-index: 999; }
-.mention__mask { position: absolute; inset: 0; background: rgba(0,0,0,0.4); }
+.mention__mask { position: absolute; inset: 0; background: rgba(0,0,0,0.45); }
 .mention__panel {
   position: absolute; left: 0; right: 0; bottom: 0;
-  max-height: 70vh; background: #fbf8f2;
-  border-radius: 24rpx 24rpx 0 0; padding: 24rpx;
+  max-height: 70vh; background: var(--color-elevated);
+  border-top: 1rpx solid var(--color-border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: 24rpx;
   display: flex; flex-direction: column;
 }
 .mention__head { display: flex; justify-content: space-between; align-items: center; }
-.mention__title { font-size: 34rpx; font-weight: 700; color: #17181a; }
-.mention__close { font-size: 30rpx; color: #8a8f98; padding: 8rpx; }
+.mention__title { font-size: 34rpx; font-weight: 700; color: var(--color-foreground); }
+.mention__close { font-size: 30rpx; color: var(--color-muted); padding: 12rpx 16rpx; }
 .mention__input {
   margin: 16rpx 0; padding: 12rpx 24rpx; font-size: 26rpx;
-  background: #efe9df; border-radius: 16rpx;
+  color: var(--color-foreground);
+  background: var(--color-input); border-radius: var(--radius-md);
 }
 .mention__list { max-height: 50vh; }
-.mention__empty { font-size: 26rpx; color: #8a8f98; padding: 32rpx 0; text-align: center; }
-.mention__row { padding: 16rpx 8rpx; border-bottom: 1rpx solid rgba(23,24,26,0.06); }
-.mention__row-name { display: block; font-size: 28rpx; color: #17181a; }
+.mention__empty { font-size: 26rpx; color: var(--color-muted); padding: 32rpx 0; text-align: center; }
+.mention__row { padding: 16rpx 8rpx; border-bottom: 1rpx solid var(--color-border); }
+.mention__row-name { display: block; font-size: 28rpx; color: var(--color-foreground); }
 .mention__row-path {
-  display: block; font-size: 20rpx; color: #8a8f98;
+  display: block; font-size: 22rpx; color: var(--color-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 /* G15 scope tabs */
 .mention__tabs { display: flex; gap: 16rpx; }
 .mention__tab {
-  font-size: 24rpx; font-weight: 600; color: #5b5e63;
-  padding: 8rpx 24rpx; border-radius: 999rpx; background: #efe9df;
+  font-size: 24rpx; font-weight: 600; color: var(--color-muted);
+  padding: 8rpx 24rpx; border-radius: 999rpx; background: var(--color-input);
 }
-.mention__tab--on { color: #d2402e; background: rgba(210, 64, 46, 0.14); }
+.mention__tab--on { color: var(--color-seal); background: var(--color-seal-dim); }
 
-/* G25 工作流 run 卡 */
+/* G25 工作流 run 卡（墨线框 + 双档 token，遵循一屏一印克制原则） */
 .runs { padding: 8rpx 24rpx 0; }
 .run-card {
-  background: #fbf8f2; border-radius: 12rpx; padding: 16rpx 20rpx;
-  margin-bottom: 8rpx; border: 1rpx solid rgba(210, 64, 46, 0.3);
+  background: var(--color-elevated); border-radius: var(--radius-md); padding: 16rpx 20rpx;
+  margin-bottom: 8rpx; border: 1rpx solid var(--color-border-strong);
 }
 .run-card__head { display: flex; align-items: center; gap: 12rpx; }
-.run-card__glyph { color: #d2402e; font-size: 26rpx; }
-.run-card__name { font-size: 26rpx; font-weight: 600; color: #17181a; flex: 1;
+.run-card__glyph { color: var(--color-muted); font-size: 26rpx; }
+.run-card__name { font-size: 26rpx; font-weight: 600; color: var(--color-foreground); flex: 1;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-card__status { font-size: 20rpx; color: #8a8f98; }
-.run-card__status--running { color: #339cff; }
-.run-card__status--completed { color: #16a34a; }
-.run-card__status--errored { color: #dc2626; }
+.run-card__status { font-size: 22rpx; color: var(--color-muted); }
+.run-card__status--running { color: var(--color-info); }
+.run-card__status--completed { color: var(--color-success); }
+.run-card__status--errored { color: var(--color-destructive); }
 .run-card__lineage { margin-top: 8rpx; }
-.run-card__lineage-text { font-size: 20rpx; color: #8a8f98; margin-right: 16rpx; }
+.run-card__lineage-text { font-size: 22rpx; color: var(--color-muted); margin-right: 16rpx; }
 .run-card__terminal {
-  margin-top: 8rpx; background: #efe9df; border-radius: 8rpx; padding: 12rpx;
+  margin-top: 8rpx; background: var(--color-code); border-radius: var(--radius-sm); padding: 12rpx;
 }
-.run-card__terminal-text { font-size: 24rpx; color: #5b5e63;
+.run-card__terminal-text { font-size: 24rpx; color: var(--color-muted);
   display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
 .run-card__stopreason { margin-top: 8rpx; }
-.run-card__stopreason-text { font-size: 22rpx; color: #8a8f98; }
+.run-card__stopreason-text { font-size: 22rpx; color: var(--color-muted); }
 .run-card__actions { margin-top: 12rpx; display: flex; gap: 16rpx; align-items: center; }
 .run-card__act { font-size: 24rpx; font-weight: 600; }
-.run-card__act--save { color: #17181a; }
-.run-card__act--rerun { color: #d2402e; }
-.run-card__notice { font-size: 20rpx; color: #8a8f98; flex: 1;
+.run-card__act--save { color: var(--color-foreground); }
+.run-card__act--rerun { color: var(--color-seal); }
+.run-card__notice { font-size: 22rpx; color: var(--color-muted); flex: 1;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* G25 收口：阶段链 */
 .run-card__phases { margin-top: 8rpx; }
 .run-card__phase { display: flex; gap: 12rpx; padding: 4rpx 0; }
-.run-card__phase-glyph { font-size: 22rpx; color: #d2402e; }
-.run-card__phase-name { font-size: 24rpx; color: #5b5e63; }
+.run-card__phase-glyph { font-size: 22rpx; color: var(--color-muted); }
+.run-card__phase-name { font-size: 24rpx; color: var(--color-muted); }

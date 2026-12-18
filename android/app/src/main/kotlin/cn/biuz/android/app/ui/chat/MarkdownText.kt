@@ -40,6 +40,11 @@ import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgCode
 import cn.biuz.android.app.ui.theme.BiuZBorder
+import cn.biuz.android.app.ui.theme.BiuZCodeComment
+import cn.biuz.android.app.ui.theme.BiuZCodeKeyword
+import cn.biuz.android.app.ui.theme.BiuZCodeNumber
+import cn.biuz.android.app.ui.theme.BiuZCodeString
+import cn.biuz.android.app.ui.theme.BiuZColors
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
@@ -110,7 +115,8 @@ fun MarkdownText(
 private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
     val clipboard = LocalClipboardManager.current
     var copied by remember(block.code) { mutableStateOf(false) }
-    val highlighted = remember(block.code, block.language) {
+    val palette = BiuZColors.current
+    val highlighted = remember(block.code, block.language, palette) {
         highlightCodeAnnotated(block.code, block.language)
     }
     Column(
@@ -186,10 +192,10 @@ private fun highlightCodeAnnotated(code: String, language: String?): AnnotatedSt
         else -> null
     } ?: return AnnotatedString(code)
     val kwSet = CODE_SYNTAX_KEYWORDS[lang].orEmpty()
-    val commentStyle = SpanStyle(color = Color(0xFF7D8590))
-    val stringStyle = SpanStyle(color = Color(0xFF2E7D32))
-    val keywordStyle = SpanStyle(color = Color(0xFFC2410C), fontWeight = FontWeight.SemiBold)
-    val numberStyle = SpanStyle(color = Color(0xFF1D4ED8))
+    val commentStyle = SpanStyle(color = BiuZCodeComment)
+    val stringStyle = SpanStyle(color = BiuZCodeString)
+    val keywordStyle = SpanStyle(color = BiuZCodeKeyword, fontWeight = FontWeight.SemiBold)
+    val numberStyle = SpanStyle(color = BiuZCodeNumber)
     return buildAnnotatedString {
         append(code)
         var i = 0
@@ -289,8 +295,6 @@ private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float, highlightQu
     }
 }
 
-private val CODE_BG = Color(0x14FFFFFF)
-
 fun plainHighlightedAnnotated(
     text: String,
     highlightQuery: String,
@@ -385,7 +389,7 @@ fun inlineAnnotated(
                     index += 1
                 } else {
                     flush()
-                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = CODE_BG))
+                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = BiuZBgCode))
                     appendHighlightedSegment(text.substring(index + 1, close), q, highlightBackground)
                     pop()
                     index = close + 1

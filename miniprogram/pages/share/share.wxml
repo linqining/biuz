@@ -1,6 +1,6 @@
 <!-- 009-分享落地：只读预览（loading / ready / error 三态） -->
 <view class="page share-page" style="padding-top: {{statusBarHeight}}px">
-  <view class="share-header">
+  <view class="share-header" style="padding-right: {{capsuleRightPad}}px">
     <text class="share-header__title">会话分享</text>
     <text class="share-header__close" bind:tap="onClose">✕</text>
   </view>

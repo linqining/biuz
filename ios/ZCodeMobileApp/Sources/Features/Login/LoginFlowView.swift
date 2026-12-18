@@ -703,6 +703,7 @@ struct OAuthWebView: UIViewRepresentable {
 // MARK: - O2-B 回调拦截与授权中（四步进度 + oauth.log）
 
 struct OAuthProgressView: View {
+    @Environment(AppSettingsModel.self) private var settings
     let provider: OAuthProviderID
     let step: LoginFlowView.ExchangeStep
     let params: OAuthCallbackParams?
@@ -710,27 +711,60 @@ struct OAuthProgressView: View {
     var onCancel: () -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: T.sp3) {
-                header
-                callbackParamsCard
-                stepsCard
-                logTerminal
-                Spacer(minLength: 16)
-                Button(action: onCancel) {
-                    Label(String(localized: "取消登录"), systemImage: "xmark")
-                        .font(T.font(15, .semibold))
-                        .foregroundColor(T.text)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        if settings.effectiveDeveloperMode {
+            ScrollView {
+                VStack(spacing: T.sp3) {
+                    header
+                    callbackParamsCard
+                    stepsCard
+                    logTerminal
+                    Spacer(minLength: 16)
+                    cancelButton
+                        .padding(.bottom, 12)
                 }
-                .accessibilityIdentifier("o2-act-cancel-flow")
-                .padding(.bottom, 12)
+                .padding(.horizontal, T.sp4)
+                .padding(.top, T.sp2)
+            }
+            .scrollIndicators(.hidden)
+        } else {
+            VStack(spacing: T.sp4) {
+                Spacer(minLength: 24)
+                VStack(spacing: 14) {
+                    SpinnerView(color: T.seal, size: 26)
+                    VStack(spacing: 4) {
+                        Text(String(localized: "正在验证账号登录…"))
+                            .font(T.font(17, .heavy))
+                            .foregroundColor(T.text)
+                        Text(String(localized: "即将完成授权并保存登录状态"))
+                            .font(T.font(13))
+                            .foregroundColor(T.text3)
+                            .multilineTextAlignment(.center)
+                    }
+                    ThinProgressBar(progress: Double(stepIndex) / 4.0, height: 3, tint: T.seal)
+                        .frame(maxWidth: 180)
+                }
+                .padding(.horizontal, T.sp6)
+                .padding(.vertical, 22)
+                .background(T.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: T.rL))
+                .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
+                Spacer(minLength: 24)
+                cancelButton
+                    .padding(.bottom, 16)
             }
             .padding(.horizontal, T.sp4)
-            .padding(.top, T.sp2)
         }
-        .scrollIndicators(.hidden)
+    }
+
+    private var cancelButton: some View {
+        Button(action: onCancel) {
+            Label(String(localized: "取消登录"), systemImage: "xmark")
+                .font(T.font(15, .semibold))
+                .foregroundColor(T.text)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        }
+        .accessibilityIdentifier("o2-act-cancel-flow")
     }
 
     private var header: some View {

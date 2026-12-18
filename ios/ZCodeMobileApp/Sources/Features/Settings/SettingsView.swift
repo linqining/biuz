@@ -5,12 +5,18 @@ struct SettingsView: View {
     @Environment(AppRouter.self) private var router
     @Environment(AppSettingsModel.self) private var settings
     @Environment(AppSession.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 模态呈现时的关闭回调（未配对连接根页的齿轮 sheet）。tab 根页传 nil——
     /// 底栏在场时不需要左上角返回（2026-11-25 用户报「点击返回会话很丑」）。
     var onClose: (() -> Void)? = nil
     /// 模态呈现时接管子页路由压栈（nil = Tab 内常规走 `router.pushSettings`）
     var onNavigate: ((SettingsRoute) -> Void)? = nil
+
+    private func refreshNotificationAuthorization() async {
+        let status = await NotificationService.shared.authorizationStatus()
+        notificationAuthDenied = (status == .denied)
+    }
 
     private func navigateTo(_ route: SettingsRoute) {
         if let onNavigate {
@@ -27,6 +33,7 @@ struct SettingsView: View {
     /// 暴露「开发者」概念）；计数无超时窗，E2E 连点 7 次即可稳定触发
     @State private var brandTapCount = 0
     @State private var developerModeAnnouncement: String?
+    @State private var notificationAuthDenied = false
 
     var body: some View {
         ScrollView {
@@ -75,6 +82,12 @@ struct SettingsView: View {
             .padding(.top, T.sp2)
             // 关于区宿主信息随连接态重拉（连接成功/断开均刷新呈现）
             .task(id: session.isConnected) { await loadDesktopHostInfo() }
+            .task { await refreshNotificationAuthorization() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    Task { await refreshNotificationAuthorization() }
+                }
+            }
             // 底部呼吸缓冲：TabBar 已由 RootView.safeAreaInset 避让，模态页无底栏，保留 sp4 即可
             .padding(.bottom, T.sp4)
         }
@@ -160,8 +173,15 @@ struct SettingsView: View {
                     // Keychain 字样）收进开发者模式——令牌更新主路径 = 重新扫码
                     if settings.effectiveDeveloperMode {
                         Button {
-                            onClose?()
-                            session.requestConnectFlow(editTokenOnly: true)
+                            if let onClose {
+                                onClose()
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 450_000_000)
+                                    session.requestConnectFlow(editTokenOnly: true)
+                                }
+                            } else {
+                                session.requestConnectFlow(editTokenOnly: true)
+                            }
                         } label: {
                             sessionRow(
                                 icon: "key",
@@ -191,13 +211,18 @@ struct SettingsView: View {
                 .accessibilityIdentifier("l4-row-account")
                 Divider().overlay(T.border)
                 Button {
-                    onClose?()
-                    session.requestConnectFlow(editTokenOnly: false)
+                    if let onClose {
+                        // 未配对根页（connectRoot）齿轮打开的设置 sheet：收起即回到 ConnectHomeView，
+                        // 避免 sheet 收起动画期同步弹 fullScreenCover 触发 UIKit 模态竞争
+                        onClose()
+                    } else {
+                        session.requestConnectFlow(editTokenOnly: false)
+                    }
                 } label: {
                     sessionRow(
                         icon: "plus",
                         title: "添加服务器",
-                        subtitle: settings.effectiveDeveloperMode ? String(localized: "扫码 / 剪贴板 / 手动输入") : String(localized: "扫码 / 剪贴板"),
+                        subtitle: String(localized: "扫码 / 剪贴板 / 手动输入"),
                         online: nil,
                         value: nil)
                 }
@@ -462,10 +487,41 @@ struct SettingsView: View {
                                 settings.update { $0.notificationsEnabled = newValue }
                                 if newValue {
                                     // 显式打开才请求系统授权（冷启动静默镜像，防授权框干扰）
-                                    Task { await NotificationService.shared.requestEnable() }
+                                    Task {
+                                        await NotificationService.shared.requestEnable()
+                                        await refreshNotificationAuthorization()
+                                    }
                                 }
                             }),
                           identifier: "12-row-notify")
+                if settings.value.notificationsEnabled && notificationAuthDenied {
+                    HStack(spacing: T.sp2) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(T.orange)
+                        Text("系统通知权限已关闭，无法收到待审批与完成提醒")
+                            .font(T.font(12))
+                            .foregroundColor(T.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: T.sp2)
+                        Button {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Text("去系统设置开启")
+                                .font(T.font(12, .semibold))
+                                .foregroundColor(T.seal)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("12-act-notify-open-settings")
+                    }
+                    .padding(.horizontal, T.sp3)
+                    .padding(.vertical, T.sp1)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("12-notify-denied-banner")
+                }
                 toggleRow(icon: "brain", title: "显示思考过程", subtitle: "关闭时会话页每轮只保留首条思考",
                           isOn: Binding(
                             get: { settings.value.showThinkingProcess },
@@ -518,7 +574,7 @@ struct SettingsView: View {
                 navRow(route: .mcp, icon: "server.rack", title: "MCP",
                        subtitle: String(localized: "连接后同步桌面 MCP"),
                        value: nil, identifier: "12-row-mcp")
-                navRow(route: .subagents, icon: "bot", title: "子智能体",
+                navRow(route: .subagents, icon: "cpu", title: "子智能体",
                        subtitle: String(localized: "子智能体定义清单（只读）"),
                        value: nil, identifier: "26-row-subagents")
                 navRow(route: .plugins, icon: "puzzlepiece.extension", title: "插件商店",
@@ -648,12 +704,8 @@ struct SettingsView: View {
             }
             .background(T.bgCard)
             .clipShape(RoundedRectangle(cornerRadius: T.rL))
+            // 卡面与纸底同值（T.bg == T.bgCard），层次靠单层 1pt 墨描边
             .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
-            // 卡面与纸底同值（T.bg == T.bgCard），层次靠 1pt 墨描边
-            .overlay(
-                RoundedRectangle(cornerRadius: T.rL)
-                    .stroke(T.border, lineWidth: 1)
-            )
         }
     }
 
@@ -718,7 +770,7 @@ struct SettingsView: View {
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()
-                .tint(T.accent)
+                .tint(T.seal)
         }
         .padding(.horizontal, T.sp3)
         .frame(minHeight: 48)
@@ -1146,6 +1198,7 @@ struct CodePreviewSettingsSection: View {
                 }))
                 .font(T.font(13))
                 .foregroundColor(T.text)
+                .tint(T.seal)
                 .accessibilityIdentifier("12-code-preview-line-numbers")
             Toggle(String(localized: "长行换行"), isOn: Binding(
                 get: { values.wrapLongLines },
@@ -1155,6 +1208,7 @@ struct CodePreviewSettingsSection: View {
                 }))
                 .font(T.font(13))
                 .foregroundColor(T.text)
+                .tint(T.seal)
                 .accessibilityIdentifier("12-code-preview-wrap")
         }
     }

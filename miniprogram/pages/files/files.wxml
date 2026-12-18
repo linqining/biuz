@@ -40,7 +40,7 @@
       </view>
     </block>
 
-    <error-line wx:if="{{error}}" message="{{error}}" retryable bind:retry="onBack" />
+    <error-line wx:if="{{error}}" message="{{error}}" retryable bind:retry="onRetry" />
     <view class="files-list__pad"></view>
   </scroll-view>
 

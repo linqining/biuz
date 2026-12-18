@@ -62,10 +62,149 @@ struct TaskNotificationContent: Equatable {
     }
 }
 
+/// 会话索引行通知检测快照（无 actor / UIKit 依赖，纯值类型供单测直接驱动）
+struct SessionNotificationRowSnapshot: Equatable {
+    var sessionID: String
+    var title: String
+    var phase: String
+    var pendingApprovalCount: Int
+    var pendingInteractionID: String?
+    var detailSummary: String?
+}
+
+/// 会话索引状态迁移产出的通知指令
+struct SessionNotificationEvent: Equatable {
+    var sessionID: String
+    var title: String
+    var status: TaskStatus
+    var summary: String?
+    var requestID: String?
+}
+
+/// 常驻会话索引（RemoteConversationStore）本地通知纯函数状态机：
+/// - 冷启首帧快照（`isInitialSnapshot: true`）仅建立基线（记录当前待批数与是否运行中），绝不补发历史通知；
+/// - 后续增量/重同步帧（`isInitialSnapshot: false`）：
+///   1. `pendingApprovalCount` 由 `0` 增至 `> 0` → 触发 `.waiting`；
+///   2. 已跟踪运行中会话（`wasRunning == true`）的 `phase` 变为完成或失败 → 触发 `.done` / `.failed`。
+struct SessionNotificationTracker: Equatable {
+    enum PhaseKind: Equatable {
+        case running
+        case completed
+        case failed
+        case other
+    }
+
+    struct TrackedState: Equatable {
+        var phase: String
+        var wasRunning: Bool
+        var pendingApprovalCount: Int
+    }
+
+    private(set) var states: [String: TrackedState] = [:]
+
+    static func classifyPhase(_ phase: String) -> PhaseKind {
+        let normalized = phase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "running" || normalized == "prewarming" {
+            return .running
+        }
+        if normalized.contains("error") || normalized.contains("failed") {
+            return .failed
+        }
+        if normalized == "completedsuccess" || normalized == "completed" || normalized == "done" {
+            return .completed
+        }
+        return .other
+    }
+
+    mutating func ingest(
+        _ rows: [SessionNotificationRowSnapshot],
+        isInitialSnapshot: Bool
+    ) -> [SessionNotificationEvent] {
+        if isInitialSnapshot {
+            for row in rows {
+                let kind = Self.classifyPhase(row.phase)
+                states[row.sessionID] = TrackedState(
+                    phase: row.phase,
+                    wasRunning: kind == .running,
+                    pendingApprovalCount: max(0, row.pendingApprovalCount)
+                )
+            }
+            return []
+        }
+
+        var events: [SessionNotificationEvent] = []
+        for row in rows {
+            let prev = states[row.sessionID]
+            let kind = Self.classifyPhase(row.phase)
+            let currentPending = max(0, row.pendingApprovalCount)
+            let prevPending = prev?.pendingApprovalCount ?? 0
+            let cleanTitle = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let effectiveTitle = cleanTitle.isEmpty ? String(localized: "会话") : cleanTitle
+
+            if prevPending == 0 && currentPending > 0 {
+                events.append(SessionNotificationEvent(
+                    sessionID: row.sessionID,
+                    title: effectiveTitle,
+                    status: .waiting,
+                    summary: row.detailSummary,
+                    requestID: row.pendingInteractionID
+                ))
+            }
+
+            if prev?.wasRunning == true {
+                switch kind {
+                case .completed:
+                    events.append(SessionNotificationEvent(
+                        sessionID: row.sessionID,
+                        title: effectiveTitle,
+                        status: .done,
+                        summary: row.detailSummary,
+                        requestID: nil
+                    ))
+                case .failed:
+                    events.append(SessionNotificationEvent(
+                        sessionID: row.sessionID,
+                        title: effectiveTitle,
+                        status: .failed,
+                        summary: row.detailSummary,
+                        requestID: nil
+                    ))
+                case .running, .other:
+                    break
+                }
+            }
+
+            states[row.sessionID] = TrackedState(
+                phase: row.phase,
+                wasRunning: kind == .running,
+                pendingApprovalCount: currentPending
+            )
+        }
+        return events
+    }
+
+    mutating func removeSession(_ sessionID: String) {
+        states.removeValue(forKey: sessionID)
+    }
+}
+
 @MainActor
 final class NotificationService: NSObject {
 
     static let shared = NotificationService()
+
+    /// 判定是否处于 XCTest / E2E 自动化测试环境（跳过系统通知授权弹窗，防阻塞自动化用例）
+    nonisolated static func isAutomatedTestEnvironment(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil {
+            return true
+        }
+        return arguments.contains { arg in
+            arg == "-ZCodeDemoData" || arg.hasPrefix("-ZCodeE2E") || arg == "-acceptance-route"
+        }
+    }
 
     /// 设置页「通知」开关镜像（关闭时不投递、撤销待投递）
     private var enabled = false
@@ -98,6 +237,23 @@ final class NotificationService: NSObject {
     /// 用户把开关拨到开：请求通知授权（拒绝授权时开关语义仍记录，投递静默失败）
     func requestEnable() async {
         enabled = true
+        guard !Self.isAutomatedTestEnvironment() else { return }
+        _ = try? await UNUserNotificationCenter.current()
+            .requestAuthorization(options: [.alert, .sound, .badge])
+    }
+
+    /// 读取系统通知授权实态（供设置页展示 `.denied` 拒权提示与系统设置跳转）
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// 连接成功进入 `.connected` 时按需申请通知权限（消除「默认开启却永不申权」死锁）：
+    /// 仅在 `enabled == true`、非自动化测试环境且系统授权态为 `.notDetermined` 时发起。
+    func requestAuthorizationIfNeeded() async {
+        guard enabled else { return }
+        guard !Self.isAutomatedTestEnvironment() else { return }
+        let status = await authorizationStatus()
+        guard status == .notDetermined else { return }
         _ = try? await UNUserNotificationCenter.current()
             .requestAuthorization(options: [.alert, .sound, .badge])
     }

@@ -163,6 +163,10 @@ Page({
     this.setData({ preview: null, previewContent: '' });
   },
 
+  onRetry() {
+    store.refresh();
+  },
+
   onBack() {
     wx.navigateBack({ delta: 1, fail: function () { wx.reLaunch({ url: '/pages/sessions/sessions' }); } });
   },

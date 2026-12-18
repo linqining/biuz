@@ -1,5 +1,5 @@
-<view class="cc">
-  <view class="cc__head">
+<view class="cc" style="padding-top: {{statusBarHeight}}px">
+  <view class="cc__head" style="padding-right: {{capsuleRightPad}}px">
     <text class="cc__back" bind:tap="onBack">‹</text>
     <text class="cc__title">统一搜索</text>
   </view>

@@ -736,6 +736,14 @@ class ChatViewModelTest {
         assertEquals("补充异常处理", planRejectWithFeedback.fields["content"]?.objectValue?.get("answer")?.stringValue)
         assertFalse(ChatViewModel.stampAnswerApproved(planRejectWithFeedback), "带修改意见驳回不盖批准印")
 
+        // U-02 防丢输入回归门：走 revise 或甚至误传 accept 时，非空 feedback 绝不静默丢弃
+        val planRevise = planAnswer("revise", feedback = "  先补齐边界单测  ") as JSONValue.Obj
+        assertEquals("先补齐边界单测", planRevise.fields["content"]?.objectValue?.get("answer")?.stringValue)
+        assertFalse(ChatViewModel.stampAnswerApproved(planRevise))
+        val planAcceptWithFeedback = planAnswer("accept", feedback = "请保留兼容字段") as JSONValue.Obj
+        assertEquals("请保留兼容字段", planAcceptWithFeedback.fields["content"]?.objectValue?.get("answer")?.stringValue)
+        assertFalse(ChatViewModel.stampAnswerApproved(planAcceptWithFeedback))
+
         val planPlainDecline = planAnswer("decline", feedback = "  ") as JSONValue.Obj
         assertEquals("decline", planPlainDecline.fields["action"]?.stringValue)
         assertNull(planPlainDecline.fields["content"])
@@ -748,6 +756,29 @@ class ChatViewModelTest {
             freeTextAnswer("回答文本"),
         )
         assertEquals(permissionAnswer("opt-1"), optionAnswer("opt-1"))
+    }
+
+    @Test
+    fun wizardDraftDetectionAndLastQuestionSkipBehavior() {
+        val selections = mutableMapOf<Int, Set<String>>()
+        val texts = mutableMapOf<Int, String>()
+        assertFalse(hasAnyWizardDraft(selections, texts))
+        texts[0] = "   "
+        assertFalse(hasAnyWizardDraft(selections, texts), "纯空白不算有效草稿")
+        selections[0] = setOf("opt-a")
+        assertTrue(hasAnyWizardDraft(selections, texts))
+
+        // 非末题跳过：清空当前题并推进到下一题
+        val nextIdx = applyWizardSkip(index = 0, totalQuestions = 2, selections = selections, texts = texts)
+        assertEquals(1, nextIdx)
+        assertFalse(hasAnyWizardDraft(selections, texts), "第 0 题跳过后答案已清空")
+
+        // 末题跳过：清空当前题但停留在末题（不越界、不裸交）
+        selections[1] = setOf("opt-b")
+        texts[1] = "补充说明"
+        val stayIdx = applyWizardSkip(index = 1, totalQuestions = 2, selections = selections, texts = texts)
+        assertEquals(1, stayIdx)
+        assertFalse(hasAnyWizardDraft(selections, texts), "末题跳过后答案已清空")
     }
 
     @Test

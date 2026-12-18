@@ -43,10 +43,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.Anchor
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TrackChanges
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -141,14 +150,14 @@ enum class SessionPanelKind {
             Subagents -> R.string.panel_subagents
         }
 
-    /** 图标位（iOS SF Symbol 对位字符；纯渲染层）。 */
-    val glyph: String
+    /** 单色线性矢量图标（对齐 Material Outlined 视觉语言）。 */
+    val icon: ImageVector
         get() = when (this) {
-            Goal -> "◎"
-            Plan -> "☰"
-            Workflow -> "⑂"
-            Works -> "◷"
-            Subagents -> "⌗"
+            Goal -> Icons.Outlined.Flag
+            Plan -> Icons.Outlined.FormatListBulleted
+            Workflow -> Icons.Outlined.AccountTree
+            Works -> Icons.Outlined.Schedule
+            Subagents -> Icons.Outlined.SmartToy
         }
 }
 
@@ -491,7 +500,7 @@ private fun HookDetailsRow(hooks: List<cn.biuz.android.protocol.HookInvocationIn
                             )
                         }
                         exec.displayStatus?.let { status ->
-                            hookStatusUi(status)?.let { (glyph, color) ->
+                            hookStatusUi(status)?.let { (statusIcon, color) ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -503,7 +512,12 @@ private fun HookDetailsRow(hooks: List<cn.biuz.android.protocol.HookInvocationIn
                                             color = BiuZText3,
                                         )
                                     } else {
-                                        Text(text = glyph, fontSize = 10.sp, color = color)
+                                        Icon(
+                                            imageVector = statusIcon,
+                                            contentDescription = null,
+                                            tint = color,
+                                            modifier = Modifier.size(11.dp),
+                                        )
                                     }
                                     Text(
                                         text = hookStatusLabel(status),
@@ -546,13 +560,13 @@ private fun hookDurationText(durationMs: Long): String {
     return if (ms < 10_000) String.format("%.2fs", seconds) else String.format("%.1fs", seconds)
 }
 
-/** 状态字形与色（running 另用转圈，调用方处理）。 */
-private fun hookStatusUi(status: String): Pair<String, Color>? = when (status) {
-    "running" -> "◌" to BiuZText3
-    "blocked" -> "⚠" to BiuZOrange
-    "timedOut" -> "⏱" to BiuZOrange
-    "cancelled" -> "⊘" to BiuZText3
-    "failed" -> "✕" to BiuZRed
+/** 状态图标与色（running 另用转圈，调用方处理；V-05 单色线性矢量替代彩绘 Emoji ⏱）。 */
+private fun hookStatusUi(status: String): Pair<ImageVector, Color>? = when (status) {
+    "running" -> Icons.Outlined.Sync to BiuZText3
+    "blocked" -> Icons.Outlined.WarningAmber to BiuZOrange
+    "timedOut" -> Icons.Outlined.Schedule to BiuZOrange
+    "cancelled" -> Icons.Outlined.Block to BiuZText3
+    "failed" -> Icons.Outlined.Close to BiuZRed
     else -> null
 }
 
@@ -892,16 +906,21 @@ private fun ActivityDetailLine(
     result: ActivityResult?,
     summary: String?,
 ) {
-    val glyph = when (kind) {
-        EndedActivity.Kind.Bash -> "❯"
-        EndedActivity.Kind.Workflow -> "⑂"
-        EndedActivity.Kind.Subagent -> "⌗"
+    val kindIcon = when (kind) {
+        EndedActivity.Kind.Bash -> Icons.Outlined.Terminal
+        EndedActivity.Kind.Workflow -> Icons.Outlined.AccountTree
+        EndedActivity.Kind.Subagent -> Icons.Outlined.SmartToy
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Text(text = glyph, fontSize = 10.sp, color = BiuZText3)
+        Icon(
+            imageVector = kindIcon,
+            contentDescription = null,
+            tint = BiuZText3,
+            modifier = Modifier.size(12.dp),
+        )
         Text(
             text = title,
             style = TextStyle(fontSize = 11.sp),
@@ -974,7 +993,12 @@ private fun PanelChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(text = kind.glyph, fontSize = 10.sp, color = if (selected) BiuZAccent else BiuZSeal)
+        Icon(
+            imageVector = kind.icon,
+            contentDescription = null,
+            tint = if (selected) BiuZAccent else BiuZSeal,
+            modifier = Modifier.size(12.dp),
+        )
         Text(
             text = stringResource(kind.labelRes),
             style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
@@ -1034,7 +1058,12 @@ private fun PanelCollapseHeader(kind: SessionPanelKind, onCollapse: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
     ) {
-        Text(text = kind.glyph, fontSize = 10.sp, color = BiuZSeal)
+        Icon(
+            imageVector = kind.icon,
+            contentDescription = null,
+            tint = BiuZSeal,
+            modifier = Modifier.size(12.dp),
+        )
         Text(
             text = stringResource(kind.labelRes),
             style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),

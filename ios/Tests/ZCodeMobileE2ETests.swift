@@ -268,10 +268,10 @@ final class ZCodeMobileE2ETests: XCTestCase {
             let item = visibleButtons.element(boundBy: index)
             guard item.exists, item.isHittable else { continue }
             checkedCount += 1
-            // 「提交图谱」为 G-023 只读页入口（git.getCommitGraph 读面，DiffReviewView:282），
-            // label 撞禁词「提交」——白名单放行；真实仓库写面的提交/暂存仍拦截
+            // P-02：Diff 审查恢复真实 git.stagePaths / git.unstagePaths「暂存 / 取消暂存」文案；
+            // 文件磁盘直接写入/回滚/放弃更改仍禁止出现
             if item.label.contains("提交图谱") { continue }
-            for forbidden in ["保存", "写入", "回滚", "还原", "提交", "暂存", "放弃更改"] {
+            for forbidden in ["保存", "写入", "回滚", "还原", "提交", "放弃更改"] {
                 XCTAssertFalse(item.label.contains(forbidden),
                                "文件页不应出现文件写/仓库写入口（命中「\(forbidden)」：\(item.label)）")
             }

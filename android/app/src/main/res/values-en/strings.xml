@@ -178,7 +178,10 @@
     <string name="chat_card_reject">Reject</string>
     <string name="chat_card_plan_title">Plan awaiting confirmation</string>
     <string name="chat_card_plan_accept">Approve plan</string>
+    <string name="chat_card_plan_revise">Revise with feedback</string>
     <string name="chat_card_plan_decline">Decline plan</string>
+    <string name="chat_card_plan_feedback_placeholder">Revision notes or decline reason (optional)</string>
+    <string name="chat_card_plan_fullscreen">Full screen</string>
     <string name="chat_card_question_title">Agent question</string>
     <string name="chat_card_question_hint">Type your answer…</string>
     <string name="chat_card_question_send">Send</string>
@@ -208,6 +211,11 @@
     <string name="attach_camera_fail">Couldn\'t read the photo, skipped</string>
     <string name="chat_wizard_previous">Previous question</string>
     <string name="chat_wizard_next">Next question</string>
+    <string name="chat_wizard_skip_current">Skip question</string>
+    <string name="chat_wizard_cancel_confirm_title">Discard your answers?</string>
+    <string name="chat_wizard_cancel_confirm_body">Cancelling closes this prompt without submitting the answers you already entered.</string>
+    <string name="chat_wizard_cancel_confirm_act">Discard</string>
+    <string name="chat_wizard_cancel_keep_act">Keep editing</string>
     <string name="chat_card_question_skip">Skip</string>
     <string name="chat_card_question_submit_all">Submit answers</string>
     <string name="chat_wizard_supplement">Supplement (optional)</string>
@@ -350,7 +358,14 @@
     <string name="settings_row_about_sub">Version and execution boundary</string>
     <string name="settings_dev_group_title">Developer</string>
     <string name="settings_row_dev_mode">Developer mode</string>
-    <string name="settings_row_dev_mode_sub">Shows manual address entry / desktop setup guide / token notes on the connect screen</string>
+    <string name="settings_row_dev_mode_sub">Show connection diagnostics, CLI flags, and debug tools</string>
+    <string name="settings_row_notifications">Notifications</string>
+    <string name="settings_row_notifications_sub">Notify when approvals are needed or tasks finish</string>
+    <string name="settings_row_notifications_denied_sub">System notifications are off · tap to open settings</string>
+    <string name="notif_channel_approvals_name">Approval requests</string>
+    <string name="notif_channel_approvals_desc">Alerts for operations and questions awaiting your approval</string>
+    <string name="notif_channel_tasks_name">Task updates</string>
+    <string name="notif_channel_tasks_desc">Alerts when tasks complete or fail</string>
     <string name="settings_dev_announce_on">Developer mode enabled</string>
     <string name="settings_dev_announce_off">Developer mode disabled</string>
     <string name="settings_foot_brand">Seal · works with ZCode</string>
@@ -441,13 +456,19 @@
     <string name="connect_delete_record">Delete record</string>
     <string name="connect_dev_target_fmt">Target %1$s (developer mode allows editing address/token on the connect screen)</string>
     <string name="connect_manual_show">Enter address manually</string>
+    <string name="connect_manual_link_entry">Connect via address or pairing link</string>
     <string name="connect_manual_hide">Hide manual connection</string>
     <string name="connect_address_label">Address · host:port or full link</string>
+    <string name="connect_address_label_simple">Computer address or pairing link</string>
     <string name="connect_address_hint">192.168.1.24:3030</string>
     <string name="connect_token_label">Access token (optional)</string>
     <string name="connect_token_hint">Secure input · optional: leave empty for --no-token deployments; the token in a full link is parsed automatically</string>
+    <string name="connect_token_hint_simple">Automatically recognized when pasting a full pairing link</string>
     <string name="connect_guide_title">How to enable on the desktop? · $ zcode --web --host 0.0.0.0</string>
+    <string name="connect_guide_title_simple">How to enable remote control on your computer?</string>
     <string name="connect_guide_body">① Run zcode --web --host 0.0.0.0 [--port 3030] on the desktop; the terminal prints a tokenized link (http://&lt;LAN-IP&gt;:&lt;port&gt;/?token=…)\n② Phone and desktop must share the same LAN; Android has no local-network permission dialog — check hotspot/VPN isolation first on timeout\n③ The token ships with the link and is stored only in the app\'s private storage; for --no-token deployments (authRequired=false) it can stay empty</string>
+    <string name="connect_guide_body_simple">① Open the desktop app, go to Remote Control, and enable mobile access to show a QR code and pairing link.\n② Tap Scan above to scan the QR code, or paste the pairing link into the address field.\n③ For direct local connections, make sure your phone and computer are on the same Wi‑Fi network.</string>
+    <string name="connect_forget_computer">Forget this computer</string>
     <string name="connect_delete_title">Delete this server record?</string>
     <string name="connect_delete_msg_fmt">Removes the saved address and access token for \"%1$s\".</string>
     <string name="connect_delete_confirm">Delete</string>
@@ -474,6 +495,8 @@
     <string name="connect_fail_s_owned_body">This computer uses a different Z.ai account. Switch to the same account.</string>
     <string name="connect_fail_s_stale_title">Link expired</string>
     <string name="connect_fail_s_stale_body">The connection code on your computer has changed. Scan it again.</string>
+    <string name="connect_fail_s_lan_auth_title">Pairing token updated</string>
+    <string name="connect_fail_s_lan_auth_body">Your computer updated its local pairing token after restarting. Please scan the QR code again.</string>
     <string name="connect_fail_s_closed_title">Remote control is off</string>
     <string name="connect_fail_s_closed_body">Turn remote control back on on your computer, then reconnect.</string>
     <string name="connect_fail_s_conflict_title">Taken over by another phone</string>
@@ -500,11 +523,15 @@
     <string name="scan_fallback_manual">Use manual connection instead</string>
     <string name="scan_retry_permission">Ask for camera permission again</string>
     <string name="scan_close_cd">Close</string>
+    <string name="scan_gallery_action">Photos</string>
+    <string name="scan_gallery_no_qr">No QR code found in this image. Please choose a clear screenshot of the pairing QR code.</string>
     <string name="scan_viewfinder_hint">Point at the desktop connection QR code\nhttp(s)://host:port/?token=…</string>
+    <string name="scan_viewfinder_hint_simple">Scan the QR code on your computer, or tap Photos to pick a screenshot</string>
+    <string name="scan_denied_body_simple">Camera access is needed to scan QR codes. You can also pick a QR screenshot from Photos or enter the address manually.</string>
     <string name="scan_cam_init_fail_fmt">Camera init failed · %1$s</string>
     <string name="scan_cam_unavailable_fmt">Camera unavailable · %1$s</string>
     <string name="scan_back_fallback">Back · use clipboard/manual entry</string>
-    <string name="scan_unrecognized">Unrecognized QR content · expected http(s)://host:port/?token=…</string>
+    <string name="scan_unrecognized">Not a valid pairing QR code. Scan the QR code shown in Remote Control on your computer.</string>
 
     <!-- 会话列表 -->
     <string name="sessions_connect_failed_fmt">Desktop connection failed · %1$s</string>
@@ -516,18 +543,18 @@
 
     <!-- 工作流面板/文件页/预览（并行里程碑键——按 zh 源补 en 镜像，键名/占位符逐字对齐） -->
     <string name="files_action_retry">Retry</string>
-    <string name="files_approve_all">Approve all (%1$d)</string>
-    <string name="files_approve_all_processing">Approving all…</string>
+    <string name="files_approve_all">Stage all (%1$d)</string>
+    <string name="files_approve_all_processing">Staging all…</string>
     <string name="files_browse_tree">Browse workspace files</string>
-    <string name="files_card_approve">Approve</string>
-    <string name="files_card_approved">Approved</string>
+    <string name="files_card_approve">Stage</string>
+    <string name="files_card_approved">Staged</string>
     <string name="files_card_processing">Processing…</string>
-    <string name="files_card_reject">Reject</string>
-    <string name="files_card_rejected">Reverted</string>
+    <string name="files_card_reject">Unstage</string>
+    <string name="files_card_rejected">Unstaged</string>
     <string name="files_empty_clean">Workspace is clean</string>
-    <string name="files_empty_clean_detail">No changes awaiting review, or all have been handled</string>
+    <string name="files_empty_clean_detail">No file changes in this view</string>
     <string name="files_empty_session">No file changes in this session yet</string>
-    <string name="files_empty_session_detail">This session has not written files yet, or changes were reverted</string>
+    <string name="files_empty_session_detail">This session has not written files yet</string>
     <string name="files_load_failed_title">Failed to load file changes</string>
     <string name="files_loading">Loading changes…</string>
     <string name="files_more_notice">Showing the first 20 files only · view more changes on the desktop</string>
@@ -913,6 +940,8 @@
     <string name="gate_reconnect">Reconnect now</string>
     <string name="gate_login">Sign in to Z.ai</string>
     <string name="gate_rescan">Scan again to pair</string>
+    <string name="gate_lan_401_detail">Your computer updated its local pairing token after restarting. Please scan the QR code again.</string>
+    <string name="gate_switch_computer">Switch computer</string>
     <string name="gate_switch_title">Can\'t connect? Try another way</string>
     <string name="gate_last_connected_fmt">Last connected: %1$s</string>
     <string name="gate_day_today">Today</string>

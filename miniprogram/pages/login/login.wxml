@@ -33,7 +33,7 @@
         <text class="jwt-action">{{jwtStored ? '更新' : '粘贴'}}</text>
       </view>
       <view wx:if="{{jwtStored}}" class="jwt-row" bind:tap="onClearJwt" data-test="01-act-clear-jwt">
-        <text class="jwt-label" style="color: #dc2626">清除 JWT</text>
+        <text class="jwt-label jwt-label--danger">清除配对凭据</text>
         <text class="jwt-action">×</text>
       </view>
     </view>

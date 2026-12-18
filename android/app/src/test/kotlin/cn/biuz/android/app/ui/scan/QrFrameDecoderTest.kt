@@ -134,4 +134,26 @@ class QrFrameDecoderTest {
         val noiseWide = ByteArray(160 * 120) { ((it * 37) % 256).toByte() }
         assertNull(QrFrameDecoder.decodeYQr(noiseWide, 160, 120))
     }
+
+    @Test
+    fun decodesArgbGalleryBitmapIncludingDarkInvertedScreenshotAndRejectsBlank() {
+        val content = "http://192.168.1.88:3030/?token=gallery-qr-1"
+        val (y, n) = renderY(content)
+        val argbLight = IntArray(n * n) { idx ->
+            val v = y[idx].toInt() and 0xFF
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        assertEquals(content, QrFrameDecoder.decodeArgbQr(argbLight, n, n))
+
+        // 暗色背景反色二维码截图也能识别
+        val argbInverted = IntArray(n * n) { idx ->
+            val v = 255 - (y[idx].toInt() and 0xFF)
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        assertEquals(content, QrFrameDecoder.decodeArgbQr(argbInverted, n, n))
+
+        // 无二维码纯色图干净返回 null
+        val solid = IntArray(120 * 120) { 0xFFF7F3EC.toInt() }
+        assertNull(QrFrameDecoder.decodeArgbQr(solid, 120, 120))
+    }
 }

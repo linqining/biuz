@@ -160,14 +160,14 @@ sealed class ConnectError : Exception() {
     val friendlyLine: String
         get() = when (this) {
             is Http ->
-                if (status == 401) "访问令牌验证失败，请重新扫码配对"
-                else "桌面端服务返回错误，请稍后重试"
+                if (status == 401) "电脑端连接凭证已更新，请重新扫码配对"
+                else "电脑端服务返回异常，请稍后重试"
             is Timeout -> "电脑没有响应——请确认桌面端已打开、与手机连同一网络"
-            is ProtocolVersion -> "桌面端版本过旧，请升级桌面端后重试"
-            is EmptyWorkspaces -> "桌面端还没有打开的工作区"
-            is HandshakeFailed -> "与桌面端握手失败，请确认桌面端已升级到支持手机遥控的版本"
-            is Transport -> "连不上电脑——请确认桌面端正在运行，且手机与电脑在同一网络"
-            is RelayAuthRequired -> "云中继需要登录 Z.ai 账号"
+            is ProtocolVersion -> "电脑端版本过旧，请升级电脑端后重试"
+            is EmptyWorkspaces -> "电脑上还没有打开任何项目，请先在电脑端打开一个项目"
+            is HandshakeFailed -> "与电脑端连接协商未通过，请确认电脑端已升级到最新版本"
+            is Transport -> "连不上电脑——请确认电脑端正在运行，且手机与电脑在同一网络"
+            is RelayAuthRequired -> "远程连接需要登录与电脑端相同的 Z.ai 账号"
         }
 
     /** mono 错误码行（l3-err-code） */

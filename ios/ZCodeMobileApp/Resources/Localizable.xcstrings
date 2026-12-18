@@ -825,6 +825,16 @@
         }
       }
     },
+    "%lld 个文件待暂存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld files to stage"
+          }
+        }
+      }
+    },
     "%lld 个服务器等待信任审核": {
       "localizations": {
         "en": {
@@ -3487,6 +3497,16 @@
         }
       }
     },
+    "与电脑端建立会话失败，请确认电脑端 ZCode 已更新至最新版本后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to establish session with computer. Ensure desktop ZCode is up to date and retry."
+          }
+        }
+      }
+    },
     "个人套餐": {
       "localizations": {
         "en": {
@@ -3737,6 +3757,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Proactive task suggestions"
+          }
+        }
+      }
+    },
+    "也可点击右上角「相册」选择二维码截图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Or tap \"Album\" in the top right to pick a QR screenshot"
           }
         }
       }
@@ -4031,12 +4061,32 @@
         }
       }
     },
+    "仅保存在本机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stored locally only"
+          }
+        }
+      }
+    },
     "仅列出可在移动端调整的常用设置；修改即时作用于桌面端。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Only common settings adjustable from mobile are listed; changes apply to the desktop immediately."
+          }
+        }
+      }
+    },
+    "仅加密保存在本机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted on this device only"
           }
         }
       }
@@ -4648,6 +4698,16 @@
         }
       }
     },
+    "你已取消本次登录授权。可随时点击重新登录，或跳过登录先连接局域网电脑。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You canceled sign-in authorization. Tap Sign In Again anytime, or skip to connect over LAN."
+          }
+        }
+      }
+    },
     "使用": {
       "localizations": {
         "en": {
@@ -5103,6 +5163,16 @@
         }
       }
     },
+    "先在更改列表暂存文件，或使用「全部暂存」。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage files in the changes list first, or use \"Stage All\"."
+          }
+        }
+      }
+    },
     "先看完整 diff": {
       "extractionState": "stale",
       "localizations": {
@@ -5161,6 +5231,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Global"
+          }
+        }
+      }
+    },
+    "全屏审阅": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full Review"
           }
         }
       }
@@ -5233,6 +5313,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Approve all (%lld)"
+          }
+        }
+      }
+    },
+    "全部暂存（%lld）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage All (%lld)"
           }
         }
       }
@@ -6014,6 +6104,26 @@
         }
       }
     },
+    "删除后可随时重新扫码配对": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can pair again anytime by scanning the QR code"
+          }
+        }
+      }
+    },
+    "删除后将移除这台电脑的连接记录；电脑端不受影响，之后可随时重新扫码配对。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes this computer from saved connections. Your desktop service is unaffected and can be re-paired anytime."
+          }
+        }
+      }
+    },
     "删除后桌面端 listBots 不再返回该 Bot；移除密钥仅清凭据并回未配置态，Bot 配置保留。": {
       "localizations": {
         "en": {
@@ -6443,6 +6553,16 @@
         }
       }
     },
+    "即将完成授权并保存登录状态": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Completing authorization and saving sign-in status"
+          }
+        }
+      }
+    },
     "即将支持": {
       "localizations": {
         "en": {
@@ -6813,6 +6933,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unarchive"
+          }
+        }
+      }
+    },
+    "取消暂存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unstage"
           }
         }
       }
@@ -7711,6 +7841,16 @@
         }
       }
     },
+    "如何在电脑端开启？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How to enable on computer?"
+          }
+        }
+      }
+    },
     "始终允许": {
       "extractionState": "stale",
       "localizations": {
@@ -8314,6 +8454,56 @@
         }
       }
     },
+    "局域网免密码直连": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwordless LAN connection"
+          }
+        }
+      }
+    },
+    "局域网免密码连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwordless LAN connection"
+          }
+        }
+      }
+    },
+    "局域网直连电脑无需登录账号，可直接跳过并扫码配对": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No account needed for LAN connections — skip and scan QR code directly"
+          }
+        }
+      }
+    },
+    "局域网直连（建议仅在可信 Wi-Fi 下使用）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct LAN connection (recommended on trusted Wi-Fi only)"
+          }
+        }
+      }
+    },
+    "局域网连接与已配对的电脑不受影响；重新登录即可恢复云端远程连接与额度查看。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LAN connections and paired computers are unaffected; sign in again to restore cloud relay and quota stats."
+          }
+        }
+      }
+    },
     "展开全部（%lld 字）": {
       "localizations": {
         "en": {
@@ -8751,6 +8941,16 @@
         }
       }
     },
+    "已于 %@ 过期，请重新登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired on %@. Please sign in again."
+          }
+        }
+      }
+    },
     "已从粘贴的链接自动拆解：?token= 段已填入令牌栏": {
       "localizations": {
         "en": {
@@ -8817,6 +9017,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Saved workflows and recent runs"
+          }
+        }
+      }
+    },
+    "已保存连接凭证": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection credential saved"
+          }
+        }
+      }
+    },
+    "已保存连接凭证 · 失效时可重新扫码": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Credential saved · Rescan if expired"
           }
         }
       }
@@ -9017,6 +9237,16 @@
         }
       }
     },
+    "已取消暂存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unstaged"
+          }
+        }
+      }
+    },
     "已取消重连": {
       "localizations": {
         "en": {
@@ -9063,6 +9293,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enabled · %@"
+          }
+        }
+      }
+    },
+    "已启用加密连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encrypted connection enabled"
           }
         }
       }
@@ -10508,6 +10748,16 @@
         }
       }
     },
+    "当前默认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        }
+      }
+    },
     "待信任": {
       "localizations": {
         "en": {
@@ -10968,6 +11218,16 @@
         }
       }
     },
+    "手机端与电脑端版本不兼容，请将「朱批」App 与电脑端 ZCode 均更新至最新版本后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App and desktop versions are incompatible. Update both Seal and desktop ZCode to the latest version and retry."
+          }
+        }
+      }
+    },
     "打包连接日志（connect.log）与诊断键值、应用版本，用于问题反馈。凭据与令牌不会包含（输出前掩码校验）。": {
       "localizations": {
         "en": {
@@ -11098,6 +11358,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Scan to pair a new device"
+          }
+        }
+      }
+    },
+    "扫码需要在 系统设置 → 朱批 中开启相机；\n也可从右上角相册选图，或直接输入连接地址与配对链接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Camera in Settings → Seal to scan, pick a screenshot from Album in the top right, or enter an address/pairing link directly."
           }
         }
       }
@@ -11304,6 +11574,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Shows the reason by error value (e.g. access_denied) → retry or switch provider"
+          }
+        }
+      }
+    },
+    "按修改意见重拟": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revise with Feedback"
           }
         }
       }
@@ -11993,6 +12273,26 @@
         }
       }
     },
+    "放弃已填写的回答并取消提问？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard your answers and cancel this prompt?"
+          }
+        }
+      }
+    },
+    "放弃并取消": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard & Cancel"
+          }
+        }
+      }
+    },
     "放行计划": {
       "localizations": {
         "en": {
@@ -12430,12 +12730,32 @@
         }
       }
     },
+    "无法读取所选图片，请重新选择": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to read the selected image. Please choose another one."
+          }
+        }
+      }
+    },
     "无法读取本机登录凭据": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Can't read the local sign-in credential"
+          }
+        }
+      }
+    },
+    "无法连接到电脑端。请确认电脑在线、已开启远程控制且网络畅通后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to connect to computer. Make sure it is online with Remote Control enabled, then retry."
           }
         }
       }
@@ -12600,6 +12920,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pause goal"
+          }
+        }
+      }
+    },
+    "暂存": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage"
+          }
+        }
+      }
+    },
+    "暂存中…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Staging…"
           }
         }
       }
@@ -13209,6 +13549,16 @@
         }
       }
     },
+    "未在所选图片中识别到二维码，请选择清晰的配对二维码截图": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No QR code found in the selected image. Please choose a clear pairing QR screenshot."
+          }
+        }
+      }
+    },
     "未找到待审批交互 · 可能已在桌面端处理": {
       "extractionState": "stale",
       "localizations": {
@@ -13602,6 +13952,16 @@
         }
       }
     },
+    "本次登录安全校验已过期或未通过，请重新发起登录。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in security verification expired or failed. Please try signing in again."
+          }
+        }
+      }
+    },
     "本端暂不支持渲染该行": {
       "localizations": {
         "en": {
@@ -13775,6 +14135,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "View full plan"
+          }
+        }
+      }
+    },
+    "查看电脑端开启远程控制与配对步骤": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View steps to enable remote control and pair on your computer"
           }
         }
       }
@@ -14277,6 +14647,16 @@
       }
     },
     "桌面端没有%@相关数据；可稍后重新检查。": {},
+    "桌面端版本 v%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desktop version v%@"
+          }
+        }
+      }
+    },
     "桌面端登录": {
       "localizations": {
         "en": {
@@ -14478,6 +14858,16 @@
         }
       }
     },
+    "检查手机与当前配对电脑是否可正常通信": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check whether your phone can reach the paired computer"
+          }
+        }
+      }
+    },
     "检查桌面端是否在线后下拉重试": {
       "localizations": {
         "en": {
@@ -14566,6 +14956,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Connect link detected in clipboard"
+          }
+        }
+      }
+    },
+    "检测电脑在线状态": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check computer online status"
           }
         }
       }
@@ -15104,6 +15504,16 @@
         }
       }
     },
+    "正在验证账号登录…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verifying account sign-in…"
+          }
+        }
+      }
+    },
     "此处不支持该 Goal 命令，请使用 /goal <目标> 或 /goal resume。": {
       "extractionState": "manual",
       "localizations": {
@@ -15252,6 +15662,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nothing awaiting your approval"
+          }
+        }
+      }
+    },
+    "没有待处理的变更，或已全部处理完毕": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No pending changes, or all changes have been processed"
           }
         }
       }
@@ -15958,6 +16378,26 @@
         }
       }
     },
+    "电脑端服务暂不可用（状态码 %lld）。请确认电脑端 ZCode 已打开远程控制后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer service unavailable (HTTP %lld). Make sure Remote Control is enabled in desktop ZCode and retry."
+          }
+        }
+      }
+    },
+    "电脑端重启后连接凭证已更新，旧凭证已失效。请重新扫描电脑上的二维码完成更新。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection credentials rotated after computer restart. Rescan the QR code on your computer to update."
+          }
+        }
+      }
+    },
     "界面硬件加速": {
       "localizations": {
         "en": {
@@ -16038,6 +16478,16 @@
         }
       }
     },
+    "登录信息未能保存到本机安全存储，请重试登录。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save sign-in credentials to device secure storage. Please try again."
+          }
+        }
+      }
+    },
     "登录已过期": {
       "localizations": {
         "en": {
@@ -16099,12 +16549,32 @@
         }
       }
     },
+    "登录状态已过期，请重新登录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in expired. Please sign in again."
+          }
+        }
+      }
+    },
     "登录进度 · %lld/4": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Sign-in progress · %lld/4"
+          }
+        }
+      }
+    },
+    "登录验证请求失败，请检查手机网络连接后重试。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in verification failed. Check your network connection and retry."
           }
         }
       }
@@ -16215,6 +16685,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Start directly"
+          }
+        }
+      }
+    },
+    "相册": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Album"
           }
         }
       }
@@ -16893,6 +17373,16 @@
         }
       }
     },
+    "系统通知权限已关闭，无法收到待审批与完成提醒": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System notifications are turned off. Enable them to receive approval and completion alerts."
+          }
+        }
+      }
+    },
     "系统钥匙串暂时不可用（可能已锁定）；登录态已保留，解锁后重试即可": {
       "localizations": {
         "en": {
@@ -17083,6 +17573,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Resume queue"
+          }
+        }
+      }
+    },
+    "继续填写": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Editing"
           }
         }
       }
@@ -17689,6 +18189,16 @@
         }
       }
     },
+    "计划审阅": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Plan"
+          }
+        }
+      }
+    },
     "计划已复制": {
       "extractionState": "stale",
       "localizations": {
@@ -17951,6 +18461,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The session will show an unread badge in the list"
+          }
+        }
+      }
+    },
+    "该会话尚未产生文件写入": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No file changes in this session yet"
           }
         }
       }
@@ -18279,6 +18799,16 @@
         }
       }
     },
+    "账号授权未通过，请重试或切换登录方式；若持续失败请检查账号状态。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorization was declined. Please retry or switch sign-in provider; check your account status if this persists."
+          }
+        }
+      }
+    },
     "账户": {
       "localizations": {
         "en": {
@@ -18450,6 +18980,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Type your answer"
+          }
+        }
+      }
+    },
+    "输入地址或配对链接连接": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect via Address or Pairing Link"
           }
         }
       }
@@ -18718,6 +19258,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld ZCode instances are online on this computer — choose one to connect"
+          }
+        }
+      }
+    },
+    "这台电脑当前尚未打开任何项目文件夹。请先在电脑端 ZCode 中打开一个项目后再连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No project folder is open on this computer. Open a project in desktop ZCode first, then reconnect."
           }
         }
       }
@@ -19088,6 +19638,16 @@
         }
       }
     },
+    "连接正常 · 耗时 %lldms": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected · %lldms"
+          }
+        }
+      }
+    },
     "连接测试": {
       "localizations": {
         "en": {
@@ -19098,12 +19658,32 @@
         }
       }
     },
+    "连接电脑后自动同步已打开的项目工作区": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open project workspaces sync automatically once connected"
+          }
+        }
+      }
+    },
     "连接超时": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Connection timed out"
+          }
+        }
+      }
+    },
+    "连接超时。请确认手机与电脑处于同一 Wi-Fi 网络、电脑端 ZCode 已开启远程控制，并在系统设置中允许「朱批」访问本地网络。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection timed out. Ensure phone and computer share the same Wi-Fi, Remote Control is enabled in ZCode, and Local Network access is allowed for Seal."
           }
         }
       }
@@ -19183,6 +19763,16 @@
         }
       }
     },
+    "退出后已配对的电脑连接记录不受影响，需要时可重新登录。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired computer records remain intact after signing out. You can sign in again anytime."
+          }
+        }
+      }
+    },
     "退出并重新登录": {},
     "退出登录": {
       "localizations": {
@@ -19200,6 +19790,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign out of \"%@\"?"
+          }
+        }
+      }
+    },
+    "退出登录不影响已配对的电脑连接记录\n如需移除电脑，请前往服务器详情": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signing out does not affect paired computer records.\nTo remove a computer, go to Server Details."
           }
         }
       }
@@ -19300,6 +19900,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign in via the BigModel agent platform"
+          }
+        }
+      }
+    },
+    "通过云端连接电脑需要先登录 Z.ai 账号，登录成功后将自动恢复连接；如果在同一 Wi-Fi 下，也可直接扫描电脑上的局域网二维码连接。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud relay requires signing in with Z.ai first (reconnects automatically afterward). On the same Wi-Fi, you can also scan the LAN QR code directly."
           }
         }
       }
