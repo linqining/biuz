@@ -140,6 +140,20 @@ enum T {
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size * UiFontSize.multiplier, weight: weight)
     }
+    /// V-03：品牌宋体（字标 / 决议卡标题 / 空态主标题，遵循 UiFontSize 缩放与 8 阶字号表；
+    /// iOS `.system(design: .serif)` 仅对拉丁字母启用 New York 衬线、汉字会回退无衬线苹方，
+    /// 故优先解析系统内置宋体/明朝 PostScript 字体族 STSongti-SC / HiraMinProN）
+    static func fontSerif(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        let scaled = size * UiFontSize.multiplier
+        let isBold = (weight == .bold || weight == .heavy || weight == .black || weight == .semibold)
+        let candidates = isBold
+            ? ["STSongti-SC-Bold", "STSongti-SC-Black", "HiraMinProN-W6"]
+            : ["STSongti-SC-Regular", "HiraMinProN-W3"]
+        for name in candidates where UIFont(name: name, size: scaled) != nil {
+            return Font.custom(name, fixedSize: scaled)
+        }
+        return .system(size: scaled, weight: weight, design: .serif)
+    }
     static func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size * UiFontSize.multiplier, weight: weight, design: .monospaced)
     }
@@ -240,7 +254,8 @@ enum CodePreviewSettings {
     struct Values: Equatable, Codable {
         var fontSizePx: CGFloat = 12
         var showLineNumbers: Bool = true
-        var wrapLongLines: Bool = false
+        /// U-09：移动端窄屏未显式保存偏好时默认开启自动换行，显式写入后按用户偏好持久化
+        var wrapLongLines: Bool = true
     }
 
     static func read() -> Values {

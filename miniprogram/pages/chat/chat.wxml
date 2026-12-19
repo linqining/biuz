@@ -120,15 +120,15 @@
           <text class="msg__thinking-text">{{item.text}}</text>
         </view>
 
-        <!-- 动作行（web：复制 / 赞 / 踩 / 时间；本轮先只读两项） -->
+        <!-- V-05：单色矢量/文字反馈钮替代无视 CSS color 的彩绘 👍/👎，点亮态朱磦清晰可辨 -->
         <view class="msg__actions" wx:if="{{item.kind === 'text' && item.role === 'agent'}}">
           <text class="msg__action" data-id="{{item.id}}" bind:tap="onCopy">复制</text>
           <text class="msg__action msg__action--like {{item.feedback === true ? 'msg__action--active' : ''}}"
             data-id="{{item.id}}" data-value="true" bind:tap="onFeedback"
-            data-test="05-feedback-like-{{item.id}}">👍</text>
+            data-test="05-feedback-like-{{item.id}}">赞</text>
           <text class="msg__action msg__action--like {{item.feedback === false ? 'msg__action--active' : ''}}"
             data-id="{{item.id}}" data-value="false" bind:tap="onFeedback"
-            data-test="05-feedback-dislike-{{item.id}}">👎</text>
+            data-test="05-feedback-dislike-{{item.id}}">踩</text>
           <text class="msg__time">{{item.timeText}}</text>
         </view>
       </view>
@@ -142,9 +142,9 @@
        （hook kind 依赖 M8e 九键基座与 reviewItems 未取证键，本轮不落——如实登记）；
        落印 = ACK 权威成功后（U-5），墨印深色档由 token 翻转保对比 -->
   <view class="cards" wx:if="{{cards.length}}">
-    <view class="card" wx:for="{{cards}}" wx:key="id">
+    <view class="card {{foldingIds[item.id] ? 'card--folding' : ''}}" wx:for="{{cards}}" wx:key="id">
       <view class="card__head">
-        <text class="card__title">{{item.title}}</text>
+        <text class="card__title {{stamps[item.id] === false ? 'card__title--rejected' : ''}}">{{item.title}}</text>
       </view>
 
       <!-- 权限审批族：命令行 + 影响 + 范围 chips + 批准/拒绝 -->
@@ -187,6 +187,13 @@
         <view class="card__plan">
           <text class="card__plan-text">{{item.plan}}</text>
         </view>
+        <!-- P-12 快捷朱批短语胶囊 -->
+        <scroll-view class="quick-phrases" scroll-x>
+          <view class="quick-phrases__row">
+            <text class="quick-phrase" wx:for="{{quickPhrases}}" wx:for-item="ph" wx:key="*this"
+              data-id="{{item.id}}" data-phrase="{{ph}}" bind:tap="onPickPlanPhrase">{{ph}}</text>
+          </view>
+        </scroll-view>
         <textarea class="card__input card__textarea" placeholder="修改意见或补充说明（填写后点击重拟）"
           value="{{item.planFeedbackDraft}}" data-id="{{item.id}}"
           bindinput="onPlanFeedbackInput" auto-height maxlength="4000" />
@@ -252,8 +259,14 @@
     </view>
   </view>
 
-  <!-- composer（web：圆角输入区 + 工具行；未连接如实禁用） -->
+  <!-- composer（web：圆角输入区 + 工具行；P-12 快捷批语胶囊；V-06 一屏一印：无待批卡时主发送用朱磦，有待批卡时降级松烟墨） -->
   <view class="composer">
+    <scroll-view class="quick-phrases quick-phrases--composer" scroll-x wx:if="{{!cards.length}}">
+      <view class="quick-phrases__row">
+        <text class="quick-phrase" wx:for="{{quickPhrases}}" wx:for-item="ph" wx:key="*this"
+          data-phrase="{{ph}}" bind:tap="onPickComposerPhrase">{{ph}}</text>
+      </view>
+    </scroll-view>
     <view class="composer__box">
       <textarea
         class="composer__input"
@@ -271,7 +284,7 @@
         <!-- G18 prompt 历史循环（发送接线后入账；无历史时空转） -->
         <text class="composer__tool" bind:tap="onCyclePromptHistory" data-testid="05-chip-history">历史</text>
         <text class="composer__spacer"></text>
-        <text class="composer__send" bind:tap="onSend">↑</text>
+        <text class="composer__send {{!cards.length ? 'composer__send--seal' : ''}}" bind:tap="onSend">↑</text>
       </view>
     </view>
   </view>

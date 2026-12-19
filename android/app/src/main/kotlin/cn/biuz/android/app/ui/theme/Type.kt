@@ -2,7 +2,9 @@ package cn.biuz.android.app.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 // 字号阶梯：8px 栅格派生。
@@ -37,6 +39,25 @@ object BiuZFont {
     const val micro = 11
     /** 等宽小字：命令/路径/ID/计数（10/14） */
     const val mono = 10
+
+    /** V-03：品牌核心宋体/衬线标题（Noto Serif CJK SC / Songti -> FontFamily.Serif）。 */
+    fun serifTitle(
+        size: TextUnit,
+        weight: FontWeight = FontWeight.SemiBold,
+    ): TextStyle = TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontWeight = weight,
+        fontSize = size,
+        lineHeight = when (size.value.toInt()) {
+            26 -> 34.sp
+            22 -> 28.sp
+            20 -> 26.sp
+            17 -> 24.sp
+            15 -> 22.sp
+            14 -> 20.sp
+            else -> TextUnit.Unspecified
+        },
+    )
 }
 
 /**
@@ -93,17 +114,27 @@ object CodePreviewScale {
         cn.biuz.android.protocol.CodePreviewSettings(
             fontSizePx = DEFAULT_FONT_SIZE_PX,
             showLineNumbers = true,
-            wrapLongLines = false,
+            // U-09：窄屏移动端未显式设置偏好时默认开启自动换行，告别手势返回冲突
+            wrapLongLines = true,
         ),
     )
+
+    /** U-09：窄屏手机（< 600dp）在用户未显式保存偏好时默认开启自动换行。 */
+    fun defaultWrapForScreenWidthDp(screenWidthDp: Int): Boolean = screenWidthDp < 600
 
     fun init(context: android.content.Context) {
         val p = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
         prefs = p
+        val fallbackWrap = defaultWrapForScreenWidthDp(context.resources.configuration.screenWidthDp)
+        val wrap = if (p.contains("wrapLongLines")) {
+            p.getBoolean("wrapLongLines", fallbackWrap)
+        } else {
+            fallbackWrap
+        }
         state.value = cn.biuz.android.protocol.CodePreviewSettings(
             fontSizePx = p.getInt("fontSizePx", DEFAULT_FONT_SIZE_PX).coerceIn(MIN_FONT_SIZE_PX, MAX_FONT_SIZE_PX),
             showLineNumbers = p.getBoolean("showLineNumbers", true),
-            wrapLongLines = p.getBoolean("wrapLongLines", false),
+            wrapLongLines = wrap,
         )
     }
 
@@ -139,8 +170,25 @@ object BiuZGlyph {
 }
 
 val BiuZTypography = Typography(
-    // Display 22/28 w800（Tab 根页大标题）
-    displayLarge = TextStyle(fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, lineHeight = 28.sp),
+    // V-03：显式覆写 display 三档为品牌宋体（FontFamily.Serif），严防回落 Material 默认 57/45/36sp 无衬线巨字
+    displayLarge = TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+    ),
+    displayMedium = TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+    ),
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.Serif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        lineHeight = 24.sp,
+    ),
     // Title 17/24 w700（导航栏标题、卡片标题、Sheet 标题）
     titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 24.sp),
     titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 22.sp),

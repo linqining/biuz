@@ -1399,13 +1399,15 @@ final class ZCodeMobileLoginE2ETests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10, "替身应收到 listArchivedTasks 只读拉取") {
             stub.listArchivedTasksCount >= 1
         })
-        // 滑块取消归档（swipe 落空时点击行主体等效：两者都触发 unarchiveTask）
-        row1.swipeLeft()
-        let unarchive = element(application, "04-archact-unarchive-sess-e2e-arch-1")
-        if unarchive.waitForExistence(timeout: 4) {
-            unarchive.tap()
+        // U-12：已归档行单击改为只读查阅，右侧独立「恢复」按钮（或左滑取消归档）触发 unarchiveTask
+        let restoreBtn = element(application, "04-archact-restore-sess-e2e-arch-1")
+        if restoreBtn.waitForExistence(timeout: 4) {
+            restoreBtn.tap()
         } else {
-            archivedRow.tap()
+            archivedRow.swipeLeft()
+            let unarchive = element(application, "04-archact-unarchive-sess-e2e-arch-1")
+            XCTAssertTrue(unarchive.waitForExistence(timeout: 4), "归档行应提供恢复按钮或左滑取消归档")
+            unarchive.tap()
         }
         XCTAssertTrue(waitUntil(timeout: 10, "替身应收到 unarchiveTask（取消归档此前误发 archiveTask）") {
             stub.unarchiveTaskCount >= 1

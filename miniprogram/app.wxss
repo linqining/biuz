@@ -42,9 +42,12 @@ page {
   --space-4: 32rpx;
   --space-6: 48rpx;
 
-  --radius-sm: 8rpx;
-  --radius-md: 16rpx;
-  --radius-lg: 24rpx;
+  --radius-sm: 16rpx;
+  --radius-md: 24rpx;
+  --radius-lg: 32rpx;
+
+  --font-serif: "Songti SC", "Noto Serif SC", "STSong", Georgia, serif;
+  --font-mono: Menlo, Consolas, monospace;
 
   --font-xs: 22rpx;
   --font-sm: 24rpx;
@@ -184,4 +187,37 @@ page {
   font-size: var(--font-sm);
   color: var(--color-muted-2);
   text-align: center;
+}
+
+/* V-10 品牌签名：5s lub-dub 朱砂双搏心跳在线点（遵循无障碍减少动态效果降级） */
+.heartbeat-dot {
+  position: relative;
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background-color: var(--color-seal);
+  flex: 0 0 auto;
+}
+.heartbeat-dot::after {
+  content: "";
+  position: absolute;
+  inset: -6rpx;
+  border-radius: 50%;
+  border: 2rpx solid var(--color-seal);
+  opacity: 0;
+  animation: zhupi-lub-dub 5s ease-out infinite;
+}
+@keyframes zhupi-lub-dub {
+  0% { transform: scale(0.75); opacity: 0; }
+  4% { transform: scale(1.25); opacity: 0.55; }
+  8% { transform: scale(0.95); opacity: 0.1; }
+  12% { transform: scale(1.45); opacity: 0.45; }
+  18% { transform: scale(1.7); opacity: 0; }
+  100% { transform: scale(1.7); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heartbeat-dot::after {
+    animation: none;
+    opacity: 0;
+  }
 }

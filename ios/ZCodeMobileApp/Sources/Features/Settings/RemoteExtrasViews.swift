@@ -241,7 +241,7 @@ struct AutomationRecord: Identifiable, Equatable {
     var lastRunFailed: Bool?
 
     var scheduleText: String {
-        cronExpr ?? "--"
+        CronHumanizer.describe(cronExpr)
     }
 }
 
@@ -250,6 +250,7 @@ struct AutomationRunRecord: Identifiable, Equatable {
     var startedAt: Date?
     var status: String   // success|failed|running…
     var summary: String?
+    var sessionId: String? = nil
 
     var statusLabel: String {
         switch status {
@@ -304,12 +305,16 @@ final class AutomationStore {
             ?? result.jsonValue?.arrayValue ?? []
         runHistory[automationID] = items.enumerated().compactMap { index, item in
             guard let d = item.objectValue else { return nil }
+            let resolvedSessionId = d["sessionId"]?.stringValue
+                ?? d["taskId"]?.stringValue
+                ?? d["conversationId"]?.stringValue
             return AutomationRunRecord(
                 id: d["runId"]?.stringValue ?? "run-\(index)",
                 startedAt: (d["startedAt"]?.intValue).map { Date(timeIntervalSince1970: Double($0) / 1000) }
                     ?? (d["startedAt"]?.doubleValue).map { Date(timeIntervalSince1970: $0) },
                 status: d["status"]?.stringValue ?? "unknown",
-                summary: d["summary"]?.stringValue ?? d["lastError"]?.stringValue)
+                summary: d["summary"]?.stringValue ?? d["lastError"]?.stringValue,
+                sessionId: resolvedSessionId?.isEmpty == false ? resolvedSessionId : nil)
         }
     }
 
@@ -336,6 +341,7 @@ final class AutomationStore {
 /// 自动化页（设置 .automation destination；替换硬编码演示占位）
 struct AutomationsView: View {
     @Environment(AppSession.self) private var session
+    @Environment(AppRouter.self) private var router
     @State private var store = AutomationStore()
     @State private var expandedRunID: String?
 
@@ -417,7 +423,7 @@ struct AutomationsView: View {
                             .foregroundColor(T.text)
                             .lineLimit(1)
                         Text(record.scheduleText)
-                            .font(T.mono(11))
+                            .font(T.font(12))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
                     }
@@ -471,7 +477,7 @@ struct AutomationsView: View {
                     .foregroundColor(T.text3)
             } else {
                 ForEach(runs.prefix(10)) { run in
-                    HStack(spacing: T.sp2) {
+                    let rowContent = HStack(spacing: T.sp2) {
                         Circle().fill(run.tint).frame(width: 6, height: 6)
                         Text(run.statusLabel)
                             .font(T.font(12, .medium))
@@ -488,10 +494,29 @@ struct AutomationsView: View {
                                 .foregroundColor(T.text3)
                                 .lineLimit(1)
                         }
+                        if run.sessionId != nil {
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(T.accentText)
+                        }
                     }
                     .padding(.horizontal, T.sp2)
-                    .frame(minHeight: 36)
-                    .accessibilityIdentifier("14-run-\(run.id)")
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+
+                    if let targetSessionId = run.sessionId {
+                        Button {
+                            router.selectedTab = .chat
+                            router.openChat(conversationID: targetSessionId)
+                        } label: {
+                            rowContent
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("14-run-\(run.id)")
+                    } else {
+                        rowContent
+                            .accessibilityIdentifier("14-run-\(run.id)")
+                    }
                 }
             }
         }

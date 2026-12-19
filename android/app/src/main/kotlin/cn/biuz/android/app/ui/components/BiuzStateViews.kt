@@ -48,6 +48,7 @@ import cn.biuz.android.app.ui.theme.BiuZBgElevated
 import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBlue
 import cn.biuz.android.app.ui.theme.BiuZBlueDim
+import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZGreen
 import cn.biuz.android.app.ui.theme.BiuZGreenDim
 import cn.biuz.android.app.ui.theme.BiuZOrange
@@ -112,8 +113,7 @@ fun BiuzEmptyState(
         Text(
             text = title,
             color = BiuZText,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
+            style = BiuZFont.serifTitle(15.sp, FontWeight.SemiBold),
             textAlign = TextAlign.Center,
         )
         if (hint != null) {

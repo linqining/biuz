@@ -540,7 +540,7 @@ struct PendingApprovalsView: View {
         ForEach(model.pendingInteractions) { interaction in
             Group {
                 if interaction.isPlanApproval {
-                    PlanApprovalCard(viewModel: model, interaction: interaction)
+                    PlanApprovalCard(viewModel: model, interaction: interaction, embedded: true)
                 } else if interaction.isWorkspaceHookReview {
                     WorkspaceHookReviewCard(
                         interaction: interaction,
@@ -552,14 +552,15 @@ struct PendingApprovalsView: View {
                         },
                         onRevoke: { ids in
                             await model.revokeWorkspaceHookTrust(reviewItemIds: ids)
-                        })
+                        },
+                        embedded: true)
                 } else if interaction.isUserInput {
-                    UserInputInteractionCard(viewModel: model, interaction: interaction)
+                    UserInputInteractionCard(viewModel: model, interaction: interaction, embedded: true)
                 } else if interaction.isPluginInstall {
-                    PluginInstallInteractionCard(viewModel: model, interaction: interaction)
+                    PluginInstallInteractionCard(viewModel: model, interaction: interaction, embedded: true)
                 } else if interaction.isPermission
                             || interaction.kind.lowercased().contains("escalation") {
-                    ApprovalInteractionCard(viewModel: model, interaction: interaction)
+                    ApprovalInteractionCard(viewModel: model, interaction: interaction, embedded: true)
                 } else {
                     // 未知 kind：与会话页同口径（不渲染，不猜测应答命令）
                     EmptyView()
@@ -568,7 +569,9 @@ struct PendingApprovalsView: View {
             .modifier(ApprovalCardKeyboardBound(
                 maxHeight: interaction.isUserInput ? 360 : 240))
             .modifier(ApprovalStampOverlay(viewModel: model, interactionId: interaction.id))
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }
+        .animation(.easeIn(duration: 0.18), value: model.pendingInteractions.map(\.id))
         if let snoozeFeedback = model.snoozeFeedback {
             Text(snoozeFeedback)
                 .font(T.font(11))

@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 fun AutomationsScreen(
     session: AppSession,
     onBack: () -> Unit,
+    onOpenChat: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
@@ -174,6 +175,7 @@ fun AutomationsScreen(
                         expanded = expandedId == record.id,
                         runs = runHistory[record.id].orEmpty(),
                         onClick = { expand(record) },
+                        onOpenChat = onOpenChat,
                     )
                 }
             }
@@ -187,6 +189,7 @@ private fun AutomationCardView(
     expanded: Boolean,
     runs: List<AutomationRunRecord>,
     onClick: () -> Unit,
+    onOpenChat: ((String) -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
         Row(
@@ -219,8 +222,8 @@ private fun AutomationCardView(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = record.scheduleText,
-                    fontSize = 11.sp,
+                    text = cn.biuz.android.app.ui.common.CronHumanizer.describe(record.cronExpr),
+                    fontSize = 12.sp,
                     color = BiuZText3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -240,7 +243,7 @@ private fun AutomationCardView(
                 text = stringResource(
                     if (record.enabled) R.string.automation_enabled else R.string.automation_disabled,
                 ),
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = if (record.enabled) BiuZAccent else BiuZText3,
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -258,13 +261,17 @@ private fun AutomationCardView(
             )
         }
         if (expanded) {
-            RunsCardView(record = record, runs = runs)
+            RunsCardView(record = record, runs = runs, onOpenChat = onOpenChat)
         }
     }
 }
 
 @Composable
-private fun RunsCardView(record: AutomationRecord, runs: List<AutomationRunRecord>) {
+private fun RunsCardView(
+    record: AutomationRecord,
+    runs: List<AutomationRunRecord>,
+    onOpenChat: ((String) -> Unit)? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -296,14 +303,17 @@ private fun RunsCardView(record: AutomationRecord, runs: List<AutomationRunRecor
             )
         } else {
             runs.take(10).forEach { run ->
-                RunRowView(run = run)
+                RunRowView(run = run, onOpenChat = onOpenChat)
             }
         }
     }
 }
 
 @Composable
-private fun RunRowView(run: AutomationRunRecord) {
+private fun RunRowView(
+    run: AutomationRunRecord,
+    onOpenChat: ((String) -> Unit)? = null,
+) {
     // 状态词 → 文案与颜色（success/failed/running；未知词原样 + 中性色，不吞信息）
     val (label, tint) = when (run.status) {
         "success" -> stringResource(R.string.automation_status_success) to BiuZAccent
@@ -311,10 +321,20 @@ private fun RunRowView(run: AutomationRunRecord) {
         "running" -> stringResource(R.string.automation_status_running) to BiuZBlue
         else -> run.status to BiuZText3
     }
+    val targetSessionId = run.sessionId
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 36.dp)
+            .heightIn(min = 40.dp)
+            .then(
+                if (targetSessionId != null && onOpenChat != null) {
+                    Modifier
+                        .clip(BiuZRadius.small)
+                        .clickable { onOpenChat(targetSessionId) }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = BiuZSpacing.sm)
             .testTag("14-run-${run.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -344,6 +364,14 @@ private fun RunRowView(run: AutomationRunRecord) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1.2f),
+            )
+        }
+        if (targetSessionId != null && onOpenChat != null) {
+            Text(
+                text = "↗",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZAccent,
             )
         }
     }

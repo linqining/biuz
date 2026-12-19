@@ -904,8 +904,10 @@ protocol FileStore: AnyObject, Sendable {
     func searchFiles(_ query: String, limit: Int) async -> [FileNode]
     /// git.getChanges 是否有超出有界展示（20 条）的更多变更（「更多」提示判定）
     func hasMoreChanges(sourceId: String) async -> Bool
-    /// 按 sourceId（unstaged/staged）拉取工作区变更；默认实现忽略维度（mock 单维度）
+    /// 按 sourceId（unstaged/staged/branch）拉取工作区变更；默认实现忽略维度（mock 单维度）
     func diffFiles(sourceId: String) async -> [DiffFile]
+    /// P-11：支持按需扩展拉取上限（默认 20，点「加载更多 (+20)」递增）
+    func diffFiles(sourceId: String, limit: Int) async -> [DiffFile]
     /// 有界读一页文本（readTextFile offset/length + totalBytes）；默认实现整读后包装
     func contentPage(of path: String, offset: Int, length: Int) async -> FileContentPage
     /// 二进制预览首块（file.readBinaryPreview，图片/PDF 只读预览；演示态/失败返回 nil）
@@ -930,6 +932,8 @@ protocol FileStore: AnyObject, Sendable {
     func commit(message: String) async -> GitCommitOutcome
     /// git.push {workspacePath}：推送当前分支到远端
     func gitPush() async -> GitPushOutcome
+    /// git.getRepositorySummary {workspacePath}：当前分支名/远端名/领先落后提交数（U-12 推送确认防呆）
+    func repositorySummary() async -> GitRepositorySummary?
     /// 最近一次 branch comparison 标签（"base → head"）
     func branchComparisonLabel() async -> String?
     /// 检查点清单（git-checkpoint.diffCheckpoints，按时间倒序）；
@@ -962,6 +966,11 @@ extension FileStore {
         await diffFiles()
     }
 
+    func diffFiles(sourceId: String, limit: Int) async -> [DiffFile] {
+        let all = await diffFiles(sourceId: sourceId)
+        return Array(all.prefix(max(1, limit)))
+    }
+
     /// 有界读一页文本（readTextFile offset/length + totalBytes）；
     /// 默认实现整读后包装（mock 全量返回、不截断），演示行为不变。
     func contentPage(of path: String, offset: Int, length: Int) async -> FileContentPage {
@@ -991,6 +1000,7 @@ extension FileStore {
     func gitPush() async -> GitPushOutcome {
         GitPushOutcome(target: nil, errorMessage: nil)
     }
+    func repositorySummary() async -> GitRepositorySummary? { nil }
     func branchComparisonLabel() async -> String? { nil }
     func checkpoints() async -> [CheckpointInfo]? { nil }
     func createCheckpoint(note: String?) async -> Bool { false }
@@ -1007,6 +1017,13 @@ struct GitCommitOutcome {
 struct GitPushOutcome: Equatable {
     var target: String?
     var errorMessage: String?
+}
+
+struct GitRepositorySummary: Equatable, Sendable {
+    var branchName: String?
+    var remoteName: String?
+    var ahead: Int?
+    var behind: Int?
 }
 
 /// 检查点行（P3-11：git-checkpoint.diffCheckpoints 宽容投影——id/时间/说明字段名

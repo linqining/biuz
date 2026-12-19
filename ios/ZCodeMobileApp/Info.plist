@@ -42,6 +42,10 @@
 	<string>用于扫描桌面端出示的连接二维码配对连接，以及拍摄照片作为会话附件发送</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于查找并连接同一局域网内的桌面端 Agent 服务（ZCode 社区版桌面端）</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于录制您的语音并在本地转写为会话输入文本</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于在手机本地将您的语音实时转写为朱批指令文本</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

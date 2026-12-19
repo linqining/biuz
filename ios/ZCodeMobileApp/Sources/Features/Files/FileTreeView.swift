@@ -573,11 +573,14 @@ struct FilePreviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: T.sp3) {
                 if binaryKind == nil {
-                    ZSegmentedPicker(
-                        items: Segment.allCases,
-                        label: \.label,
-                        selection: $segment,
-                        identifierPrefix: "09-seg")
+                    HStack(spacing: T.sp2) {
+                        ZSegmentedPicker(
+                            items: Segment.allCases,
+                            label: \.label,
+                            selection: $segment,
+                            identifierPrefix: "09-seg")
+                        CodeWrapTogglePill(identifier: "09-wrap-toggle")
+                    }
                 }
                 if isLoading {
                     CenterLoadingView(text: "正在载入文件…").accessibilityIdentifier("09-loading-file")
@@ -814,34 +817,43 @@ struct FilePreviewView: View {
         return "—"
     }
 
-    /// 源码视图：等宽 + 行号（F9：消费 CodePreviewSettingsState 并用 T.fixedMono 避免叠乘 UiFontSize）
+    /// 源码视图：等宽 + 行号（F9：消费 CodePreviewSettingsState 并用 T.fixedMono 避免叠乘 UiFontSize；U-09 默认折行+横滚安全边距）
     private var sourceView: some View {
         let lines = content.components(separatedBy: "\n")
         let settings = CodePreviewSettingsState.shared.values
         let px = settings.fontSizePx
         let wrap = settings.wrapLongLines
-        return ScrollView(.horizontal, showsIndicators: !wrap) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    HStack(alignment: .firstTextBaseline, spacing: T.sp3) {
-                        if settings.showLineNumbers {
-                            Text("\(index + 1)")
-                                .font(T.fixedMono(max(10, px - 1)))
-                                .foregroundColor(T.text3)
-                                .frame(width: 32, alignment: .trailing)
-                        }
-                        Text(line.isEmpty ? " " : line)
-                            .font(T.fixedMono(px))
-                            .foregroundColor(T.text2)
-                            .lineLimit(wrap ? nil : 1)
-                            .fixedSize(horizontal: !wrap, vertical: wrap)
-                        Spacer(minLength: 0)
+        let rowsContent = VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                HStack(alignment: .firstTextBaseline, spacing: T.sp3) {
+                    if settings.showLineNumbers {
+                        Text("\(index + 1)")
+                            .font(T.fixedMono(max(10, px - 1)))
+                            .foregroundColor(T.text3)
+                            .frame(width: 32, alignment: .trailing)
                     }
-                    .frame(minHeight: px * 1.45, alignment: .leading)
+                    Text(line.isEmpty ? " " : line)
+                        .font(T.fixedMono(px))
+                        .foregroundColor(T.text2)
+                        .lineLimit(wrap ? nil : 1)
+                        .fixedSize(horizontal: !wrap, vertical: wrap)
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: px * 1.45, alignment: .leading)
+            }
+        }
+        .padding(.vertical, T.sp3)
+        .padding(.horizontal, wrap ? T.sp3 : 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        return Group {
+            if wrap {
+                rowsContent
+            } else {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    rowsContent
                 }
             }
-            .padding(T.sp3)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(T.bgCode)
         .clipShape(RoundedRectangle(cornerRadius: T.rM))

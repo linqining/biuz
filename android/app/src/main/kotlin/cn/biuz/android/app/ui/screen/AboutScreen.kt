@@ -18,8 +18,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import cn.biuz.android.app.BuildConfig
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.components.SealBrandMark
+import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText3
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * 关于页（本轮任务面）：品牌自我指称 + works-with 描述 + 版本 + 数据边界页脚。
@@ -45,11 +51,13 @@ fun AboutScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(BiuZSpacing.xxl))
-            // 品牌名（应用自我指称）
+            // V-03：品牌印章 + 22sp 宋体松烟墨「朱批」统一字标（杜绝回落 Material 57sp 巨字）
+            SealBrandMark(size = 76.dp, modifier = Modifier.testTag("13-brand-seal"))
+            Spacer(Modifier.height(BiuZSpacing.md))
             Text(
-                text = "朱批",
-                style = MaterialTheme.typography.displayLarge,
-                color = MaterialTheme.colorScheme.primary,
+                text = stringResource(R.string.app_wordmark),
+                style = BiuZFont.serifTitle(22.sp, FontWeight.Bold),
+                color = BiuZText,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.testTag("13-brand-name"),
             )

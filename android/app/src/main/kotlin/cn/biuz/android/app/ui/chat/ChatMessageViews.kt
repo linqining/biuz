@@ -85,6 +85,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -116,10 +117,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.theme.BiuZColors
+import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZAccent
@@ -444,7 +448,8 @@ private fun UserMessageRow(
                     modifier = Modifier
                         .widthIn(max = 320.dp)
                         .clip(BiuZRadius.large)
-                        .background(BiuZBgCard)
+                        // V-07：用户气泡浅色档熟宣暖米底（BiuZBgInput）、暗色档提亮墨阶（BiuZBgElevated），与宣纸底清晰分层
+                        .background(if (BiuZColors.current.isDark) BiuZBgElevated else BiuZBgInput)
                         .border(1.dp, BiuZBorder, BiuZRadius.large)
                         .combinedClickable(
                             onClick = {},
@@ -599,7 +604,6 @@ private fun EditResendSheet(
     var text by remember { mutableStateOf(originalText) }
     var sending by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
-    var showConfirm by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = { if (!sending) onClose() },
         containerColor = cn.biuz.android.app.ui.theme.BiuZBgElevated,
@@ -647,6 +651,7 @@ private fun EditResendSheet(
                 color = BiuZOrange,
             )
             failure?.let { DecisionFailureRow(it) }
+            // U-12：弹窗内已有醒目黄字回退提示，点按钮直接单步发送，废除弹窗套弹窗二次确认
             DecisionButton(
                 label = if (sending) {
                     stringResource(R.string.chat_edit_resend_sending)
@@ -656,40 +661,17 @@ private fun EditResendSheet(
                 container = BiuZAccent,
                 content = BiuZOnAccent,
                 enabled = !sending && text.trim().isNotEmpty(),
-                onClick = { showConfirm = true },
+                onClick = {
+                    if (sending) return@DecisionButton
+                    sending = true
+                    scope.launch {
+                        failure = onResend(text.trim())
+                        sending = false
+                        if (failure == null) onClose()
+                    }
+                },
             )
         }
-    }
-    if (showConfirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showConfirm = false },
-            title = { Text(stringResource(R.string.chat_edit_resend_confirm_title)) },
-            text = { Text(stringResource(R.string.chat_edit_resend_confirm_message)) },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showConfirm = false
-                        sending = true
-                        scope.launch {
-                            failure = onResend(text.trim())
-                            sending = false
-                            if (failure == null) onClose() // 成功：关闭；消息流由桌面重建自动刷新
-                        }
-                    },
-                ) {
-                    Text(
-                        text = stringResource(R.string.chat_edit_resend_confirm),
-                        color = cn.biuz.android.app.ui.theme.BiuZRed,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { showConfirm = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
     }
 }
 
@@ -1198,13 +1180,13 @@ private fun AgentAvatar() {
     }
 }
 
-/** 流式闪烁光标（iOS BlinkingCursor 对位：7x14dp BiuZGreen）。 */
+/** 流式闪烁光标（V-08：2x15dp 朱磦竖向游标，清退终端荧光绿块）。 */
 @Composable
 private fun StreamingCursor(modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "streamCursor")
     val cursorAlpha by transition.animateFloat(
         initialValue = 1f,
-        targetValue = 0.25f,
+        targetValue = 0.2f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 650, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse,
@@ -1213,10 +1195,10 @@ private fun StreamingCursor(modifier: Modifier = Modifier) {
     )
     Box(
         modifier = modifier
-            .size(width = 7.dp, height = 14.dp)
+            .size(width = 2.dp, height = 15.dp)
             .graphicsLayer { alpha = cursorAlpha }
-            .clip(RoundedCornerShape(2.dp))
-            .background(BiuZGreen),
+            .clip(RoundedCornerShape(1.dp))
+            .background(BiuZSeal),
     )
 }
 
@@ -1419,22 +1401,46 @@ private fun ToolCallCard(
     }
     // 两条通道互补：行内 display.media（CUA/node-repl）+ 路径拉取（Read 类）
     val allImages = call.images + pathImages
+    // V-07：折叠态工具卡去除四边封闭线框，改为左侧 2dp 墨竖线引出（消除连续多张工具卡 12 条横线的切割感）；展开态恢复卡片外框
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(BiuZRadius.medium)
-            .background(BiuZBgCard)
-            .border(1.dp, BiuZBorder, BiuZRadius.medium)
+            .then(
+                if (expanded) {
+                    Modifier
+                        .clip(BiuZRadius.medium)
+                        .background(BiuZBgCard)
+                        .border(1.dp, BiuZBorder, BiuZRadius.medium)
+                } else {
+                    Modifier
+                },
+            )
             .testTag("05-tool-call"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Min)
                 .heightIn(min = 44.dp)
                 .combinedClickableSafe { expanded = !expanded }
-                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+                .padding(
+                    start = if (expanded) BiuZSpacing.md else BiuZSpacing.xs,
+                    end = BiuZSpacing.md,
+                    top = BiuZSpacing.xs,
+                    bottom = BiuZSpacing.xs,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (!expanded) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .padding(vertical = BiuZSpacing.xxs)
+                        .background(BiuZBorderStrong, RoundedCornerShape(1.dp)),
+                )
+                Spacer(Modifier.size(BiuZSpacing.sm))
+            }
             // 文件类走彩色文件徽标（web `renderFileChip` → `FileDisplayIcon`，
             // ToolCallBlocks/renderers.tsx:77-121 + lib/fileDisplayHelpers.ts:5-40
             // 的 ICON_COLOR_MAP 逐值同表）；命令/检索等非文件族仍用族图标。
@@ -2298,30 +2304,96 @@ data class InteractionActions(
     val onDismissInteractionLocally: (RemotePendingInteraction) -> Unit = {},
 )
 
+/** P-12：单手快捷朱批短语胶囊条（审批反馈框与主聊天输入栏共用）。 */
+object QuickSealPhrases {
+    val defaultZh = listOf(
+        "继续",
+        "先给方案别改代码",
+        "补上单测并验证",
+        "只改当前文件",
+    )
+}
+
+@Composable
+fun QuickSealPhrasesRow(
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    tagPrefix: String = "05-quick-phrase",
+) {
+    val phrases = listOf(
+        stringResource(R.string.quick_seal_phrase_continue),
+        stringResource(R.string.quick_seal_phrase_plan_only),
+        stringResource(R.string.quick_seal_phrase_add_tests),
+        stringResource(R.string.quick_seal_phrase_current_file),
+    )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        phrases.forEachIndexed { idx, phrase ->
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(BiuZBgElevated)
+                    .border(1.dp, BiuZBorder, RoundedCornerShape(999.dp))
+                    .clickable { onSelect(phrase) }
+                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
+                    .testTag("$tagPrefix-$idx"),
+            ) {
+                Text(
+                    text = phrase,
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    color = BiuZText2,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun InteractionCard(
     interaction: RemotePendingInteraction,
     actions: InteractionActions,
     modifier: Modifier = Modifier,
     onInputFocusChanged: ((Boolean) -> Unit)? = null,
+    embedded: Boolean = false,
+    isRejected: Boolean = false,
 ) {
     DisposableEffect(interaction.id) {
         onDispose { onInputFocusChanged?.invoke(false) }
     }
-    when {
-        interaction.isPermission ->
-            PermissionInteractionCard(interaction, actions, modifier, onInputFocusChanged)
-        interaction.isPlanApproval ->
-            PlanInteractionCard(interaction, actions, modifier, onInputFocusChanged)
-        interaction.isWorkspaceHookReview -> HookReviewInteractionCard(interaction, actions, modifier)
-        // G23 插件安装卡（此前未知 kind 落提问卡误渲染——现在独立分派）
-        interaction.isPluginInstall -> PluginInstallInteractionCard(interaction, actions, modifier)
-        // userInput / elicitation / question → 提问卡（蓝描边）
-        else -> QuestionInteractionCard(interaction, actions, modifier, onInputFocusChanged)
+    CompositionLocalProvider(
+        LocalInteractionCardStyle provides InteractionCardStyle(embedded = embedded, isRejected = isRejected),
+    ) {
+        when {
+            interaction.isPermission ->
+                PermissionInteractionCard(interaction, actions, modifier, onInputFocusChanged)
+            interaction.isPlanApproval ->
+                PlanInteractionCard(interaction, actions, modifier, onInputFocusChanged)
+            interaction.isWorkspaceHookReview -> HookReviewInteractionCard(interaction, actions, modifier)
+            // G23 插件安装卡（此前未知 kind 落提问卡误渲染——现在独立分派）
+            interaction.isPluginInstall -> PluginInstallInteractionCard(interaction, actions, modifier)
+            // userInput / elicitation / question → 提问卡（蓝描边）
+            else -> QuestionInteractionCard(interaction, actions, modifier, onInputFocusChanged)
+        }
     }
 }
 
-/** 卡面框架（统一视觉：墨线强描边 + 标题分类色小圆点 + 可选右上角操作槽；限高滚动由宿主容器承担）。 */
+private data class InteractionCardStyle(
+    val embedded: Boolean = false,
+    val isRejected: Boolean = false,
+)
+
+private val LocalInteractionCardStyle = androidx.compose.runtime.compositionLocalOf {
+    InteractionCardStyle()
+}
+
+/** 卡面框架（V-03 宋体标题 + V-09 拒绝划除 + V-12 内嵌去二重外框）。 */
 @Composable
 private fun InteractionCardFrame(
     title: String,
@@ -2330,13 +2402,21 @@ private fun InteractionCardFrame(
     headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
+    val cardStyle = LocalInteractionCardStyle.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(BiuZRadius.medium)
-            .background(BiuZBgCard)
-            .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
-            .padding(BiuZSpacing.md),
+            .then(
+                if (cardStyle.embedded) {
+                    Modifier.padding(vertical = BiuZSpacing.xs)
+                } else {
+                    Modifier
+                        .clip(BiuZRadius.medium)
+                        .background(BiuZBgCard)
+                        .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                        .padding(BiuZSpacing.md)
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
         Row(
@@ -2351,8 +2431,10 @@ private fun InteractionCardFrame(
             )
             Text(
                 text = title,
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                color = BiuZText,
+                style = BiuZFont.serifTitle(15.sp, FontWeight.SemiBold).copy(
+                    textDecoration = if (cardStyle.isRejected) TextDecoration.LineThrough else TextDecoration.None,
+                ),
+                color = if (cardStyle.isRejected) BiuZText3 else BiuZText,
                 modifier = Modifier.weight(1f),
             )
             headerTrailing?.invoke()
@@ -2703,8 +2785,14 @@ private fun PermissionInteractionCard(
                         (if (selectedScope == "always") rejectAlwaysOption != null else rejectOnceOption != null)
                     )
                 val hasRefineOption = extraCustomOptions.any { it.id == "refine" }
-                // G21：拒绝/调整反馈输入行（permissionFreeText=true 或含 refine 选项时显示）
+                // G21 + P-12：拒绝/调整反馈输入行 + 快捷朱批短语胶囊条
                 if (interaction.permissionFreeText || hasRefineOption) {
+                    QuickSealPhrasesRow(
+                        tagPrefix = "05-perm-quick-phrase",
+                        onSelect = { phrase ->
+                            feedbackText = if (feedbackText.isBlank()) phrase else "${feedbackText.trimEnd()} $phrase"
+                        },
+                    )
                     BasicTextField(
                         value = feedbackText,
                         onValueChange = { feedbackText = it },
@@ -2867,6 +2955,12 @@ private fun PlanInteractionCard(
                 MarkdownText(text = plan)
             }
         }
+        QuickSealPhrasesRow(
+            tagPrefix = "05-plan-quick-phrase",
+            onSelect = { phrase ->
+                feedbackText = if (feedbackText.isBlank()) phrase else "${feedbackText.trimEnd()} $phrase"
+            },
+        )
         BasicTextField(
             value = feedbackText,
             onValueChange = { feedbackText = it },
@@ -3573,7 +3667,7 @@ private fun QuestionInteractionCard(
     }
 }
 
-/** workspace hook 信任审核（reviewItemId 逐字回传；拆分面未取证 → 整单信任）。 */
+/** U-12：workspace hook 信任审核（支持逐项勾选信任项 + 显式确认闭环，默认全选可按需取消单条）。 */
 @Composable
 private fun HookReviewInteractionCard(
     interaction: RemotePendingInteraction,
@@ -3583,6 +3677,9 @@ private fun HookReviewInteractionCard(
     val scope = rememberCoroutineScope()
     var deciding by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
+    val allIds = remember(interaction.hookReviewItems) { interaction.hookReviewItems.map { it.id } }
+    var selectedIds by remember(interaction.id, allIds) { mutableStateOf(allIds.toSet()) }
+
     InteractionCardFrame(
         title = interaction.title ?: stringResource(R.string.chat_card_hook_title),
         accent = BiuZOrange,
@@ -3591,28 +3688,53 @@ private fun HookReviewInteractionCard(
         interaction.hookReviewItems.takeIf { it.isNotEmpty() }?.let { items ->
             Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
                 items.forEach { item ->
-                    Text(
-                        text = item.title ?: item.id,
-                        style = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
-                        color = BiuZText2,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    val checked = item.id in selectedIds
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(BiuZRadius.small)
+                            .background(BiuZBgInput)
+                            .clickable(enabled = !deciding) {
+                                selectedIds = if (checked) selectedIds - item.id else selectedIds + item.id
+                            }
+                            .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                            .testTag("05-hook-item-${item.id}"),
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = checked,
+                            onCheckedChange = null,
+                            enabled = !deciding,
+                        )
+                        Text(
+                            text = item.title ?: item.id,
+                            style = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = BiuZText,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
+        val canSubmit = !deciding && (allIds.isEmpty() || selectedIds.isNotEmpty())
         DecisionButton(
-            label = stringResource(R.string.chat_card_hook_trust),
+            label = if (allIds.size > 1) {
+                "${stringResource(R.string.chat_card_hook_trust)} (${selectedIds.size}/${allIds.size})"
+            } else {
+                stringResource(R.string.chat_card_hook_trust)
+            },
             container = BiuZSeal,
             content = BiuZOnSeal,
-            enabled = !deciding,
+            enabled = canSubmit,
             onClick = {
                 deciding = true
                 scope.launch {
-                    failure = actions.onHookTrust(
-                        interaction,
-                        interaction.hookReviewItems.map { it.id },
-                    )
+                    val chosen = if (allIds.isEmpty()) emptyList() else allIds.filter { it in selectedIds }
+                    failure = actions.onHookTrust(interaction, chosen)
                     deciding = false
                 }
             },
@@ -4023,7 +4145,7 @@ fun kindLabel(kind: String): String = when (kind) {
  * - reverted 轮不渲染展开入口（变更已撤销——web 同口径）。
  */
 @Composable
-private fun MessageChangeSummaryBar(
+internal fun MessageChangeSummaryBar(
     turnChanges: cn.biuz.android.protocol.TurnFileChanges,
     onLoad: (suspend () -> List<cn.biuz.android.protocol.TurnFileChangeItem>)?,
 ) {

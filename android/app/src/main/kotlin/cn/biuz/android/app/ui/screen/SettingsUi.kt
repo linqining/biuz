@@ -1,5 +1,6 @@
 package cn.biuz.android.app.ui.screen
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,6 +50,7 @@ import cn.biuz.android.app.ui.theme.BiuZGlyph
 import cn.biuz.android.app.ui.theme.BiuZGreen
 import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZRadius
+import cn.biuz.android.app.ui.theme.BiuZSeal
 import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
@@ -321,20 +324,130 @@ internal fun SettingsMonoLine(
     )
 }
 
-/** 在线探测点（ProbeDot 对位：绿=可达 / 灰=不可达 / 半透明=未探测）。 */
+/**
+ * V-10：品牌签名「5s lub-dub 朱砂双搏心跳在线点」（连搏两下后静置 ~4s，遵循系统动画缩放 0 降级静态点）。
+ */
+@Composable
+fun HeartbeatOnlineDot(
+    isOnline: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!isOnline) {
+        Box(
+            modifier = modifier
+                .size(6.dp)
+                .background(BiuZText3.copy(alpha = BiuZAlpha.half), CircleShape),
+        )
+        return
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val reduceMotion = androidx.compose.runtime.remember {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }
+    if (reduceMotion) {
+        Box(
+            modifier = modifier
+                .size(6.dp)
+                .background(BiuZSeal, CircleShape),
+        )
+        return
+    }
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "zhupiLubDub")
+    val coreScale = transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.keyframes {
+                durationMillis = 5000
+                1.0f at 0
+                1.24f at 160
+                1.0f at 340
+                1.18f at 520
+                1.0f at 820
+                1.0f at 5000
+            },
+        ),
+        label = "lubDubCore",
+    )
+    val haloScale = transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.keyframes {
+                durationMillis = 5000
+                1.0f at 0
+                2.0f at 360
+                1.1f at 420
+                1.85f at 820
+                1.0f at 1050
+                1.0f at 5000
+            },
+        ),
+        label = "lubDubHalo",
+    )
+    val haloAlpha = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.keyframes {
+                durationMillis = 5000
+                0f at 0
+                BiuZAlpha.subtle at 160
+                0f at 380
+                BiuZAlpha.faint at 540
+                0f at 920
+                0f at 5000
+            },
+        ),
+        label = "lubDubAlpha",
+    )
+    Box(
+        modifier = modifier.size(12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    scaleX = haloScale.value
+                    scaleY = haloScale.value
+                    alpha = haloAlpha.value
+                }
+                .background(BiuZSeal, CircleShape),
+        )
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .graphicsLayer {
+                    scaleX = coreScale.value
+                    scaleY = coreScale.value
+                }
+                .background(BiuZSeal, CircleShape),
+        )
+    }
+}
+
+/** 在线探测点（V-10：可达=5s 朱砂心跳点 / 不可达=墨灰 / 未探测=半透墨灰）。 */
 @Composable
 internal fun ProbeDot(
     reachable: Boolean?,
     modifier: Modifier = Modifier,
 ) {
-    val color = when (reachable) {
-        null -> BiuZText3.copy(alpha = BiuZAlpha.half)
-        true -> BiuZGreen
-        false -> BiuZText3
+    when (reachable) {
+        true -> HeartbeatOnlineDot(isOnline = true, modifier = modifier)
+        false -> Box(
+            modifier = modifier
+                .size(6.dp)
+                .background(BiuZText3, CircleShape),
+        )
+        null -> Box(
+            modifier = modifier
+                .size(6.dp)
+                .background(BiuZText3.copy(alpha = BiuZAlpha.half), CircleShape),
+        )
     }
-    Box(
-        modifier = modifier
-            .size(8.dp)
-            .background(color, CircleShape),
-    )
 }

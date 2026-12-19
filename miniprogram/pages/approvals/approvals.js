@@ -27,6 +27,7 @@ Page({
     errorText: '',
     stampSessionId: '',
     stampApproved: true,
+    quickPhrases: ['继续', '先给方案别改代码', '补上单测并验证', '只改当前文件'],
   },
 
   localResolvedSessions: {},
@@ -155,6 +156,14 @@ Page({
   onPlanInput(event) {
     const val = event.detail.value || '';
     this.setData({ planDraft: val, hasPlanDraft: val.trim().length > 0 });
+  },
+
+  onPickPlanPhrase(event) {
+    const phrase = event.currentTarget.dataset.phrase || '';
+    if (!phrase) return;
+    const cur = (this.data.planDraft || '').trim();
+    const next = cur ? (cur + '；' + phrase) : phrase;
+    this.setData({ planDraft: next, hasPlanDraft: true });
   },
 
   submitDecision(sessionId, answer, approved) {

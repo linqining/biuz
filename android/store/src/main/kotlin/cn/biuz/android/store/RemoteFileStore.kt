@@ -474,9 +474,12 @@ class RemoteFileStore(
 
     // MARK: Diff（git 层：工作区变更，unstaged/staged 双维度 + refresh 前置）
 
-    override suspend fun diffFiles(): List<DiffFile> = fetchChanges(sourceId = "unstaged")
+    override suspend fun diffFiles(): List<DiffFile> = fetchChanges(sourceId = "unstaged", limit = 20)
 
-    override suspend fun diffFiles(sourceId: String): List<DiffFile> = fetchChanges(sourceId = sourceId)
+    override suspend fun diffFiles(sourceId: String): List<DiffFile> = fetchChanges(sourceId = sourceId, limit = 20)
+
+    override suspend fun diffFiles(sourceId: String, limit: Int): List<DiffFile> =
+        fetchChanges(sourceId = sourceId, limit = limit.coerceAtLeast(1))
 
     /** git.refresh 前置（named gap：Diff 角标/Diff 页读到过期仓库状态）：失败静默降级维持现行为。 */
     private suspend fun refreshGit() {
@@ -496,7 +499,8 @@ class RemoteFileStore(
      * 幂等读级首败 1.2s 退避重试一次（AGENTS §5.8）；再败返回 last-good 并记失败信号
      * （loadFailure(sourceId:)），列表不得因瞬时失败无提示清空。
      */
-    private suspend fun fetchChanges(sourceId: String): List<DiffFile> {
+    private suspend fun fetchChanges(sourceId: String, limit: Int = 20): List<DiffFile> {
+        val boundedLimit = limit.coerceAtLeast(1)
         if (sourceId == "branch") {
             val branchArg = RPCValue.json(JSONValue.Obj(mapOf("workspacePath" to JSONValue.Str(workspace.path))))
             for (attempt in 0..1) {
@@ -512,7 +516,7 @@ class RemoteFileStore(
                     mutex.withLock { branchComparisonLabelCache = label }
                     val changes = dict["changes"]?.arrayValue.orEmpty()
                     val files = ArrayList<DiffFile>()
-                    for (change in changes.take(20)) {
+                    for (change in changes.take(boundedLimit)) {
                         val item = change.objectValue ?: continue
                         val path = item["path"]?.stringValue ?: continue
                         val displayPath = item["repoRelativePath"]?.stringValue ?: path
@@ -539,7 +543,7 @@ class RemoteFileStore(
                     }
                     mutex.withLock {
                         lastGoodChanges["branch"] = files
-                        hasMoreChangesCache["branch"] = changes.size > 20
+                        hasMoreChangesCache["branch"] = changes.size > boundedLimit
                         changesFailure["branch"] = null
                     }
                     return files
@@ -572,7 +576,7 @@ class RemoteFileStore(
                 val changes = result.jsonValue?.arrayValue
                     ?: throw RPCError(message = "getChanges 回执非数组", name = "badReply")
                 val files = ArrayList<DiffFile>()
-                for (change in changes.take(20)) { // 移动端有界展示
+                for (change in changes.take(boundedLimit)) { // 移动端有界分页展示
                     val dict = change.objectValue ?: continue
                     val path = dict["path"]?.stringValue ?: continue
                     val displayPath = dict["repoRelativePath"]?.stringValue ?: path
@@ -613,7 +617,7 @@ class RemoteFileStore(
                 }
                 mutex.withLock {
                     lastGoodChanges[sourceId] = files
-                    hasMoreChangesCache[sourceId] = changes.size > 20
+                    hasMoreChangesCache[sourceId] = changes.size > boundedLimit
                     changesFailure[sourceId] = null
                 }
                 return files
@@ -1041,6 +1045,24 @@ class RemoteFileStore(
         } catch (e: Exception) {
             gitWriteDiag(command = "push", detail = "workspace", error = e)
             GitPushOutcome(target = null, errorMessage = writeFailureText(command = "push", error = e))
+        }
+    }
+
+    override suspend fun repositorySummary(): GitRepositorySummary? {
+        val arg = RPCValue.json(JSONValue.Obj(mapOf("workspacePath" to JSONValue.Str(workspace.path))))
+        return try {
+            val result = transport.call("git", "getRepositorySummary", arg)
+            val dict = result.jsonValue?.objectValue ?: return null
+            val branch = dict["branchName"]?.stringValue ?: dict["branch"]?.stringValue
+            val remote = dict["remoteName"]?.stringValue
+                ?: dict["trackingBranchName"]?.stringValue?.substringBefore('/')
+            val ahead = dict["ahead"]?.intValue ?: dict["aheadCount"]?.intValue
+            val behind = dict["behind"]?.intValue ?: dict["behindCount"]?.intValue
+            GitRepositorySummary(branchName = branch, remoteName = remote, ahead = ahead, behind = behind)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 

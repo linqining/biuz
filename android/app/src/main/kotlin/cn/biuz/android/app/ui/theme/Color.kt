@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 
 /** 一套完整色板（dark / light 各一份）。 */
 data class BiuZPalette(
+    val isDark: Boolean,
     val bg: Color,
     val bgCard: Color,
     val bgElevated: Color,
@@ -53,6 +54,7 @@ data class BiuZPalette(
 )
 
 val BiuZDarkPalette = BiuZPalette(
+    isDark = true,
     bg = Color(0xFF17181A), // 墨底（印系）
     bgCard = Color(0xFF1C1D20), // 卡
     bgElevated = Color(0xFF232428), // 浮层/Sheet
@@ -91,6 +93,7 @@ val BiuZDarkPalette = BiuZPalette(
 )
 
 val BiuZLightPalette = BiuZPalette(
+    isDark = false,
     // 纸值沿革（防横跳，与 iOS Theme.swift 同口径）：#F7F3EC（品牌原值）→ 2026-11-24
     // 加深 #F2EADB（用户三报「不是纸色」）→ 2026-11-25 用户看 iOS 实机报「太深」裁定
     // 回退 #F7F3EC，品牌档（brand/seal/README.md）同步回写、图标/启动资产同管线重导。
@@ -137,11 +140,20 @@ val BiuZLightPalette = BiuZPalette(
     codeComment = Color(0xFF5C6068), // 浅档墨灰（#F1ECE3 底对比度 5.36:1）
 )
 
-/** 当前生效调色板（[BiuZTheme] 在组合前写入；**默认浅色**——2026-11-24 用户裁决朱批默认浅色主题）。 */
+/** 当前生效调色板（Compose Snapshot 状态驱动 + [LocalBiuZPalette]，切换外观即 100% 触发即时重组）。 */
 object BiuZColors {
-    @Volatile
-    var current: BiuZPalette = BiuZLightPalette
+    private val state = androidx.compose.runtime.mutableStateOf(BiuZLightPalette)
+
+    var current: BiuZPalette
+        get() = state.value
+        set(value) {
+            if (state.value !== value) {
+                state.value = value
+            }
+        }
 }
+
+val LocalBiuZPalette = androidx.compose.runtime.compositionLocalOf { BiuZLightPalette }
 
 val BiuZBg: Color get() = BiuZColors.current.bg
 val BiuZBgCard: Color get() = BiuZColors.current.bgCard
@@ -179,5 +191,5 @@ val BiuZCodeString: Color get() = BiuZColors.current.codeString
 val BiuZCodeNumber: Color get() = BiuZColors.current.codeNumber
 val BiuZCodeComment: Color get() = BiuZColors.current.codeComment
 val BiuZTabbarBg: Color get() = BiuZColors.current.bg
-val BiuZBadgeFg: Color get() = if (BiuZColors.current === BiuZDarkPalette) Color(0xFF17181A) else Color(0xFFFFFFFF)
+val BiuZBadgeFg: Color get() = if (BiuZColors.current.isDark) Color(0xFF17181A) else Color(0xFFFFFFFF)
 val BiuZOrangeBright: Color = Color(0xFFF5A623)

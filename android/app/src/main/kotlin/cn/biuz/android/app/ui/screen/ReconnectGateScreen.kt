@@ -159,13 +159,17 @@ fun ReconnectGateScreen(
             modifier = Modifier.size(64.dp),
         )
         Spacer(Modifier.height(BiuZSpacing.sm))
-        Text("朱批", fontSize = BiuZFont.title.sp, fontWeight = FontWeight.SemiBold, color = BiuZSeal)
+        Text(
+            text = stringResource(R.string.app_wordmark),
+            style = BiuZFont.serifTitle(22.sp, FontWeight.Bold),
+            color = BiuZText,
+        )
         Spacer(Modifier.height(BiuZSpacing.lg))
         if (connecting) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
                 strokeWidth = 2.dp,
-                color = BiuZSeal,
+                color = BiuZText3,
             )
         } else {
             // 失败/断开图标位（iOS wifi.exclamationmark 同位——26pt light text3）

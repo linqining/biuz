@@ -137,6 +137,8 @@ object LocalNotificationNotifier {
     const val EXTRA_OPEN_SESSION_ID = "cn.zhupi.android.extra.OPEN_SESSION_ID"
     private const val CHANNEL_APPROVALS = "zhupi_approvals"
     private const val CHANNEL_TASKS = "zhupi_tasks"
+    private const val CHANNEL_RUNNING = "zhupi_running"
+    private const val ONGOING_RUNNING_NOTIFICATION_ID = 0x5A485550
     private const val SEAL_ACCENT_ARGB = 0xFFD2402E.toInt()
 
     fun hasRuntimePostPermission(context: Context): Boolean {
@@ -169,7 +171,69 @@ object LocalNotificationNotifier {
         ).apply {
             description = context.getString(R.string.notif_channel_tasks_desc)
         }
-        manager.createNotificationChannels(listOf(approvals, tasks))
+        val running = NotificationChannel(
+            CHANNEL_RUNNING,
+            context.getString(R.string.notif_channel_running_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = context.getString(R.string.notif_channel_running_desc)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannels(listOf(approvals, tasks, running))
+    }
+
+    /**
+     * P-01：任务运行中静默常驻通知（锁屏/下拉通知栏实时掌控后台任务运行数与待朱批数；全部空闲或关闭通知时自动撤销）。
+     */
+    @SuppressLint("MissingPermission")
+    fun syncOngoingRunningNotification(
+        context: Context,
+        conversations: List<Conversation>,
+        enabled: Boolean,
+    ) {
+        val manager = NotificationManagerCompat.from(context)
+        val runningList = conversations.filter { it.isRunning && !it.isArchived }
+        if (!enabled || runningList.isEmpty() || !hasSystemPermission(context)) {
+            runCatching { manager.cancel(ONGOING_RUNNING_NOTIFICATION_ID) }
+            return
+        }
+        ensureChannels(context)
+        val primary = runningList.first()
+        val pendingTotal = conversations.filter { !it.isArchived }.sumOf { it.pendingApprovalCount }
+        val launchIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_SESSION_ID, primary.id)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            ONGOING_RUNNING_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val title = if (runningList.size == 1) {
+            context.getString(R.string.notif_running_single_title, primary.displayTitle.ifBlank { "会话" })
+        } else {
+            context.getString(R.string.notif_running_multi_title, runningList.size)
+        }
+        val body = if (pendingTotal > 0) {
+            context.getString(R.string.notif_running_with_pending_body, pendingTotal)
+        } else {
+            context.getString(R.string.notif_running_clean_body)
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_RUNNING)
+            .setSmallIcon(R.drawable.ic_stat_seal)
+            .setColor(SEAL_ACCENT_ARGB)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+        runCatching {
+            manager.notify(ONGOING_RUNNING_NOTIFICATION_ID, notification)
+        }
     }
 
     @SuppressLint("MissingPermission")

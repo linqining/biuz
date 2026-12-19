@@ -97,8 +97,9 @@ struct MarkdownBlockView: View {
     var body: some View {
         switch block.content {
         case .heading(let text, let level):
+            let headingSize: CGFloat = level == 1 ? 22 : (level == 2 ? 17 : 15)
             inline(text, highlight: searchHighlight)
-                .font(T.font(level == 1 ? 18 : level == 2 ? 16 : 14.5, .bold))
+                .font(T.font(headingSize, .bold))
                 .foregroundColor(T.text)
                 .padding(.top, level <= 2 ? T.sp2 : 0)
         case .paragraph(let text):
@@ -279,11 +280,12 @@ struct CodeBlockView: View {
         let wrap = preview.wrapLongLines
         return VStack(spacing: 0) {
             if showHeader {
-                HStack {
+                HStack(spacing: T.sp2) {
                     Text(language?.uppercased() ?? "CODE")
-                        .font(T.mono(11, .semibold))
+                        .font(T.mono(10, .semibold))
                         .foregroundColor(T.codeLab)
                     Spacer()
+                    CodeWrapTogglePill(identifier: "09-code-wrap", compact: true)
                     Button {
                         UIPasteboard.general.string = code
                         copied = true
@@ -306,9 +308,10 @@ struct CodeBlockView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     codeText(effectivePx: effectivePx, wrap: false)
-                        .padding(T.sp3)
-                        .frame(minWidth: UIScreen.main.bounds.width - 80, alignment: .leading)
+                        .padding(.vertical, T.sp3)
+                        .frame(minWidth: max(120, UIScreen.main.bounds.width - 96), alignment: .leading)
                 }
+                .padding(.horizontal, 16)
             }
         }
         .background(T.bgCode)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,11 +64,13 @@ import kotlinx.coroutines.launch
  * 四态：未连接（引导，不是失败 U-7）/ 加载中 / 列表 / 读取失败 + 重试。
  * 只读：启停、卸载、安装等写面一律不接（移动端越界即失守）。
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun CapabilityListScreen(
     session: AppSession,
     kind: CapabilityKind,
     onBack: () -> Unit,
+    onOpenChat: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var loading by remember(kind) { mutableStateOf(true) }
@@ -76,6 +79,32 @@ fun CapabilityListScreen(
     var failure by remember(kind) { mutableStateOf<String?>(null) }
     var mcpTrustTarget by remember(kind) { mutableStateOf<CapabilityRow?>(null) }
     var trustFailure by remember(kind) { mutableStateOf<String?>(null) }
+    var detailTarget by remember(kind) { mutableStateOf<CapabilityRow?>(null) }
+    var launchingSkillId by remember(kind) { mutableStateOf<String?>(null) }
+
+    fun launchChatWithSkill(skillName: String) {
+        if (onOpenChat == null || launchingSkillId != null) return
+        launchingSkillId = skillName
+        scope.launch {
+            val surface = session.storeSurface.value
+            val created = runCatching {
+                surface.conversation.createConversation(
+                    title = "",
+                    directory = surface.workspace?.path.orEmpty(),
+                    executor = cn.biuz.android.protocol.ExecutorKind.pairedMac,
+                    modelSelection = null,
+                )
+            }.getOrNull()
+            launchingSkillId = null
+            if (created != null && created.id.isNotBlank()) {
+                cn.biuz.android.app.ui.chat.ChatMentionHandoffBox.deposit(created.id, "$$skillName")
+                detailTarget = null
+                onOpenChat(created.id)
+            } else {
+                trustFailure = "新建会话失败，请稍后重试"
+            }
+        }
+    }
 
     suspend fun reload() {
         loading = true
@@ -181,6 +210,7 @@ fun CapabilityListScreen(
                             .clip(BiuZRadius.medium)
                             .background(BiuZBgCard)
                             .border(1.dp, BiuZBorder, BiuZRadius.medium)
+                            .clickable { detailTarget = row }
                             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md)
                             .testTag("$tagPrefix-row-${row.id}"),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -189,11 +219,30 @@ fun CapabilityListScreen(
                             Text(
                                 text = row.title,
                                 fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = BiuZText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
+                            if (kind == CapabilityKind.skills && onOpenChat != null) {
+                                Text(
+                                    text = stringResource(R.string.cap_start_chat_cta),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cn.biuz.android.app.ui.theme.BiuZAccent,
+                                    modifier = Modifier
+                                        .padding(start = BiuZSpacing.sm)
+                                        .clip(BiuZRadius.small)
+                                        .background(BiuZBgInput)
+                                        .border(1.dp, BiuZBorder, BiuZRadius.small)
+                                        .clickable(enabled = launchingSkillId == null) {
+                                            launchChatWithSkill(row.title)
+                                        }
+                                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
+                                        .testTag("$tagPrefix-act-chat-${row.id}"),
+                                )
+                            }
                             row.badge?.let { badge ->
                                 Text(
                                     text = badge,
@@ -231,6 +280,65 @@ fun CapabilityListScreen(
 
         trustFailure?.let { msg ->
             BiuzInlineNotice(message = msg, tag = "$tagPrefix-trust-error")
+        }
+
+        // P-14：点击展开底部抽屉阅读完整多行详情 + 技能一键发起对话
+        detailTarget?.let { target ->
+            androidx.compose.material3.ModalBottomSheet(
+                onDismissRequest = { detailTarget = null },
+                containerColor = cn.biuz.android.app.ui.theme.BiuZBgElevated,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = BiuZSpacing.lg)
+                        .padding(bottom = BiuZSpacing.xl),
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = target.title,
+                            style = cn.biuz.android.app.ui.theme.BiuZFont.serifTitle(17.sp, FontWeight.SemiBold),
+                            color = BiuZText,
+                            modifier = Modifier.weight(1f),
+                        )
+                        target.badge?.let { badge ->
+                            Text(
+                                text = badge,
+                                fontSize = 11.sp,
+                                color = BiuZText3,
+                            )
+                        }
+                    }
+                    Text(
+                        text = target.detailBody ?: target.subtitle,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        color = BiuZText2,
+                    )
+                    if (kind == CapabilityKind.skills && onOpenChat != null) {
+                        androidx.compose.foundation.layout.Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(BiuZRadius.medium)
+                                .background(BiuZSeal)
+                                .clickable(enabled = launchingSkillId == null) {
+                                    launchChatWithSkill(target.title)
+                                }
+                                .padding(vertical = BiuZSpacing.sm),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.cap_start_chat_cta),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BiuZOnSeal,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         mcpTrustTarget?.let { target ->

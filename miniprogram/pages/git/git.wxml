@@ -1,14 +1,24 @@
 <!-- 029-Diff 审查：分段（未暂存/已暂存/本次会话）+ 文件卡（可展开逐行） -->
 <view class="page git-page" style="padding-top: {{statusBarHeight}}px">
-  <view class="git-header">
+  <view class="git-header" style="padding-right: {{capsuleRightPad}}px">
     <text class="git-header__back" bind:tap="onBack">‹</text>
     <text class="git-header__title">Diff 审查</text>
   </view>
 
-  <view class="git-summary" wx:if="{{totals.files > 0}}">
-    <text class="git-summary__text">{{totals.files}} 个文件</text>
-    <text class="git-summary__add">+{{totals.add}}</text>
-    <text class="git-summary__del">-{{totals.del}}</text>
+  <view class="git-toolbar" wx:if="{{totals.files > 0}}">
+    <view class="git-summary">
+      <text class="git-summary__text">{{totals.files}} 个文件</text>
+      <text class="git-summary__add">+{{totals.add}}</text>
+      <text class="git-summary__del">-{{totals.del}}</text>
+    </view>
+    <view class="git-wrap-toggle {{wrapLines ? 'git-wrap-toggle--on' : ''}}" bind:tap="onToggleWrap" data-testid="08-act-wrap">
+      <text>自动换行</text>
+    </view>
+  </view>
+
+  <view class="git-filter" wx:if="{{totals.files >= 5}}">
+    <input class="git-filter__input" placeholder="按文件名或路径过滤…" value="{{filterQuery}}"
+      bindinput="onFilterInput" />
   </view>
 
   <scroll-view class="git-list" scroll-y>
@@ -24,23 +34,38 @@
       <view class="segment" wx:for="{{sections}}" wx:key="key">
         <view class="segment__head">
           <text class="segment__label">{{item.label}}</text>
-          <text class="segment__count">{{item.files.length}}</text>
-          <text class="segment__action" data-key="{{item.key}}" bind:tap="onSegmentAction">处理</text>
+          <text class="segment__count">{{item.totalCount}}</text>
         </view>
 
         <view class="filecard" wx:for="{{item.files}}" wx:for-item="file" wx:key="id">
           <view class="filecard__head" data-id="{{file.id}}" bind:tap="onToggleFile">
             <text class="filecard__chevron">{{file.expanded ? '▾' : '▸'}}</text>
-            <text class="filecard__name">{{file.name}}</text>
+            <view class="filecard__titles">
+              <text class="filecard__name">{{file.name}}</text>
+              <text class="filecard__parent" wx:if="{{file.parentLabel}}">{{file.parentLabel}}</text>
+            </view>
             <text class="filecard__add">+{{file.added}}</text>
             <text class="filecard__del">-{{file.removed}}</text>
           </view>
-          <view class="filecard__path">{{file.path}}</view>
-          <view class="filecard__lines" wx:if="{{file.expanded}}">
-            <view class="line line--{{line.kind}}" wx:for="{{file.visibleLines}}" wx:for-item="line" wx:key="id">
-              <text class="line__text">{{line.text}}</text>
+          <block wx:if="{{file.expanded}}">
+            <view class="filecard__lines" wx:if="{{wrapLines}}">
+              <view class="line line--{{line.kind}}" wx:for="{{file.visibleLines}}" wx:for-item="line" wx:key="id">
+                <text class="line__text line__text--wrap">{{line.text}}</text>
+              </view>
             </view>
-          </view>
+            <!-- U-09 关闭换行时横滚区保留左右 32rpx 边缘防手势冲突安全间距 -->
+            <scroll-view class="filecard__lines filecard__lines--scroll" wx:else scroll-x>
+              <view class="filecard__lines-inner">
+                <view class="line line--{{line.kind}}" wx:for="{{file.visibleLines}}" wx:for-item="line" wx:key="id">
+                  <text class="line__text line__text--nowrap">{{line.text}}</text>
+                </view>
+              </view>
+            </scroll-view>
+          </block>
+        </view>
+
+        <view class="git-more" wx:if="{{item.hasMore}}" data-key="{{item.key}}" bind:tap="onLoadMore">
+          <text>加载更多文件（剩余 {{item.remainingCount}} 个）</text>
         </view>
       </view>
     </block>

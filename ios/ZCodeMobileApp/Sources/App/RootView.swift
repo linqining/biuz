@@ -9,6 +9,7 @@ struct RootView: View {
     @Environment(TabBadges.self) private var badges
     @Environment(AppSession.self) private var session
     @Environment(\.conversationStore) private var conversationStore
+    @Environment(\.scenePhase) private var scenePhase
     // 连接引导根页（L1 资产复用——自带导航栈 + 扫码 cover + 帮助 push）
     @State private var connectPath: [ConnectFlowView.ConnectRoute] = []
     @State private var showScanner = false
@@ -21,6 +22,12 @@ struct RootView: View {
     @State private var allowOfflineBrowsing = false
     /// P-04：当前内存中是否确有非空会话缓存可看（无缓存时隐藏「查看离线缓存」，避免点进空白页）
     @State private var hasOfflineCache = false
+    /// P-12：前台唤醒 / 新增待批顶部胶囊横幅状态
+    @State private var wakeBannerCount: Int?
+    @State private var lastObservedPendingCount: Int?
+    @State private var pendingSessionIDs: Set<String> = []
+    @State private var didEnterBackground = false
+    @State private var wakeBannerDismissTask: Task<Void, Never>?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -59,6 +66,27 @@ struct RootView: View {
                 }
             }
         }
+        .overlay(alignment: .top) {
+            if let count = wakeBannerCount,
+               count > 0,
+               !showsConnectRoot,
+               !needsConnectionGate,
+               router.selectedTab != .approvals {
+                PendingApprovalWakeBanner(
+                    count: count,
+                    onOpenApprovals: {
+                        dismissWakeBanner()
+                        router.selectedTab = .approvals
+                    },
+                    onDismiss: {
+                        dismissWakeBanner()
+                    }
+                )
+                .padding(.horizontal, T.sp4)
+                .padding(.top, T.sp2)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
         // 底栏（连接横幅 + tab 栏）改 safeAreaInset 承载（2026-11-25 三 tab 重构）：
         // 原为 ZStack 底部**覆盖层**——列表末行可以一直停在 tab 栏底下，行的可访问性
         // 帧落在 tab 栏区域内（实测帧 y=777–830 vs tab 栏 779+，行中心正压「待批」键），
@@ -81,6 +109,31 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.22), value: router.isPushing)
+        .animation(.easeOut(duration: 0.2), value: wakeBannerCount)
+        .onChange(of: router.selectedTab) { _, tab in
+            if tab == .approvals {
+                dismissWakeBanner()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                didEnterBackground = true
+            case .active:
+                guard didEnterBackground else { break }
+                didEnterBackground = false
+                if PendingApprovalWakePolicy.shouldPresentOnForegroundReturn(
+                    pendingCount: badges.pendingApprovals,
+                    selectedTab: router.selectedTab,
+                    activeChatConversationID: activeChatConversationID,
+                    pendingSessionIDs: pendingSessionIDs
+                ) {
+                    presentWakeBanner(count: badges.pendingApprovals)
+                }
+            default:
+                break
+            }
+        }
         // 连上即撤「离线浏览」豁免：下次断线重新拦（否则一次放行永久放行）
         .onChange(of: session.mode) { _, newMode in
             if case .connected = newMode { allowOfflineBrowsing = false }
@@ -237,9 +290,54 @@ struct RootView: View {
             if case .conversationsReplaced(let list) = event {
                 hasOfflineCache = !list.isEmpty
                 badges.unreadChats = list.reduce(0) { $0 + $1.unreadCount }
-                badges.pendingApprovals = list.reduce(0) { $0 + $1.pendingApprovalCount }
+                let nextPending = list.reduce(0) { $0 + $1.pendingApprovalCount }
+                let nextPendingIDs = Set(list.filter { $0.pendingApprovalCount > 0 }.map(\.id))
+                let prevPending = lastObservedPendingCount
+                badges.pendingApprovals = nextPending
+                pendingSessionIDs = nextPendingIDs
+                lastObservedPendingCount = nextPending
+
+                if nextPending == 0 {
+                    dismissWakeBanner()
+                } else if PendingApprovalWakePolicy.shouldPresentOnCountChange(
+                    previousCount: prevPending,
+                    newCount: nextPending,
+                    selectedTab: router.selectedTab,
+                    activeChatConversationID: activeChatConversationID,
+                    pendingSessionIDs: nextPendingIDs
+                ) {
+                    presentWakeBanner(count: nextPending)
+                } else if wakeBannerCount != nil {
+                    wakeBannerCount = nextPending
+                }
             }
         }
+    }
+
+    private var activeChatConversationID: String? {
+        guard router.selectedTab == .chat,
+              case .chat(let id) = router.chatPath.last else {
+            return nil
+        }
+        return id
+    }
+
+    private func presentWakeBanner(count: Int) {
+        guard count > 0 else { return }
+        wakeBannerDismissTask?.cancel()
+        wakeBannerCount = count
+        wakeBannerDismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled {
+                wakeBannerCount = nil
+            }
+        }
+    }
+
+    private func dismissWakeBanner() {
+        wakeBannerDismissTask?.cancel()
+        wakeBannerDismissTask = nil
+        wakeBannerCount = nil
     }
 }
 
@@ -338,13 +436,13 @@ struct ReconnectLoadingPage: View {
             Spacer(minLength: 0)
             ZCodeBrandMark(size: 64)
             Text("朱批")
-                .font(T.font(22, .semibold))
-                .foregroundColor(T.seal)
+                .font(T.fontSerif(22, .semibold))
+                .foregroundColor(T.text)
             Spacer().frame(height: T.sp2)
             if isConnecting {
                 ProgressView()
                     .progressViewStyle(.circular)
-                    .tint(T.seal)
+                    .tint(T.text3)
                     .scaleEffect(1.15)
             } else {
                 Image(systemName: "wifi.exclamationmark")
@@ -618,16 +716,26 @@ struct ZCodeTabBar: View {
         } label: {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
-                    // 待批 tab 用品牌印形（2026-11-26 用户裁决「iOS 端参考安卓的待批，
-                    // 待批 tab 用品牌印形」——Android 已落地，iOS 对齐；ZhupiSeal
-                    // 资产即主印「批」）
+                    // V-08：待批 tab 未选中且无待批时用松烟浅墨单色线框印章（避免朱砂红降透明度退化成肉粉色）；
+                    // 选中或有待批项时渲染完整朱砂主印。
                     if item.tab == .approvals {
-                        Image("ZhupiSeal")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 20, height: 20)
-                            .opacity(selected ? 1.0 : 0.45)
+                        if selected || count > 0 {
+                            Image("ZhupiSeal")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 20, height: 20)
+                                .frame(height: 24)
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 4.5)
+                                    .stroke(T.text3, lineWidth: 1.25)
+                                    .frame(width: 19, height: 19)
+                                Text(verbatim: "批")
+                                    .font(T.fontSerif(12, .bold))
+                                    .foregroundColor(T.text3)
+                            }
                             .frame(height: 24)
+                        }
                     } else {
                         Image(systemName: selected ? item.selectedIcon : item.icon)
                             .font(.system(size: 22))
@@ -696,5 +804,82 @@ private struct VersionNoticeOverlay: View {
             .padding(.horizontal, T.sp4)
         }
         .accessibilityIdentifier("08-version-notice")
+    }
+}
+
+// MARK: - P-12 前台待批唤醒胶囊与触发判定
+
+enum PendingApprovalWakePolicy {
+    static func shouldPresentOnForegroundReturn(
+        pendingCount: Int,
+        selectedTab: AppRouter.Tab,
+        activeChatConversationID: String?,
+        pendingSessionIDs: Set<String>
+    ) -> Bool {
+        guard pendingCount > 0, selectedTab != .approvals else { return false }
+        if let activeID = activeChatConversationID,
+           pendingSessionIDs.count == 1,
+           pendingSessionIDs.contains(activeID) {
+            return false
+        }
+        return true
+    }
+
+    static func shouldPresentOnCountChange(
+        previousCount: Int?,
+        newCount: Int,
+        selectedTab: AppRouter.Tab,
+        activeChatConversationID: String?,
+        pendingSessionIDs: Set<String>
+    ) -> Bool {
+        guard let previousCount, newCount > previousCount else { return false }
+        return shouldPresentOnForegroundReturn(
+            pendingCount: newCount,
+            selectedTab: selectedTab,
+            activeChatConversationID: activeChatConversationID,
+            pendingSessionIDs: pendingSessionIDs
+        )
+    }
+}
+
+private struct PendingApprovalWakeBanner: View {
+    let count: Int
+    let onOpenApprovals: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onOpenApprovals) {
+                HStack(spacing: T.sp2) {
+                    AgentAvatar(size: 20)
+                    Text(String(localized: "有 \(count) 项待朱批 · 立即处理 →"))
+                        .font(T.font(13, .semibold))
+                        .foregroundColor(T.text)
+                        .lineLimit(1)
+                }
+                .padding(.leading, T.sp3)
+                .padding(.trailing, T.sp2)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("00-wake-approvals-banner")
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(T.text3)
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "关闭待批提醒"))
+            .accessibilityIdentifier("00-wake-approvals-dismiss")
+        }
+        .background(T.bgElevated)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(T.seal.opacity(0.42), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.10), radius: 8, y: 3)
+        .accessibilityElement(children: .contain)
     }
 }

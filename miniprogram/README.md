@@ -1,11 +1,6 @@
-# BiuZ 微信小程序（W1 地基）
+# 朱批（Seal）微信小程序
 
-ZCode 桌面端远控的微信小程序端。web 权威源：`ZCode/packages/web` + `ZCode/packages/ui` 的
-**手机远控壳**（`packages/ui/src/WebRemoteControlMobileShell.tsx`）——home / chat 两级主壳 +
-右侧覆盖抽屉，不是桌面分栏布局。
-
-> 当前状态：**骨架**。10 个页面均为占位（`.wxml` 里只有 key 与 web 源指位），
-> 公共件与设计 token 已就位。按 `docs/web-to-app-bootstrap.md` 的波次推进。
+ZCode 桌面端远控的微信小程序端（品牌与三端规范见 `brand/seal/README.md` 与 `design/design-spec.md`）。
 
 ## 打开方式
 

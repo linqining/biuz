@@ -49,11 +49,19 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                         .accessibilityIdentifier("12-desktop-host")
                 }
+                HStack(spacing: T.sp2) {
+                    AgentAvatar(size: 22)
+                    Text("朱批")
+                        .font(T.fontSerif(22, .semibold))
+                        .foregroundColor(T.text)
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, T.sp2)
+                .onTapGesture { handleBrandTap() }
                 Text("朱批 for iOS · 指令经桌面端执行")
                     .font(T.font(11))
                     .foregroundColor(T.text3)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, T.sp2)
                     .accessibilityIdentifier("12-foot-data-source")
                 // HIDDEN(开发者模式)：品牌行连点 7 次切换开发者模式（连接页手动输入 /
                 // 桌面端指引 / 令牌说明等开发向入口的总开关）；切换后临时公告 2.5s 自动退场

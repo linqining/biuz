@@ -16,7 +16,8 @@
 }
 
 .ap-header__title {
-  font-size: 36rpx;
+  font-family: var(--font-serif);
+  font-size: 38rpx;
   font-weight: 700;
   color: var(--color-foreground);
 }
@@ -139,9 +140,29 @@
 
 .fold__card-title {
   flex: 1;
-  font-size: 28rpx;
+  font-family: var(--font-serif);
+  font-size: 30rpx;
   font-weight: 600;
   color: var(--color-foreground);
+}
+.fold__card-title--rejected {
+  text-decoration: line-through;
+  color: var(--color-muted);
+}
+.ap-phrases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+.ap-phrase {
+  min-height: 56rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid var(--color-border);
+  display: flex;
+  align-items: center;
+  font-size: 22rpx;
+  color: var(--color-muted);
 }
 
 .fold__open-link {

@@ -19,20 +19,22 @@
   height: 77rpx;
 }
 .brand__logo {
-  width: 38rpx;
-  height: 38rpx;
+  width: 44rpx;
+  height: 44rpx;
   border-radius: 10rpx;
-  background-color: var(--color-accent);
-  color: var(--color-on-accent);
-  font-size: var(--font-xs);
+  background-color: var(--color-seal);
+  color: var(--color-on-seal);
+  font-family: var(--font-serif);
+  font-size: 26rpx;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .brand__name {
-  font-size: var(--font-xs);
-  font-weight: 500;
+  font-family: var(--font-serif);
+  font-size: 42rpx;
+  font-weight: 700;
   color: var(--color-foreground);
 }
 
@@ -48,11 +50,11 @@
   width: 56rpx;
   height: 56rpx;
   border: 6rpx solid var(--color-border);
-  border-top-color: var(--color-accent);
+  border-top-color: var(--color-muted);
   border-radius: 50%;
-  animation: biuz-spin 0.8s linear infinite;
+  animation: zhupi-spin 0.8s linear infinite;
 }
-@keyframes biuz-spin {
+@keyframes zhupi-spin {
   to { transform: rotate(360deg); }
 }
 .connecting__title {

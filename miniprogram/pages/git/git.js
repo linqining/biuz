@@ -8,18 +8,27 @@ const model = require('../../utils/diff-model.js');
 const humanError = require('../../utils/human-error.js');
 const store = require('../../utils/diff-store.js');
 
+const PAGE_STEP = 20;
+
 Page({
   data: {
     statusBarHeight: 20,
+    capsuleRightPad: 96,
     status: 'idle',
     sections: [],
     totals: { files: 0, add: 0, del: 0 },
     expanded: {},
     error: '',
+    wrapLines: true, // U-09 窄屏默认开启自动软折行，化解横向边缘手势抢夺
+    filterQuery: '',
+    limits: {}, // segmentKey -> visibleLimit（默认 20，支持 +20 加载更多）
   },
 
   onLoad() {
-    this.setData({ statusBarHeight: layout.statusBarHeight() });
+    this.setData({
+      statusBarHeight: layout.statusBarHeight(),
+      capsuleRightPad: layout.capsuleRightPadding(),
+    });
     this.unsubscribe = store.subscribe((state) => this.render(state));
     this.render(store.getState());
   },
@@ -29,23 +38,52 @@ Page({
 
   render(state) {
     const expanded = this.data.expanded;
+    const query = (this.data.filterQuery || '').trim().toLowerCase();
+    const limits = this.data.limits || {};
     const sections = model.groupBySegment(state.files).map(function (section) {
+      const filtered = query
+        ? section.files.filter(function (f) { return String(f.path || '').toLowerCase().indexOf(query) >= 0; })
+        : section.files;
+      const cap = limits[section.key] || PAGE_STEP;
+      const sliced = filtered.slice(0, cap);
       return Object.assign({}, section, {
-        files: section.files.map(function (file) {
+        totalCount: filtered.length,
+        hasMore: filtered.length > cap,
+        remainingCount: Math.max(0, filtered.length - cap),
+        files: sliced.map(function (file) {
           return Object.assign({}, file, {
             name: model.baseName(file.path),
+            parentLabel: model.parentDirLabel(file.path),
             expanded: Boolean(expanded[file.id]),
             visibleLines: expanded[file.id] ? file.lines : [],
           });
         }),
       });
-    });
+    }).filter(function (s) { return s.totalCount > 0; });
     this.setData({
       status: state.status,
       sections: sections,
       totals: model.totals(state.files),
       error: state.error ? humanError.translateError(state.error).summary : '',
     });
+  },
+
+  onToggleWrap() {
+    this.setData({ wrapLines: !this.data.wrapLines });
+  },
+
+  onFilterInput(event) {
+    this.setData({ filterQuery: event.detail.value || '' });
+    this.render(store.getState());
+  },
+
+  onLoadMore(event) {
+    const key = event.currentTarget.dataset.key;
+    if (!key) return;
+    const limits = Object.assign({}, this.data.limits);
+    limits[key] = (limits[key] || PAGE_STEP) + PAGE_STEP;
+    this.setData({ limits: limits });
+    this.render(store.getState());
   },
 
   onToggleFile(event) {

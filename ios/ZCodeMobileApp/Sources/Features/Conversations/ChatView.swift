@@ -72,9 +72,10 @@ struct ChatView: View {
     /// 重命名 alert 呈现载荷（§5-15 呈现期捕获：确认回调不回读宿主 @State）
     @State private var renamePresentation: RenamePresentation?
     @State private var renameText = ""
-    /// 归档/标记未读二段确认（单枚举驱动单一 confirmationDialog，归档是会话级组织态写面）
-    @State private var menuConfirm: ChatMenuConfirm?
-    enum ChatMenuConfirm: Equatable { case archive, markUnread }
+    /// U-12：标未读/归档零确认即时生效 + 4s「已归档 · 撤销」浮动提示条
+    @State private var inlineActionToast: String?
+    @State private var archivedUndoTargetId: String?
+    @State private var toastDismissTask: Task<Void, Never>?
     /// 二级模型选择器（2026-11-25 批4：替换扁平模型长列表；思考胶囊仍走 ComposerOptionSheet）
     @State private var showModelPicker = false
 
@@ -122,9 +123,7 @@ struct ChatView: View {
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
                         if viewModel?.conversation?.isRunning == true {
-                            Circle()
-                                .fill(T.seal)
-                                .frame(width: 6, height: 6)
+                            HeartbeatOnlineDot(isOnline: true)
                         }
                         Text(viewModel?.conversation?.displayTitle ?? String(localized: "任务会话"))
                             .font(T.font(14, .semibold))
@@ -352,59 +351,48 @@ struct ChatView: View {
         } message: {
             Text("新名称会同步到桌面端任务列表")
         }
-        // ⋯「归档」/「标记未读」（单枚举驱动单一 confirmationDialog）
-        .confirmationDialog(
-            menuConfirm == .archive
-                ? String(localized: "归档「\(viewModel?.conversation?.title ?? "")」？")
-                : String(localized: "标记为未读？"),
-            isPresented: Binding(
-                get: { menuConfirm != nil },
-                set: { if !$0 { menuConfirm = nil } }),
-            titleVisibility: .visible) {
-            switch menuConfirm {
-            case .archive:
-                Button(String(localized: "归档"), role: .destructive) {
-                    menuConfirm = nil
-                    let target = conversationID
-                    let vm = viewModel
-                    Task {
-                        await store.setArchived(true, conversationID: target)
-                        let failure = await store.lastArchiveFailureText()
-                        if failure.isEmpty {
-                            dismiss()
-                        } else {
-                            vm?.inlineFailureText = failure
-                        }
-                    }
-                }
-                Button(String(localized: "取消"), role: .cancel) { menuConfirm = nil }
-            case .markUnread:
-                Button(String(localized: "标记未读")) {
-                    menuConfirm = nil
-                    let target = conversationID
-                    let vm = viewModel
-                    Task {
-                        await store.markUnread(conversationID: target)
-                        let failure = await store.lastTaskWriteFailureText()
-                        if failure.isEmpty {
-                            dismiss()
-                        } else {
-                            vm?.inlineFailureText = failure
-                        }
-                    }
-                }
-                Button(String(localized: "取消"), role: .cancel) { menuConfirm = nil }
-            case nil:
-                EmptyView()
+    }
+
+    private func triggerMarkUnreadImmediately() {
+        let target = conversationID
+        let vm = viewModel
+        Task {
+            await store.markUnread(conversationID: target)
+            let failure = await store.lastTaskWriteFailureText()
+            if failure.isEmpty {
+                presentTransientToast(String(localized: "已标记为未读"), undoArchiveId: nil)
+            } else {
+                vm?.inlineFailureText = failure
             }
-        } message: {
-            switch menuConfirm {
-            case .archive:
-                Text("归档后可在会话列表「已归档」区找回")
-            case .markUnread:
-                Text("该会话会在列表中显示未读标")
-            case nil:
-                EmptyView()
+        }
+    }
+
+    private func triggerArchiveImmediately() {
+        let target = conversationID
+        let vm = viewModel
+        Task {
+            await store.setArchived(true, conversationID: target)
+            let failure = await store.lastArchiveFailureText()
+            if failure.isEmpty {
+                presentTransientToast(String(localized: "已归档"), undoArchiveId: target)
+            } else {
+                vm?.inlineFailureText = failure
+            }
+        }
+    }
+
+    private func presentTransientToast(_ text: String, undoArchiveId: String?) {
+        toastDismissTask?.cancel()
+        withAnimation(.easeOut(duration: 0.18)) {
+            inlineActionToast = text
+            archivedUndoTargetId = undoArchiveId
+        }
+        toastDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeIn(duration: 0.18)) {
+                inlineActionToast = nil
+                archivedUndoTargetId = nil
             }
         }
     }
@@ -505,13 +493,13 @@ struct ChatView: View {
             }
             .accessibilityIdentifier("05-menu-rename")
             Button {
-                menuConfirm = .markUnread
+                triggerMarkUnreadImmediately()
             } label: {
                 Label(String(localized: "标记未读"), systemImage: "envelope.badge")
             }
             .accessibilityIdentifier("05-menu-mark-unread")
-            Button(role: .destructive) {
-                menuConfirm = .archive
+            Button {
+                triggerArchiveImmediately()
             } label: {
                 Label(String(localized: "归档"), systemImage: "archivebox")
             }
@@ -698,8 +686,10 @@ struct ChatView: View {
                                         }
                                     }
                                     .modifier(ApprovalStampOverlay(viewModel: viewModel, interactionId: interaction.id))
+                                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                                 }
                             }
+                            .animation(.easeIn(duration: 0.18), value: viewModel.pendingInteractions.map(\.id))
                             .padding(.horizontal, T.sp4)
                             .padding(.top, T.sp2)
                         }
@@ -714,6 +704,45 @@ struct ChatView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, T.sp4)
                         .accessibilityIdentifier("05-approval-snooze-hint")
+                }
+                if let toastText = inlineActionToast {
+                    HStack(spacing: T.sp2) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundColor(T.accentText)
+                        Text(toastText)
+                            .font(T.font(13, .medium))
+                            .foregroundColor(T.text)
+                        Spacer(minLength: 0)
+                        if let undoId = archivedUndoTargetId {
+                            Button {
+                                toastDismissTask?.cancel()
+                                inlineActionToast = nil
+                                archivedUndoTargetId = nil
+                                Task {
+                                    await store.setArchived(false, conversationID: undoId)
+                                }
+                            } label: {
+                                Text("撤销")
+                                    .font(T.font(13, .semibold))
+                                    .foregroundColor(T.seal)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 36)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("05-archive-undo-btn")
+                        }
+                    }
+                    .padding(.horizontal, T.sp3)
+                    .frame(minHeight: 44)
+                    .background(T.bgElevated)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                    .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+                    .padding(.horizontal, T.sp4)
+                    .padding(.bottom, T.sp2)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .accessibilityIdentifier("05-archive-undo-toast")
                 }
                 // U-01：当焦点在审批/提问卡输入框时，自动隐藏 QueueBar 与 ComposerBar
                 if !isApprovalInputFocused {

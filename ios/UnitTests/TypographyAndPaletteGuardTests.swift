@@ -47,7 +47,8 @@ final class TypographyAndPaletteGuardTests: XCTestCase {
     func testNoHalfStepOrOffScaleTypographyTokens() throws {
         let root = sourcesRoot()
         let allowedSizes: Set<String> = ["10", "11", "12", "13", "14", "15", "16", "17", "22"]
-        let regex = try NSRegularExpression(pattern: #"T\.(?:font|mono)\(\s*([0-9]+(?:\.[0-9]+)?)"#)
+        // V-11：同时拦截括号表达式如 `T.font((14.5))` 与 `T.fontSerif`
+        let regex = try NSRegularExpression(pattern: #"T\.(?:font|fontSerif|mono)\(\s*\(*\s*([0-9]+(?:\.[0-9]+)?)"#)
 
         let enumerator = FileManager.default.enumerator(
             at: root,

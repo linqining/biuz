@@ -119,7 +119,7 @@ struct SessionPanelsView: View {
                         HStack(spacing: T.sp1) {
                             Image(systemName: kind.icon)
                                 .font(.system(size: 12))
-                                .foregroundColor(T.seal)
+                                .foregroundColor(T.text2)
                             Text(kind.label)
                                 .font(T.font(15, .semibold))
                                 .foregroundColor(T.text)
@@ -344,14 +344,14 @@ struct SessionPanelsView: View {
             }
         } label: {
             HStack(spacing: 5) {
-                SpinnerView(color: T.seal, size: 10)
+                SpinnerView(color: T.text3, size: 10)
                 Text(run.name)
                     .font(T.font(12, .semibold))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 if activeAgents > 0 {
                     Text(String(localized: "\(activeAgents) 子代理"))
-                        .font(T.mono(10, .semibold))
+                        .font(T.font(11, .semibold))
                         .foregroundColor(T.text3)
                 }
             }
@@ -620,7 +620,7 @@ struct SessionPanelsView: View {
     private var historyCaption: some View {
         HStack(spacing: T.sp1) {
             Text(String(localized: "历史 run"))
-                .font(T.mono(10, .semibold))
+                .font(T.font(11, .semibold))
                 .foregroundColor(T.text3)
             Rectangle().fill(T.border).frame(height: 1)
         }
@@ -657,7 +657,7 @@ struct GoalPanelView: View {
             HStack(spacing: T.sp2) {
                 Image(systemName: "target")
                     .font(.system(size: 12))
-                    .foregroundColor(T.seal)
+                    .foregroundColor(T.text2)
                 Text(String(localized: "当前目标"))
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
@@ -837,7 +837,7 @@ struct PlanPanelView: View {
             HStack(spacing: T.sp2) {
                 Image(systemName: "list.clipboard")
                     .font(.system(size: 12))
-                    .foregroundColor(T.seal)
+                    .foregroundColor(T.text2)
                 Text(plan.title ?? String(localized: "当前计划"))
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
@@ -995,7 +995,7 @@ struct WorkflowPanelContent: View {
         HStack(spacing: T.sp2) {
             Image(systemName: "flowchart.fill")
                 .font(.system(size: 13))
-                .foregroundColor(T.seal)
+                .foregroundColor(T.text2)
             Text(Self.displayRunName(run, ordinal: ordinal))
                 .font(T.font(13, .semibold))
                 .foregroundColor(T.text)
@@ -1003,7 +1003,7 @@ struct WorkflowPanelContent: View {
             StatusPill(text: Self.runStatusText(run), kind: Self.runPillKind(run), compact: true)
             if run.truncated {
                 Text(String(localized: "已截断"))
-                    .font(T.mono(10))
+                    .font(T.font(11))
                     .foregroundColor(T.orange)
             }
             Spacer(minLength: 0)
@@ -1064,7 +1064,7 @@ struct WorkflowPanelContent: View {
                     .font(.system(size: 9))
                 let remaining = Int(until.timeIntervalSinceNow.rounded(.up))
                 Text(String(localized: "并发限流冷却 \(remaining)s"))
-                    .font(T.mono(10, .semibold))
+                    .font(T.font(11, .semibold))
             }
             .foregroundColor(T.orange)
             .padding(.horizontal, T.sp2)
@@ -1236,7 +1236,7 @@ struct WorkflowPanelContent: View {
                     }
                     Spacer(minLength: 0)
                     Text(hole.isWaiting ? String(localized: "等待补全") : String(localized: "已补全"))
-                        .font(T.font(10))
+                        .font(T.font(11))
                         .foregroundColor(hole.isWaiting ? T.orange : T.text3)
                 }
             }
@@ -1341,7 +1341,7 @@ struct WorkflowPanelContent: View {
                     .lineLimit(1)
                 if let total = actor.tasksTotal {
                     Text(String(format: String(localized: "%lld 个任务"), total))
-                        .font(T.mono(10))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                 }
                 Spacer(minLength: 0)
@@ -1736,7 +1736,7 @@ struct WorksPanelView: View {
                             .foregroundColor(T.text3)
                             .rotationEffect(.degrees(historyExpanded ? 90 : 0))
                         Text(String(localized: "已完成与已停止（\(history.count)）"))
-                            .font(T.mono(10, .semibold))
+                            .font(T.font(11, .semibold))
                             .foregroundColor(T.text3)
                         Spacer(minLength: 0)
                     }
@@ -1789,15 +1789,15 @@ struct WorksPanelView: View {
                     // blocked = 桌面忙等（上游 backgroundWorkSummarySchema.blocked）
                     if work.blocked {
                         Text(String(localized: "已阻塞"))
-                            .font(T.mono(10))
+                            .font(T.font(11))
                             .foregroundColor(T.orange)
                     }
                     Text(work.parked ? String(localized: "等待后台任务") : work.statusText)
-                        .font(T.mono(10))
+                        .font(T.font(11))
                         .foregroundColor(T.text3)
                     if let duration = Self.durationText(work) {
                         Text("· \(duration)")
-                            .font(T.mono(10))
+                            .font(T.font(11))
                             .foregroundColor(T.text3)
                     }
                 }
@@ -1887,7 +1887,7 @@ struct SubagentsPanelView: View {
                                 .foregroundColor(T.text3)
                             if sub.parked {
                                 Text(String(localized: "等待后台任务"))
-                                    .font(T.mono(10))
+                                    .font(T.font(11))
                                     .foregroundColor(T.text3)
                             } else if sub.status == .running {
                                 SpinnerView(color: T.blue, size: 11)
@@ -1985,8 +1985,8 @@ struct BackgroundBashOutputSheet: View {
                                 .foregroundColor(T.orange)
                         }
                         if let path = info.outputPath, !path.isEmpty {
-                            Text(path)
-                                .font(T.mono(10))
+                            Text(PathFormatter.middleTruncate(path, maxSegments: 3))
+                                .font(T.mono(11))
                                 .foregroundColor(T.text3)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -2188,7 +2188,7 @@ private struct ActivityDetailLine: View {
                 .lineLimit(1)
             if let summary, !summary.isEmpty {
                 Text(summary)
-                    .font(T.font(10))
+                    .font(T.font(11))
                     .foregroundColor(T.text3)
                     .lineLimit(1)
             }

@@ -68,15 +68,27 @@ fun MarkdownText(
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEach { block ->
             when (block) {
-                is MdBlock.Heading -> Text(
-                    text = inlineAnnotated(block.text, highlightQuery),
-                    style = TextStyle(
-                        fontSize = (if (block.level == 1) 18f else if (block.level == 2) 16f else 14.5f).sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = (fontSize + 8f).sp,
-                    ),
-                    color = BiuZText,
-                )
+                is MdBlock.Heading -> {
+                    val headingSize = when (block.level) {
+                        1 -> 22.sp
+                        2 -> 17.sp
+                        else -> 15.sp
+                    }
+                    val headingLineHeight = when (block.level) {
+                        1 -> 28.sp
+                        2 -> 24.sp
+                        else -> 22.sp
+                    }
+                    Text(
+                        text = inlineAnnotated(block.text, highlightQuery),
+                        style = TextStyle(
+                            fontSize = headingSize,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = headingLineHeight,
+                        ),
+                        color = BiuZText,
+                    )
+                }
 
                 is MdBlock.Paragraph -> Text(
                     text = inlineAnnotated(block.text, highlightQuery),
@@ -126,11 +138,13 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
             .background(BiuZBgCode)
             .border(1.dp, BiuZBorder, BiuZRadius.medium),
     ) {
+        val preview = cn.biuz.android.app.ui.theme.CodePreviewScale.current
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
         ) {
             Text(
                 text = block.language.orEmpty(),
@@ -138,9 +152,29 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
                 color = BiuZText3,
                 modifier = Modifier.weight(1f),
             )
+            // U-09：代码块内一键切换 [自动换行]
             Text(
-                text = if (copied) "已复制" else "复制",
-                style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                text = androidx.compose.ui.res.stringResource(
+                    if (preview.wrapLongLines) cn.biuz.android.app.R.string.code_wrap_on
+                    else cn.biuz.android.app.R.string.code_wrap_off,
+                ),
+                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                color = if (preview.wrapLongLines) BiuZAccent else BiuZText3,
+                modifier = Modifier
+                    .clip(BiuZRadius.small)
+                    .clickable {
+                        cn.biuz.android.app.ui.theme.CodePreviewScale.current =
+                            preview.copy(wrapLongLines = !preview.wrapLongLines)
+                    }
+                    .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs),
+            )
+            Text(
+                text = if (copied) {
+                    androidx.compose.ui.res.stringResource(cn.biuz.android.app.R.string.chat_msg_copied)
+                } else {
+                    androidx.compose.ui.res.stringResource(cn.biuz.android.app.R.string.chat_msg_copy)
+                },
+                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = if (copied) BiuZAccent else BiuZText3,
                 modifier = Modifier
                     .clip(BiuZRadius.small)
@@ -151,7 +185,6 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
                     .padding(horizontal = BiuZSpacing.xs, vertical = BiuZSpacing.xxs),
             )
         }
-        val preview = cn.biuz.android.app.ui.theme.CodePreviewScale.current
         val effectiveSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(preview.fontSizePx)
         val effectiveLineHeight = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(preview.fontSizePx + 6)
         val scroll = rememberScrollState()
@@ -159,8 +192,17 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
             text = highlighted,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (preview.wrapLongLines) Modifier else Modifier.horizontalScroll(scroll))
-                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
+                // U-09：关闭自动换行时横向滚动容器保留 16dp 左右安全区，防手势返回冲突
+                .then(
+                    if (preview.wrapLongLines) {
+                        Modifier.padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                    } else {
+                        Modifier
+                            .padding(horizontal = BiuZSpacing.lg)
+                            .horizontalScroll(scroll)
+                            .padding(vertical = BiuZSpacing.sm)
+                    },
+                ),
             style = TextStyle(
                 fontSize = effectiveSp,
                 lineHeight = effectiveLineHeight,

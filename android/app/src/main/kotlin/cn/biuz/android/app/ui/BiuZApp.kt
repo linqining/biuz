@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 
 import androidx.compose.runtime.Composable
@@ -60,6 +62,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import cn.biuz.android.app.R
 import cn.biuz.android.app.notifications.ConversationNotificationTracker
 import cn.biuz.android.app.notifications.LocalNotificationNotifier
 import cn.biuz.android.app.settings.AppSettingsStore
@@ -155,15 +158,65 @@ fun BiuZApp(
         // **零生命周期处理**。进程被系统挂起后 LAN WebSocket 半开，OkHttp onFailure
         // 不回调 → mode 停在 Connected、isActive 恒 true → UI 全程「以为已连接」，
         // 此后任何 RPC 都排在死 socket 后面。切回前台做一次短超时探活，失败即重连。
+        val tabRoutes = setOf(Routes.SESSIONS, Routes.PENDING_APPROVALS, Routes.SETTINGS)
+        val currentRoute by navController.currentBackStackEntryAsState()
+        val currentRouteName = currentRoute?.destination?.route
+        val activeChatSessionId = if (currentRouteName == Routes.CHAT) {
+            currentRoute?.arguments?.getString("sessionId")
+        } else {
+            null
+        }
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        var wakeBannerCount by androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf<Int?>(null)
+        }
+        var lastObservedPendingCount by androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf<Int?>(null)
+        }
+        var pendingSessionIds by androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf<Set<String>>(emptySet())
+        }
+        var wasInBackground by androidx.compose.runtime.remember {
+            androidx.compose.runtime.mutableStateOf(false)
+        }
+        androidx.compose.runtime.DisposableEffect(lifecycleOwner, currentRouteName, activeChatSessionId) {
             val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
-                    uiScope.launch { session.probeAndRecoverIfNeeded() }
+                when (event) {
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                        wasInBackground = true
+                    }
+                    androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                        uiScope.launch { session.probeAndRecoverIfNeeded() }
+                        if (wasInBackground) {
+                            wasInBackground = false
+                            val latestCount = lastObservedPendingCount ?: 0
+                            if (PendingApprovalWakePolicy.shouldPresentOnForegroundReturn(
+                                    pendingCount = latestCount,
+                                    currentRouteName = currentRouteName,
+                                    activeChatSessionId = activeChatSessionId,
+                                    pendingSessionIds = pendingSessionIds,
+                                )
+                            ) {
+                                wakeBannerCount = latestCount
+                            }
+                        }
+                    }
+                    else -> Unit
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
             onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+        androidx.compose.runtime.LaunchedEffect(wakeBannerCount) {
+            if (wakeBannerCount != null) {
+                kotlinx.coroutines.delay(5_000)
+                wakeBannerCount = null
+            }
+        }
+        androidx.compose.runtime.LaunchedEffect(currentRouteName) {
+            if (currentRouteName == Routes.PENDING_APPROVALS) {
+                wakeBannerCount = null
+            }
         }
         val mode by session.mode.collectAsStateWithLifecycle()
         // 连接闸门（2026-11-25 与 iOS RootView 同裁决）：已配对但没连上时整屏接管，
@@ -173,14 +226,6 @@ fun BiuZApp(
         }
         androidx.compose.runtime.LaunchedEffect(mode) {
             if (mode is AppSession.Mode.Connected) allowOfflineBrowsing = false
-        }
-        val tabRoutes = setOf(Routes.SESSIONS, Routes.PENDING_APPROVALS, Routes.SETTINGS)
-        val currentRoute by navController.currentBackStackEntryAsState()
-        val currentRouteName = currentRoute?.destination?.route
-        val activeChatSessionId = if (currentRouteName == Routes.CHAT) {
-            currentRoute?.arguments?.getString("sessionId")
-        } else {
-            null
         }
         val bypassGateRoutes = setOf(Routes.CONNECT, Routes.LOGIN, Routes.SCAN, Routes.SHARE, Routes.DEVICES)
         val onConnectRoute = currentRouteName in bypassGateRoutes
@@ -267,13 +312,44 @@ fun BiuZApp(
                 }
             }
         }
-        androidx.compose.runtime.LaunchedEffect(surfaceForThinking.epoch, mode) {
-            if (mode !is AppSession.Mode.Connected) return@LaunchedEffect
+        androidx.compose.runtime.LaunchedEffect(surfaceForThinking.epoch, mode, notificationsEnabled) {
+            if (mode !is AppSession.Mode.Connected) {
+                LocalNotificationNotifier.syncOngoingRunningNotification(context, emptyList(), false)
+                return@LaunchedEffect
+            }
             val indexStore = surfaceForThinking.sessionsIndex ?: return@LaunchedEffect
             val tracker = ConversationNotificationTracker()
             runCatching { indexStore.ensureSubscribed() }
             indexStore.observeConversations().collect { event ->
                 if (event is ConversationEvent.ConversationsReplaced) {
+                    val activeConvs = event.conversations.filter { !it.isArchived }
+                    val newPendingIds = activeConvs
+                        .filter { it.pendingApprovalCount > 0 }
+                        .map { it.id }
+                        .toSet()
+                    val newPendingTotal = activeConvs.sumOf { it.pendingApprovalCount }
+                    pendingSessionIds = newPendingIds
+                    unreadBadge = activeConvs.sumOf { it.unreadCount }
+                    pendingBadge = newPendingTotal
+                    if (newPendingTotal == 0) {
+                        wakeBannerCount = null
+                    } else if (PendingApprovalWakePolicy.shouldPresentOnCountChange(
+                            previousCount = lastObservedPendingCount,
+                            newCount = newPendingTotal,
+                            currentRouteName = currentRouteName,
+                            activeChatSessionId = activeChatSessionId,
+                            pendingSessionIds = newPendingIds,
+                        )
+                    ) {
+                        wakeBannerCount = newPendingTotal
+                    }
+                    lastObservedPendingCount = newPendingTotal
+
+                    LocalNotificationNotifier.syncOngoingRunningNotification(
+                        context = context,
+                        conversations = activeConvs,
+                        enabled = settings.notificationsEnabled.value,
+                    )
                     val items = tracker.onSnapshot(event.conversations)
                     if (settings.notificationsEnabled.value) {
                         val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(
@@ -342,7 +418,14 @@ fun BiuZApp(
                                     BadgedBox(
                                         badge = {
                                             if (unreadBadge > 0) {
-                                                Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZOrangeBright) {
+                                                Badge(
+                                                    containerColor = cn.biuz.android.app.ui.theme.BiuZOrangeBright,
+                                                    modifier = Modifier.border(
+                                                        1.5.dp,
+                                                        cn.biuz.android.app.ui.theme.BiuZTabbarBg,
+                                                        androidx.compose.foundation.shape.CircleShape,
+                                                    ),
+                                                ) {
                                                     androidx.compose.material3.Text(
                                                         unreadBadge.toString(),
                                                         fontSize = 10.sp,
@@ -391,7 +474,14 @@ fun BiuZApp(
                                     BadgedBox(
                                         badge = {
                                             if (pendingBadge > 0) {
-                                                Badge(containerColor = cn.biuz.android.app.ui.theme.BiuZSeal) {
+                                                Badge(
+                                                    containerColor = cn.biuz.android.app.ui.theme.BiuZSeal,
+                                                    modifier = Modifier.border(
+                                                        1.5.dp,
+                                                        cn.biuz.android.app.ui.theme.BiuZTabbarBg,
+                                                        androidx.compose.foundation.shape.CircleShape,
+                                                    ),
+                                                ) {
                                                     androidx.compose.material3.Text(
                                                         pendingBadge.toString(),
                                                         fontSize = 10.sp,
@@ -402,22 +492,35 @@ fun BiuZApp(
                                             }
                                         },
                                     ) {
-                                        // 待批 tab 用品牌印形（iOS ZCodeTabBar 同构：20dp 选中实印/未选半透）
-                                        androidx.compose.foundation.Image(
-                                            painter = androidx.compose.ui.res.painterResource(
-                                                cn.biuz.android.app.R.drawable.brand_seal,
-                                            ),
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .alpha(
-                                                    if (currentRouteName == Routes.PENDING_APPROVALS) {
-                                                        1f
-                                                    } else {
-                                                        cn.biuz.android.app.ui.theme.BiuZAlpha.half
-                                                    },
+                                        // V-08：选中或有待批时点亮朱磦实印；未选中且无待批时用单色 text3 墨灰线框「批」印（不再叠 0.5 alpha 褪成肉粉）
+                                        if (currentRouteName == Routes.PENDING_APPROVALS || pendingBadge > 0) {
+                                            androidx.compose.foundation.Image(
+                                                painter = androidx.compose.ui.res.painterResource(
+                                                    cn.biuz.android.app.R.drawable.brand_seal,
                                                 ),
-                                        )
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .border(
+                                                        1.5.dp,
+                                                        cn.biuz.android.app.ui.theme.BiuZText3,
+                                                        androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                androidx.compose.material3.Text(
+                                                    text = "批",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                                                    color = cn.biuz.android.app.ui.theme.BiuZText3,
+                                                )
+                                            }
+                                        }
                                     }
                                 },
                                 label = {
@@ -564,6 +667,11 @@ fun BiuZApp(
                     session = session,
                     kind = kind,
                     onBack = { navController.popBackStack() },
+                    onOpenChat = { id ->
+                        navController.navigate(Routes.chat(id)) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
             // 015 外观（跟随系统 / 浅色 / 深色；即时生效 + 持久化）
@@ -823,6 +931,11 @@ fun BiuZApp(
                 AutomationsScreen(
                     session = session,
                     onBack = { navController.popBackStack() },
+                    onOpenChat = { id ->
+                        navController.navigate(Routes.chat(id)) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
             composable(Routes.LANGUAGE) {
@@ -871,7 +984,117 @@ fun BiuZApp(
                 },
             )
         }
+        val activeWakeCount = wakeBannerCount
+        if (!gateActive && mode is AppSession.Mode.Connected && activeWakeCount != null && activeWakeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(
+                        top = cn.biuz.android.app.ui.theme.BiuZSpacing.sm,
+                        start = cn.biuz.android.app.ui.theme.BiuZSpacing.lg,
+                        end = cn.biuz.android.app.ui.theme.BiuZSpacing.lg,
+                    ),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                        .background(cn.biuz.android.app.ui.theme.BiuZBgElevated)
+                        .border(
+                            1.dp,
+                            cn.biuz.android.app.ui.theme.BiuZSeal.copy(alpha = cn.biuz.android.app.ui.theme.BiuZAlpha.half),
+                            androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                        ),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(cn.biuz.android.app.ui.theme.BiuZSpacing.sm),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .clickable {
+                                wakeBannerCount = null
+                                navController.navigate(Routes.PENDING_APPROVALS) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                            .padding(
+                                start = cn.biuz.android.app.ui.theme.BiuZSpacing.md,
+                                end = cn.biuz.android.app.ui.theme.BiuZSpacing.sm,
+                            )
+                            .testTag("00-wake-approvals-banner"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(
+                                    cn.biuz.android.app.ui.theme.BiuZSeal,
+                                    androidx.compose.foundation.shape.CircleShape,
+                                ),
+                        )
+                        androidx.compose.material3.Text(
+                            text = stringResource(R.string.wake_pending_approvals_banner, activeWakeCount),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cn.biuz.android.app.ui.theme.BiuZText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clickable { wakeBannerCount = null }
+                            .testTag("00-wake-approvals-dismiss"),
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = "✕",
+                            fontSize = 12.sp,
+                            color = cn.biuz.android.app.ui.theme.BiuZText3,
+                        )
+                    }
+                }
+            }
+        }
         } // Box 闭合
+    }
+}
+
+/** P-12：锁屏/后台回前台或新增待批唤醒横幅判定策略（与 iOS PendingApprovalWakePolicy 同构）。 */
+object PendingApprovalWakePolicy {
+    fun shouldPresentOnForegroundReturn(
+        pendingCount: Int,
+        currentRouteName: String?,
+        activeChatSessionId: String?,
+        pendingSessionIds: Set<String>,
+    ): Boolean {
+        if (pendingCount <= 0 || currentRouteName == Routes.PENDING_APPROVALS) return false
+        if (activeChatSessionId != null &&
+            pendingSessionIds.size == 1 &&
+            activeChatSessionId in pendingSessionIds
+        ) {
+            return false
+        }
+        return true
+    }
+
+    fun shouldPresentOnCountChange(
+        previousCount: Int?,
+        newCount: Int,
+        currentRouteName: String?,
+        activeChatSessionId: String?,
+        pendingSessionIds: Set<String>,
+    ): Boolean {
+        if (previousCount == null || newCount <= previousCount) return false
+        return shouldPresentOnForegroundReturn(
+            pendingCount = newCount,
+            currentRouteName = currentRouteName,
+            activeChatSessionId = activeChatSessionId,
+            pendingSessionIds = pendingSessionIds,
+        )
     }
 }
 

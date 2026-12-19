@@ -153,6 +153,63 @@ struct ApprovalCardKeyboardBound: ViewModifier {
     }
 }
 
+/// V-12：待批收件箱内嵌态去二重外框修饰器（embedded=true 时剥离内层重复卡片框，消除四层框套框）
+struct DecisionCardContainerModifier: ViewModifier {
+    var embedded: Bool
+
+    func body(content: Content) -> some View {
+        if embedded {
+            content
+                .padding(.vertical, T.sp1)
+        } else {
+            content
+                .padding(T.sp3)
+                .background(T.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        }
+    }
+}
+
+/// P-12：单手快捷朱批短语胶囊条（审批反馈框与聊天输入栏复用）
+struct QuickSealPhrasesBar: View {
+    static let defaultPhrases: [String] = [
+        String(localized: "继续"),
+        String(localized: "先给方案别改代码"),
+        String(localized: "补上单测并验证"),
+        String(localized: "只改当前文件"),
+    ]
+
+    var identifierPrefix: String = "05-quick-phrase"
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: T.sp2) {
+                ForEach(Array(Self.defaultPhrases.enumerated()), id: \.offset) { idx, phrase in
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        onSelect(phrase)
+                    } label: {
+                        Text(phrase)
+                            .font(T.font(12, .medium))
+                            .foregroundColor(T.text2)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(T.bgElevated)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(T.border, lineWidth: 1))
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("\(identifierPrefix)-\(idx)")
+                }
+            }
+        }
+    }
+}
+
 struct ApprovalInteractionCard: View {
     // 2026-11-25 待批 tab 批2：协议化（InteractionDeciding）——会话页与待批页共用本卡；
     // 观察依赖经 @Observable 属性读取照常生效（卡内无 binding，@Bindable 已不需要）
@@ -160,6 +217,8 @@ struct ApprovalInteractionCard: View {
     let interaction: RemotePendingInteraction
     /// U-01：卡内输入框焦点变化回调（聚焦时宿主自动隐藏底部 ComposerBar 与 QueueBar，保住审批动作钮）
     var onInputFocusChange: ((Bool) -> Void)? = nil
+    /// V-12：内嵌于待批收件箱折卡时剥离内层重复外框
+    var embedded: Bool = false
 
     /// 授权范围两档（A-3：原 task 档在 wire 四族值域无对应，删除；
     /// 服务端携带等效自定义 id 时经 customOptions 直选呈现，不进两步矩阵）
@@ -221,9 +280,11 @@ struct ApprovalInteractionCard: View {
                 Image(systemName: "shield.lefthalf.filled")
                     .font(.system(size: 13))
                     .foregroundColor(T.orange)
+                let isRejectedStamp = viewModel.stampHolds[interaction.id]?.approved == false
                 Text("关键操作待批准")
-                    .font(T.font(14, .semibold))
-                    .foregroundColor(T.text)
+                    .font(T.fontSerif(15, .semibold))
+                    .foregroundColor(isRejectedStamp ? T.text2 : T.text)
+                    .strikethrough(isRejectedStamp, color: T.text2)
                 Spacer()
                 StatusPill(text: "待审批", kind: .wait, compact: true)
             }
@@ -259,6 +320,10 @@ struct ApprovalInteractionCard: View {
                 // options 全为非四族 id → chips 即选项，
                 // 单选即决（自带方向语义，点选即发原生 optionId），批准/拒绝两钮整组隐藏
                 if showsFeedbackInput {
+                    QuickSealPhrasesBar(identifierPrefix: "05-approval-phrase") { phrase in
+                        let cur = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        feedbackText = cur.isEmpty ? phrase : "\(cur)；\(phrase)"
+                    }
                     TextField(
                         String(localized: "告诉模型接下来应该怎么做..."),
                         text: $feedbackText,
@@ -303,6 +368,10 @@ struct ApprovalInteractionCard: View {
                 // G21：拒绝反馈输入行（web PermissionDialog.tsx:1193-1232 同构——独立
                 // 可选项行，placeholder「告诉模型接下来应该怎么做...」；trim 非空才携带）
                 if showsFeedbackInput {
+                    QuickSealPhrasesBar(identifierPrefix: "05-approval-phrase") { phrase in
+                        let cur = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        feedbackText = cur.isEmpty ? phrase : "\(cur)；\(phrase)"
+                    }
                     TextField(
                         String(localized: "告诉模型接下来应该怎么做..."),
                         text: $feedbackText,
@@ -356,10 +425,7 @@ struct ApprovalInteractionCard: View {
             // P4 纠偏：权限请求无自动决议倒计时（CLI 对 permission 发 snooze 是空操作），
             // 绝不提供「稍后处理」或本地隐藏，防止桌面 Agent 永久阻塞且无入口找回。
         }
-        .padding(T.sp3)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .modifier(DecisionCardContainerModifier(embedded: embedded))
         .onChange(of: feedbackFocused) { _, focused in
             onInputFocusChange?(focused)
         }
@@ -496,6 +562,7 @@ struct ApprovalInteractionCard: View {
 struct PluginInstallInteractionCard: View {
     var viewModel: any InteractionDeciding
     let interaction: RemotePendingInteraction
+    var embedded: Bool = false
 
     @State private var deciding = false
     @State private var decisionError: String?
@@ -518,9 +585,11 @@ struct PluginInstallInteractionCard: View {
                 Image(systemName: "puzzlepiece.extension.fill")
                     .font(.system(size: 13))
                     .foregroundColor(T.seal)
+                let isRejectedStamp = viewModel.stampHolds[interaction.id]?.approved == false
                 Text("插件安装请求")
-                    .font(T.font(14, .semibold))
-                    .foregroundColor(T.text)
+                    .font(T.fontSerif(15, .semibold))
+                    .foregroundColor(isRejectedStamp ? T.text2 : T.text)
+                    .strikethrough(isRejectedStamp, color: T.text2)
                 Spacer()
                 StatusPill(text: "待审批", kind: .wait, compact: true)
             }
@@ -581,10 +650,7 @@ struct PluginInstallInteractionCard: View {
                     .accessibilityIdentifier("05-plugin-decision-error")
             }
         }
-        .padding(T.sp3)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .modifier(DecisionCardContainerModifier(embedded: embedded))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("05-plugin-card")
     }
@@ -616,6 +682,7 @@ struct PlanApprovalCard: View {
     let interaction: RemotePendingInteraction
     /// U-01：卡内输入框焦点变化回调（聚焦时宿主自动隐藏底部 ComposerBar 与 QueueBar）
     var onInputFocusChange: ((Bool) -> Void)? = nil
+    var embedded: Bool = false
     @State private var deciding = false
     @State private var feedbackText = ""
     @FocusState private var feedbackFocused: Bool
@@ -649,9 +716,11 @@ struct PlanApprovalCard: View {
                 Image(systemName: "list.clipboard")
                     .font(.system(size: 13))
                     .foregroundColor(T.blue)
+                let isRejectedStamp = viewModel.stampHolds[interaction.id]?.approved == false
                 Text("计划待确认")
-                    .font(T.font(14, .semibold))
-                    .foregroundColor(T.text)
+                    .font(T.fontSerif(15, .semibold))
+                    .foregroundColor(isRejectedStamp ? T.text2 : T.text)
+                    .strikethrough(isRejectedStamp, color: T.text2)
                 Spacer(minLength: 4)
                 if let plan = interaction.planText, !plan.isEmpty {
                     Button {
@@ -698,6 +767,10 @@ struct PlanApprovalCard: View {
                 .background(T.bgCode)
                 .clipShape(RoundedRectangle(cornerRadius: T.rS))
                 .accessibilityIdentifier("05-plan-body")
+            }
+            QuickSealPhrasesBar(identifierPrefix: "05-plan-phrase") { phrase in
+                let cur = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                feedbackText = cur.isEmpty ? phrase : "\(cur)；\(phrase)"
             }
             TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText, axis: .vertical)
                 .focused($feedbackFocused)
@@ -746,10 +819,7 @@ struct PlanApprovalCard: View {
                     .accessibilityIdentifier("05-plan-decision-error")
             }
         }
-        .padding(T.sp3)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .modifier(DecisionCardContainerModifier(embedded: embedded))
         .onChange(of: feedbackFocused) { _, focused in
             onInputFocusChange?(focused)
         }
@@ -846,7 +916,11 @@ private struct PlanFullscreenReviewSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: T.sp2) {
-                    TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText, axis: .vertical)
+                    QuickSealPhrasesBar(identifierPrefix: "05-plan-phrase") { phrase in
+                let cur = feedbackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                feedbackText = cur.isEmpty ? phrase : "\(cur)；\(phrase)"
+            }
+            TextField(String(localized: "修改意见或拒绝理由（可选）"), text: $feedbackText, axis: .vertical)
                         .lineLimit(1...4)
                         .textFieldStyle(.plain)
                         .font(T.font(13))
@@ -916,6 +990,7 @@ struct WorkspaceHookReviewCard: View {
     let onRequest: () async -> String?
     /// 撤销已信任项（入参=reviewItemIds；UI 侧确认弹层后由本卡调用）
     let onRevoke: (([String]) async -> String?)?
+    var embedded: Bool = false
 
     @State private var selectedIds: Set<String> = []
     @State private var deciding = false
@@ -949,10 +1024,7 @@ struct WorkspaceHookReviewCard: View {
                     .accessibilityIdentifier("05-hook-decision-error")
             }
         }
-        .padding(T.sp3)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .modifier(DecisionCardContainerModifier(embedded: embedded))
         .onAppear {
             preselectPendingItems()
         }
@@ -1002,7 +1074,7 @@ struct WorkspaceHookReviewCard: View {
                 .font(.system(size: 13))
                 .foregroundColor(T.orange)
             Text("工作区 Hook 待信任")
-                .font(T.font(14, .semibold))
+                .font(T.fontSerif(15, .semibold))
                 .foregroundColor(T.text)
             Spacer()
             StatusPill(text: String(localized: "待信任"), kind: .wait, compact: true)
@@ -1215,6 +1287,7 @@ struct UserInputInteractionCard: View {
     let interaction: RemotePendingInteraction
     /// U-01：卡内输入框焦点变化回调（聚焦时宿主自动隐藏底部 ComposerBar 与 QueueBar）
     var onInputFocusChange: ((Bool) -> Void)? = nil
+    var embedded: Bool = false
 
     /// qid → 已选 option value（多选集合；单选只保留一个）
     @State private var selections: [String: Set<String>] = [:]
@@ -1292,9 +1365,11 @@ struct UserInputInteractionCard: View {
                 Image(systemName: "questionmark.bubble.fill")
                     .font(.system(size: 13))
                     .foregroundColor(T.blue)
+                let isRejectedStamp = viewModel.stampHolds[interaction.id]?.approved == false
                 Text(String(localized: "待回答"))
-                    .font(T.font(14, .semibold))
-                    .foregroundColor(T.text)
+                    .font(T.fontSerif(15, .semibold))
+                    .foregroundColor(isRejectedStamp ? T.text2 : T.text)
+                    .strikethrough(isRejectedStamp, color: T.text2)
                 Spacer()
                 StatusPill(text: String(localized: "提问"), kind: .wait, compact: true)
                 Button {
@@ -1448,10 +1523,7 @@ struct UserInputInteractionCard: View {
                     .accessibilityIdentifier("05-userinput-error")
             }
         }
-        .padding(T.sp3)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+        .modifier(DecisionCardContainerModifier(embedded: embedded))
         .onChange(of: inputFocused) { _, focused in
             onInputFocusChange?(focused)
         }

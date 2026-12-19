@@ -557,7 +557,8 @@ struct EditResendSheet: View {
             Spacer(minLength: 0)
 
             Button {
-                showConfirm = true
+                // U-12：页内已显式标注橙色回退提醒，主按钮单击即发，消除弹窗套弹窗确认疲劳
+                Task { await resend() }
             } label: {
                 HStack(spacing: T.sp2) {
                     if sending {
@@ -622,6 +623,7 @@ struct UserBubble: View {
 
     /// 超长粘贴截断（用户 2026-10-06「消息太大要想办法处理」）：> 6k 字先截断，
     /// 「展开全部」按需全文——巨幅粘贴块渲染是滚动卡顿源之一
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expanded = false
     private static let displayLimit = 6_000
 
@@ -645,7 +647,8 @@ struct UserBubble: View {
             }
             .padding(.horizontal, T.sp3)
             .padding(.vertical, 10)
-            .background(T.bgCard)
+            // V-07：浅色档用熟宣暖米底 T.bgInput（#EFE9DF）、暗色档用 T.bgElevated（#232428），与宣纸页底清晰分层
+            .background(colorScheme == .dark ? T.bgElevated : T.bgInput)
             .clipShape(RoundedRectangle(cornerRadius: T.rL))
             .overlay(RoundedRectangle(cornerRadius: T.rL).stroke(T.border, lineWidth: 1))
         }
@@ -1275,9 +1278,22 @@ struct ToolCallCardView: View {
                     .task { await loadPathImageIfNeeded() }
             }
         }
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
+        // V-07：折叠态改为左侧 2pt 墨竖线引出（消除连续工具卡四边盒框过度切割），仅展开态渲染完整外框
+        .background(expanded ? T.bgCard : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: expanded ? T.rM : 0))
+        .overlay {
+            if expanded {
+                RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1)
+            }
+        }
+        .overlay(alignment: .leading) {
+            if !expanded {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(T.borderStrong)
+                    .frame(width: 2)
+                    .padding(.vertical, 6)
+            }
+        }
     }
 
     @ViewBuilder
@@ -3101,10 +3117,17 @@ struct MessageChangeSummaryBar: View {
                                     selectedDiffItem = item
                                 } label: {
                                     HStack(spacing: 6) {
-                                        Text((item.path as NSString).lastPathComponent)
+                                        let split = PathFormatter.parentAndFile(item.path)
+                                        Text(split.file)
                                             .font(T.font(12, .medium))
                                             .foregroundColor(T.text)
                                             .lineLimit(1)
+                                        if let parent = split.parent, !parent.isEmpty {
+                                            Text(parent)
+                                                .font(T.mono(11))
+                                                .foregroundColor(T.text3)
+                                                .lineLimit(1)
+                                        }
                                         Spacer(minLength: 0)
                                         if item.additions > 0 {
                                             Text("+\(item.additions)")

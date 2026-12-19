@@ -85,6 +85,7 @@ import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBlue
 import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
+import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.BiuZRadius
@@ -295,7 +296,7 @@ fun ConnectScreen(
                     Icon(
                         imageVector = Icons.Outlined.ContentPaste,
                         contentDescription = null,
-                        tint = BiuZSeal,
+                        tint = BiuZText2,
                         modifier = Modifier.size(16.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -349,12 +350,12 @@ fun ConnectScreen(
                 Spacer(Modifier.height(BiuZSpacing.xl))
             }
 
-            // MARK: 品牌区（iOS ZCodeBrandMark(76) + 墨色字标 + 单行副标）
+            // MARK: 品牌区（V-03：品牌印章 + 22sp 宋体松烟墨字标 + 单行副标）
             SealBrandMark(size = 76.dp, modifier = Modifier.testTag("l1-brand-seal"))
             Spacer(Modifier.height(BiuZSpacing.md))
             Text(
                 text = stringResource(R.string.app_wordmark),
-                style = MaterialTheme.typography.displayLarge.copy(letterSpacing = 0.44.sp),
+                style = BiuZFont.serifTitle(22.sp, FontWeight.Bold),
                 color = BiuZText,
                 modifier = Modifier.testTag("l1-brand"),
             )
@@ -751,7 +752,7 @@ private fun RememberedServerCard(
                         R.string.connect_recent_last_seen_fmt,
                         format.format(Date(last)),
                     ),
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     color = BiuZText3,
                 )
             }
@@ -852,7 +853,7 @@ private fun ConnectingSteps(
                     if (steps.isEmpty()) 0f else completed.toFloat() / steps.size.toFloat()
                 },
                 modifier = Modifier.fillMaxWidth(),
-                color = BiuZSeal,
+                color = BiuZAccent,
                 trackColor = cn.biuz.android.app.ui.theme.BiuZBgCard,
             )
             Spacer(Modifier.height(BiuZSpacing.xs))
@@ -860,7 +861,7 @@ private fun ConnectingSteps(
                 CircularProgressIndicator(
                     modifier = Modifier.size(12.dp),
                     strokeWidth = 2.dp,
-                    color = BiuZSeal,
+                    color = BiuZText3,
                 )
                 Spacer(Modifier.width(BiuZSpacing.sm))
                 Text(

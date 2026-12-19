@@ -48,6 +48,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -208,6 +209,11 @@ fun FilesScreen(
     var actionError by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var hasMore by remember { mutableStateOf(false) }
+    var fetchLimit by remember(surface.epoch) { mutableStateOf(20) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var filterQuery by remember { mutableStateOf("") }
+    var singleFileReviewId by remember { mutableStateOf<String?>(null) }
+    var repoSummary by remember(surface.epoch) { mutableStateOf<cn.biuz.android.store.GitRepositorySummary?>(null) }
     var branchLabel by remember(surface.epoch) { mutableStateOf<String?>(null) }
     var pushConfirmOpen by remember { mutableStateOf(false) }
     var pushing by remember { mutableStateOf(false) }
@@ -224,25 +230,37 @@ fun FilesScreen(
 
     // 拉取 + 三态应用（空结果 + Store 失败信号 = 瞬时读取失败：replacesExisting 决定
     // 保留旧列表或转错误态；iOS DiffViewModel.applyFetch :84-97 直译）
-    suspend fun applyFetch(target: FileStore, src: DiffSource, replacesExisting: Boolean) {
+    suspend fun applyFetch(target: FileStore, src: DiffSource, replacesExisting: Boolean, limit: Int = fetchLimit) {
         val fetched: List<DiffFile> = when (src) {
-            DiffSource.WorkspaceUnstaged -> target.diffFiles()
+            DiffSource.WorkspaceUnstaged -> target.diffFiles("unstaged", limit)
             DiffSource.WorkspaceStaged ->
-                if (target.isRemote) target.diffFiles("staged") else emptyList()
+                if (target.isRemote) target.diffFiles("staged", limit) else emptyList()
             DiffSource.Session ->
                 if (target.isRemote) {
                     val sessionId = sessionIdForSessionSource()
-                    if (sessionId == null) emptyList() else target.sessionDiffFiles(sessionId)
+                    if (sessionId == null) {
+                        emptyList()
+                    } else {
+                        val all = target.sessionDiffFiles(sessionId)
+                        hasMore = all.size > limit
+                        all.take(limit)
+                    }
                 } else {
                     emptyList()
                 }
             DiffSource.Branch ->
-                if (target.isRemote) target.diffFiles("branch") else emptyList()
+                if (target.isRemote) target.diffFiles("branch", limit) else emptyList()
         }
-        hasMore = when (src) {
-            DiffSource.WorkspaceUnstaged -> target.hasMoreChanges("unstaged")
-            DiffSource.WorkspaceStaged -> target.hasMoreChanges("staged")
-            DiffSource.Session, DiffSource.Branch -> false
+        if (src != DiffSource.Session) {
+            hasMore = when (src) {
+                DiffSource.WorkspaceUnstaged -> target.hasMoreChanges("unstaged")
+                DiffSource.WorkspaceStaged -> target.hasMoreChanges("staged")
+                DiffSource.Branch -> target.hasMoreChanges("branch")
+                DiffSource.Session -> false
+            }
+        }
+        if (target.isRemote) {
+            repoSummary = runCatching { target.repositorySummary() }.getOrNull()
         }
         branchLabel = if (src == DiffSource.Branch && target.isRemote) {
             runCatching { target.branchComparisonLabel() }.getOrNull()
@@ -319,7 +337,12 @@ fun FilesScreen(
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
                         .clip(BiuZRadius.small)
-                        .clickable(enabled = !pushing) { pushConfirmOpen = true }
+                        .clickable(enabled = !pushing) {
+                            scope.launch {
+                                repoSummary = runCatching { fileStore.repositorySummary() }.getOrNull() ?: repoSummary
+                                pushConfirmOpen = true
+                            }
+                        }
                         .padding(horizontal = BiuZSpacing.sm)
                         .testTag("08-act-push"),
                 ) {
@@ -354,9 +377,10 @@ fun FilesScreen(
                 onSelect = { candidate ->
                     scope.launch {
                         source = candidate
+                        fetchLimit = 20
                         expanded = emptySet()
                         actionError = null
-                        applyFetch(fileStore, candidate, replacesExisting = true)
+                        applyFetch(fileStore, candidate, replacesExisting = true, limit = 20)
                     }
                 },
                 tagForOption = { _, candidate -> "08-seg-source-${candidate.id}" },
@@ -388,6 +412,67 @@ fun FilesScreen(
             ) {
                 Text(text = msg, fontSize = 12.sp, color = BiuZText2, modifier = Modifier.weight(1f))
                 Text(text = "✕", fontSize = 11.sp, color = BiuZText3)
+            }
+        }
+        if (files.isNotEmpty() || filterQuery.isNotEmpty()) {
+            val previewSettings = cn.biuz.android.app.ui.theme.CodePreviewScale.current
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .clip(BiuZRadius.small)
+                        .background(BiuZBgInput)
+                        .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicTextField(
+                        value = filterQuery,
+                        onValueChange = { filterQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 13.sp, color = BiuZText),
+                        modifier = Modifier.fillMaxWidth().testTag("08-filter-input"),
+                        decorationBox = { inner ->
+                            if (filterQuery.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.files_filter_placeholder),
+                                    fontSize = 13.sp,
+                                    color = BiuZText3,
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clip(BiuZRadius.small)
+                        .background(if (previewSettings.wrapLongLines) cn.biuz.android.app.ui.theme.BiuZAccentDim else BiuZBgInput)
+                        .border(1.dp, BiuZBorder, BiuZRadius.small)
+                        .clickable {
+                            cn.biuz.android.app.ui.theme.CodePreviewScale.current =
+                                previewSettings.copy(wrapLongLines = !previewSettings.wrapLongLines)
+                        }
+                        .padding(horizontal = BiuZSpacing.sm)
+                        .testTag("08-wrap-toggle"),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (previewSettings.wrapLongLines) R.string.code_wrap_on else R.string.code_wrap_off,
+                        ),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (previewSettings.wrapLongLines) BiuZAccent else BiuZText2,
+                    )
+                }
             }
         }
         when {
@@ -576,28 +661,12 @@ fun FilesScreen(
                         )
                     }
                 }
-                if (hasMore) {
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(BiuZRadius.small)
-                                .background(BiuZBgInput)
-                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
-                                .testTag("08-more-notice"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                        ) {
-                            Text(text = "⋯", fontSize = 12.sp, color = BiuZText3)
-                            Text(
-                                text = stringResource(R.string.files_more_notice),
-                                style = TextStyle(fontSize = 12.sp),
-                                color = BiuZText3,
-                            )
-                        }
-                    }
+                val filteredFiles = if (filterQuery.isBlank()) {
+                    files
+                } else {
+                    files.filter { it.path.contains(filterQuery.trim(), ignoreCase = true) }
                 }
-                items(files, key = { it.id }) { file ->
+                items(filteredFiles, key = { it.id }) { file ->
                     DiffFileCard(
                         file = file,
                         decisionMode = decisionMode,
@@ -610,7 +679,6 @@ fun FilesScreen(
                         onStage = {
                             scope.launch {
                                 deciding = deciding + file.id
-                                // 暂存 → git.stagePaths（web 同参 stagePath 原始路径）；null = 成功
                                 actionError = fileStore.setFileDecision(
                                     path = file.stagePath ?: file.path,
                                     approved = true,
@@ -624,7 +692,6 @@ fun FilesScreen(
                         onUnstage = {
                             scope.launch {
                                 deciding = deciding + file.id
-                                // 取消暂存 → git.unstagePaths（仅退索引，工作区磁盘代码不动）
                                 actionError = fileStore.setFileDecision(
                                     path = file.stagePath ?: file.path,
                                     approved = false,
@@ -647,7 +714,40 @@ fun FilesScreen(
                                 handoff(mention)
                             }
                         },
+                        onOpenSingleFile = { singleFileReviewId = file.id },
                     )
+                }
+                if (hasMore) {
+                    item {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clip(BiuZRadius.medium)
+                                .background(BiuZBgInput)
+                                .border(1.dp, BiuZBorder, BiuZRadius.medium)
+                                .clickable(enabled = !loadingMore) {
+                                    scope.launch {
+                                        loadingMore = true
+                                        val nextLimit = fetchLimit + 20
+                                        fetchLimit = nextLimit
+                                        applyFetch(fileStore, source, replacesExisting = false, limit = nextLimit)
+                                        loadingMore = false
+                                    }
+                                }
+                                .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
+                                .testTag("08-act-load-more"),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (loadingMore) R.string.files_card_processing else R.string.files_load_more_20,
+                                ),
+                                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                color = BiuZAccent,
+                            )
+                        }
+                    }
                 }
                 item { Spacer(Modifier.height(BiuZSpacing.lg)) }
             }
@@ -720,11 +820,188 @@ fun FilesScreen(
         }
     }
 
+    singleFileReviewId?.let { activeId ->
+        val activeList = if (filterQuery.isBlank()) {
+            files
+        } else {
+            files.filter { it.path.contains(filterQuery.trim(), ignoreCase = true) }.ifEmpty { files }
+        }
+        val currentIdx = activeList.indexOfFirst { it.id == activeId }.takeIf { it >= 0 } ?: 0
+        val currentFile = activeList.getOrNull(currentIdx)
+        if (currentFile != null) {
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = { singleFileReviewId = null },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(BiuZBg)
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clickable { singleFileReviewId = null },
+                        ) {
+                            Text(stringResource(R.string.action_close), fontSize = 14.sp, color = BiuZText2)
+                        }
+                        Text(
+                            text = "${currentIdx + 1} / ${activeList.size}",
+                            style = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                            color = BiuZText2,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                        )
+                        val previewNow = cn.biuz.android.app.ui.theme.CodePreviewScale.current
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgInput)
+                                .clickable {
+                                    cn.biuz.android.app.ui.theme.CodePreviewScale.current =
+                                        previewNow.copy(wrapLongLines = !previewNow.wrapLongLines)
+                                }
+                                .padding(horizontal = BiuZSpacing.sm),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (previewNow.wrapLongLines) R.string.code_wrap_on else R.string.code_wrap_off,
+                                ),
+                                fontSize = 11.sp,
+                                color = BiuZAccent,
+                            )
+                        }
+                    }
+                    Text(
+                        text = cn.biuz.android.app.ui.common.PathFormatter.middleTruncate(currentFile.path, 3),
+                        style = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold),
+                        color = BiuZText,
+                        modifier = Modifier.padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.xs),
+                    ) {
+                        DiffLineList(lines = currentFile.lines)
+                    }
+                    HorizontalDivider(color = BiuZBorder)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(BiuZBgCard)
+                            .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgInput)
+                                .clickable(enabled = currentIdx > 0) {
+                                    activeList.getOrNull(currentIdx - 1)?.let { singleFileReviewId = it.id }
+                                }
+                                .padding(horizontal = BiuZSpacing.md)
+                                .testTag("08-single-prev"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.files_prev_file),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (currentIdx > 0) BiuZText else BiuZText3,
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .clip(BiuZRadius.small)
+                                .background(BiuZBgInput)
+                                .clickable(enabled = currentIdx < activeList.lastIndex) {
+                                    activeList.getOrNull(currentIdx + 1)?.let { singleFileReviewId = it.id }
+                                }
+                                .padding(horizontal = BiuZSpacing.md)
+                                .testTag("08-single-next"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.files_next_file),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (currentIdx < activeList.lastIndex) BiuZText else BiuZText3,
+                            )
+                        }
+                        if (onMentionToChat != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .clip(BiuZRadius.small)
+                                    .background(BiuZSeal)
+                                    .clickable {
+                                        val fileName = currentFile.path.substringAfterLast('/').substringAfterLast('\\')
+                                        val mention = ChatViewModel.buildFileMentionMarkdown(
+                                            path = currentFile.stagePath ?: currentFile.path,
+                                            label = fileName.ifEmpty { currentFile.path },
+                                            isDirectory = false,
+                                            workspaceRoot = surface.workspace?.path,
+                                        )
+                                        singleFileReviewId = null
+                                        onMentionToChat(mention)
+                                    }
+                                    .padding(horizontal = BiuZSpacing.sm)
+                                    .testTag("08-single-ask-file"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.files_ask_about_file),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BiuZOnSeal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (pushConfirmOpen) {
+        val branchDisplay = repoSummary?.branchName?.takeIf { it.isNotBlank() }
+        val remoteDisplay = repoSummary?.remoteName?.takeIf { it.isNotBlank() } ?: "origin"
+        val aheadCount = repoSummary?.ahead
+        val pushTitle = if (branchDisplay != null) {
+            stringResource(R.string.files_push_branch_title_fmt, branchDisplay)
+        } else {
+            stringResource(R.string.files_push_current_title)
+        }
+        val pushDetail = if (aheadCount != null) {
+            stringResource(R.string.files_push_detail_with_ahead_fmt, remoteDisplay, aheadCount)
+        } else {
+            stringResource(R.string.files_push_detail_remote_fmt, remoteDisplay)
+        }
         AlertDialog(
             onDismissRequest = { pushConfirmOpen = false },
-            title = { Text("推送当前分支到远程？") },
-            text = { Text("将把本地当前分支提交推送到桌面端 Git 远程仓库") },
+            title = { Text(pushTitle) },
+            text = { Text(pushDetail) },
             confirmButton = {
                 TextButton(onClick = {
                     pushConfirmOpen = false
@@ -735,7 +1012,7 @@ fun FilesScreen(
                         pushMessage = if (!outcome.errorMessage.isNullOrEmpty()) {
                             "推送失败：${outcome.errorMessage}"
                         } else {
-                            "已推送" + (outcome.target?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+                            "已推送" + ((outcome.target ?: remoteDisplay).takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
                         }
                         if (outcome.errorMessage.isNullOrEmpty() && source == DiffSource.Branch) {
                             applyFetch(fileStore, source, replacesExisting = false)
@@ -765,6 +1042,7 @@ private fun DiffFileCard(
     onStage: () -> Unit,
     onUnstage: () -> Unit,
     onMention: (() -> Unit)? = null,
+    onOpenSingleFile: (() -> Unit)? = null,
 ) {
     val stageInteraction = remember {
         androidx.compose.foundation.interaction.MutableInteractionSource()
@@ -805,7 +1083,7 @@ private fun DiffFileCard(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = file.path,
+                text = cn.biuz.android.app.ui.common.PathFormatter.middleTruncate(file.path, 3),
                 style = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
                 color = BiuZText,
                 maxLines = 1,
@@ -822,6 +1100,23 @@ private fun DiffFileCard(
                 style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
                 color = BiuZDel,
             )
+            if (onOpenSingleFile != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .sizeIn(minWidth = 44.dp, minHeight = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable(onClick = onOpenSingleFile)
+                        .testTag("08-act-fullscreen-${file.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInFull,
+                        contentDescription = stringResource(R.string.files_single_review),
+                        tint = BiuZText2,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
             if (onMention != null) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -973,7 +1268,16 @@ fun DiffLineList(lines: List<DiffLine>, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .background(BiuZBgCode)
-            .then(if (preview.wrapLongLines) Modifier else Modifier.horizontalScroll(rememberScrollState())),
+            .then(
+                if (preview.wrapLongLines) {
+                    Modifier
+                } else {
+                    // U-09：横滚容器左右预留 16dp（BiuZSpacing.lg）安全内距，避开 Android 左右双边侧滑返回手势
+                    Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = BiuZSpacing.lg)
+                },
+            ),
     ) {
         // 同类行内序号（iOS IndexedDiffLine :596-603 同构：kind 分组计数器）
         val counters = HashMap<DiffLineKind, Int>()
@@ -2118,10 +2422,14 @@ fun FilePreviewScreen(
                             .clip(BiuZRadius.medium)
                             .background(BiuZBgCode)
                             .then(
-                                if (previewSettings.wrapLongLines) Modifier
-                                else Modifier.horizontalScroll(rememberScrollState()),
+                                if (previewSettings.wrapLongLines) {
+                                    Modifier.padding(BiuZSpacing.md)
+                                } else {
+                                    Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = BiuZSpacing.lg, vertical = BiuZSpacing.md)
+                                },
                             )
-                            .padding(BiuZSpacing.md)
                             .testTag("09-source"),
                     ) {
                         val sourceSp = cn.biuz.android.app.ui.theme.CodePreviewScale.fixedSp(previewSettings.fontSizePx)

@@ -80,6 +80,22 @@ function baseName(path) {
   return parts.length ? parts[parts.length - 1] : String(path || '');
 }
 
+/** P-11 弱化父目录（区分多个同名 index.ts）。 */
+function parentDirLabel(path) {
+  const parts = String(path || '').split('/').filter(Boolean);
+  if (parts.length <= 1) return '';
+  if (parts.length === 2) return parts[0];
+  return parts[0] + '/…/' + parts[parts.length - 2];
+}
+
+/** V-11 路径中间省略（保留首段 + 末两段，杜绝尾部盲截吞掉文件名）。 */
+function middleTruncatePath(path, maxSegments) {
+  const limit = maxSegments || 3;
+  const parts = String(path || '').split('/').filter(Boolean);
+  if (parts.length <= limit) return parts.join('/');
+  return parts[0] + '/…/' + parts.slice(-2).join('/');
+}
+
 module.exports = {
   SEGMENTS: SEGMENTS,
   normalizeFile: normalizeFile,
@@ -87,4 +103,6 @@ module.exports = {
   groupBySegment: groupBySegment,
   totals: totals,
   baseName: baseName,
+  parentDirLabel: parentDirLabel,
+  middleTruncatePath: middleTruncatePath,
 };

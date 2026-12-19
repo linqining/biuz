@@ -622,7 +622,7 @@ private fun ExpandedCards(
                 CircularProgressIndicator(
                     modifier = Modifier.size(13.dp),
                     strokeWidth = 2.dp,
-                    color = BiuZSeal,
+                    color = BiuZText3,
                 )
                 Text(
                     text = stringResource(
@@ -635,18 +635,22 @@ private fun ExpandedCards(
         }
         holder.interactions.forEach { interaction ->
             androidx.compose.runtime.key(interaction.id) {
-                // 决议卡 + 落印停驻（ChatScreen 常驻交互卡区同构：hold 在场时卡面落印
-                // 「照办/不准」，停驻期满 holder 摘除；失败不落印 U-5）
+                val hold = holder.stampHolds[interaction.id]
+                // V-09 & V-12：待批收件箱内嵌去二重外框（embedded=true）、拒绝态标题划除、右侧落款印区（CenterEnd）
                 Box(modifier = Modifier.fillMaxWidth()) {
                     InteractionCard(
                         interaction = interaction,
                         actions = actions,
                         modifier = Modifier.heightIn(max = 320.dp),
+                        embedded = true,
+                        isRejected = hold?.approved == false,
                     )
-                    holder.stampHolds[interaction.id]?.let { hold ->
+                    hold?.let {
                         SealStamp(
-                            approved = hold.approved,
-                            modifier = Modifier.align(Alignment.Center),
+                            approved = it.approved,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = BiuZSpacing.md),
                         )
                     }
                 }

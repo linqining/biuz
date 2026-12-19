@@ -124,15 +124,14 @@
   word-break: break-all;
 }
 
-/* 工具卡 / 思考块 */
+/* V-07 工具卡与思考块：连续折叠态采用左侧 4rpx 墨竖线引出，消除四边盒框过度切割 */
 .msg__tool {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 16rpx 20rpx;
-  border-radius: var(--radius-sm);
-  background-color: var(--color-card);
-  border: 2rpx solid var(--color-border);
+  padding: 10rpx 20rpx;
+  border-left: 4rpx solid var(--color-border-strong);
+  background-color: transparent;
 }
 .msg__tool-name { flex: 1; font-size: var(--font-sm); color: var(--color-foreground); }
 .msg__tool-status { font-size: var(--font-xs); color: var(--color-muted); }
@@ -150,11 +149,24 @@
 .msg__actions {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   padding-top: 4rpx;
 }
-.msg__action { font-size: var(--font-xs); color: var(--color-muted); }
-.msg__time { font-size: var(--font-xs); color: var(--color-muted-2); }
+.msg__action {
+  min-height: 60rpx;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  display: flex;
+  align-items: center;
+  font-size: var(--font-xs);
+  color: var(--color-muted);
+}
+.msg__action--active {
+  color: var(--color-seal);
+  background-color: var(--color-seal-dim);
+  font-weight: 700;
+}
+.msg__time { font-size: var(--font-xs); color: var(--color-muted-2); margin-left: 8rpx; }
 
 /* composer：web 圆角输入区 + 工具行 */
 .composer {
@@ -185,14 +197,45 @@
 .composer__tool { font-size: var(--font-lg); color: var(--color-muted); }
 .composer__spacer { flex: 1; }
 .composer__send {
-  width: 60rpx;
-  height: 60rpx;
+  width: 64rpx;
+  height: 64rpx;
   border-radius: 50%;
   background-color: var(--color-accent);
   color: var(--color-on-accent);
   font-size: var(--font-lg);
   text-align: center;
-  line-height: 60rpx;
+  line-height: 64rpx;
+}
+.composer__send--seal {
+  background-color: var(--color-seal);
+  color: var(--color-on-seal);
+}
+
+/* P-12 快捷朱批短语胶囊 */
+.quick-phrases {
+  white-space: nowrap;
+  margin-bottom: 12rpx;
+}
+.quick-phrases--composer {
+  margin-bottom: 10rpx;
+}
+.quick-phrases__row {
+  display: inline-flex;
+  gap: 12rpx;
+}
+.quick-phrase {
+  min-height: 56rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid var(--color-border);
+  background-color: var(--color-card);
+  display: inline-flex;
+  align-items: center;
+  font-size: 22rpx;
+  color: var(--color-muted);
+}
+.quick-phrase:active {
+  background-color: var(--color-press);
 }
 
 /* Markdown 行内标记 / 列表 / 表格 / 代码块语言标签（与 iOS TinyMarkdown、Android MarkdownText 同口径） */
@@ -231,12 +274,22 @@
   border-radius: var(--radius-md);
   padding: 20rpx 22rpx;
   margin-bottom: 16rpx;
+  transition: opacity 180ms ease-in, transform 180ms ease-in;
+}
+.card--folding {
+  opacity: 0;
+  transform: scale(0.96);
 }
 .card__head { margin-bottom: 10rpx; }
 .card__title {
-  font-size: var(--font-base);
+  font-family: var(--font-serif);
+  font-size: var(--font-lg);
   font-weight: 600;
   color: var(--color-foreground);
+}
+.card__title--rejected {
+  text-decoration: line-through;
+  color: var(--color-muted);
 }
 .card__cmd {
   background: var(--color-code);
@@ -345,21 +398,22 @@
   color: var(--color-destructive);
 }
 
-/* ---- 朱批盖章（motion-spec：460ms 三段 + 外溢圈 520ms/180ms；落印恒 −2.5°） ---- */
+/* ---- V-09 + V-12 朱批篆印：右侧落款印区（right: 28rpx）+ 圆角双边古典印框替代八角斜切 ---- */
 .stamp {
   position: absolute;
-  right: 16rpx;
-  top: 50%;
-  margin-top: -66rpx;
-  width: 132rpx;
-  height: 132rpx;
+  right: 28rpx;
+  bottom: 24rpx;
+  width: 124rpx;
+  height: 124rpx;
   pointer-events: none;
 }
 .stamp__face {
-  width: 132rpx;
-  height: 132rpx;
-  /* 印面含右下残边（brand/seal 母版 polygon 近似：圆角直折，残边是签名不得修复） */
-  clip-path: polygon(14% 0%, 86% 0%, 100% 14%, 100% 84%, 91% 86%, 94% 94%, 85% 96%, 82% 100%, 14% 100%, 0% 86%, 0% 14%);
+  box-sizing: border-box;
+  width: 124rpx;
+  height: 124rpx;
+  border-radius: 18rpx;
+  border: 5rpx solid var(--color-seal);
+  box-shadow: inset 0 0 0 4rpx var(--color-on-seal);
   background: var(--color-seal);
   display: flex;
   flex-direction: column;
@@ -367,12 +421,16 @@
   justify-content: center;
   animation: stamp-in 460ms cubic-bezier(0.22, 0.68, 0.32, 1) both;
 }
-.stamp--mo .stamp__face { background: var(--color-foreground); }
+.stamp--mo .stamp__face {
+  border-color: var(--color-foreground);
+  box-shadow: inset 0 0 0 4rpx var(--color-background);
+  background: var(--color-foreground);
+}
 .stamp__ch {
   font-size: 34rpx;
   font-weight: 900;
   color: var(--color-on-seal);
-  font-family: "Songti SC", serif;
+  font-family: var(--font-serif);
   line-height: 1.15;
 }
 .stamp--mo .stamp__ch { color: var(--color-background); }

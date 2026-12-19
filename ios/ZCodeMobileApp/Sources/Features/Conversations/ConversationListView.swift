@@ -258,6 +258,9 @@ struct ConversationListView: View {
     @State private var groupHint: String?
     @State private var groupHintIsError = false
     @State private var groupHintClear: Task<Void, Never>?
+    /// U-12：归档零确认即时生效 + 4s「已归档 · 撤销」浮动提示条
+    @State private var archivedUndoTarget: Conversation?
+    @State private var archivedUndoClear: Task<Void, Never>?
 
     /// 来源过滤后为空（仅非「全部」档可能；给可行动提示而非静默空白）
     private var isSourceFilteredEmpty: Bool {
@@ -689,6 +692,7 @@ struct ConversationListView: View {
             showDevicesSheet = true
         } label: {
             HStack(spacing: 5) {
+                HeartbeatOnlineDot(isOnline: session.isConnected)
                 Image(systemName: "laptopcomputer")
                     .font(.system(size: 13))
                     .foregroundColor(T.text2)
@@ -755,6 +759,41 @@ struct ConversationListView: View {
                 sourceChips
                     .padding(.horizontal, T.sp4)
                     .padding(.top, T.sp1)
+            }
+            if let archivedTarget = archivedUndoTarget {
+                HStack(spacing: T.sp2) {
+                    Image(systemName: "archivebox.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(T.text2)
+                    Text(String(localized: "已归档「\(archivedTarget.displayTitle)」"))
+                        .font(T.font(12, .medium))
+                        .foregroundColor(T.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button {
+                        let target = archivedTarget
+                        archivedUndoClear?.cancel()
+                        archivedUndoTarget = nil
+                        archiveAction(target, archived: false)
+                    } label: {
+                        Text("撤销")
+                            .font(T.font(12, .semibold))
+                            .foregroundColor(T.seal)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("04-archive-undo-btn")
+                }
+                .padding(.horizontal, T.sp3)
+                .frame(minHeight: 40)
+                .background(T.bgElevated)
+                .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.borderStrong, lineWidth: 1))
+                .padding(.horizontal, T.sp4)
+                .padding(.top, T.sp1)
+                .accessibilityIdentifier("04-archive-undo-toast")
             }
             if let groupHint {
                 // G-017 移入分组结果行（成功灰/失败红，3s 自动清除）
@@ -890,10 +929,10 @@ struct ConversationListView: View {
                             HStack(spacing: T.sp2) {
                                 Image(systemName: "plus.circle")
                                     .font(.system(size: 13))
-                                    .foregroundColor(T.seal)
+                                    .foregroundColor(T.text2)
                                 Text(String(localized: "新建分组"))
                                     .font(T.font(13, .medium))
-                                    .foregroundColor(T.seal)
+                                    .foregroundColor(T.text)
                                 Spacer()
                             }
                             .frame(minHeight: 44)
@@ -1664,37 +1703,72 @@ struct ConversationListView: View {
             }
             if archived {
                 conversations.removeAll { $0.id == conversation.id }
+                archivedUndoClear?.cancel()
+                withAnimation(.easeOut(duration: 0.18)) {
+                    archivedUndoTarget = conversation
+                }
+                archivedUndoClear = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeIn(duration: 0.18)) {
+                        if archivedUndoTarget?.id == conversation.id {
+                            archivedUndoTarget = nil
+                        }
+                    }
+                }
             }
         }
     }
 
-    /// 已归档行：滑块「取消归档」（unarchiveTask）+ 回到主列表
+    /// U-12 已归档行：单击只读打开会话查阅历史；右侧独立「恢复」按钮 + 左滑取消归档（防误恢复）
     private func archivedRow(_ conversation: Conversation) -> some View {
-        Button {
-            archiveAction(conversation, archived: false)
-            archivedConversations.removeAll { $0.id == conversation.id }
-        } label: {
-            HStack(spacing: T.sp2) {
-                Image(systemName: "archivebox")
-                    .font(.system(size: 14))
-                    .foregroundColor(T.text3)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(conversation.displayTitle)
-                        .font(T.font(14, .semibold))
-                        .foregroundColor(T.text2)
-                        .lineLimit(1)
-                    Text("点击取消归档并恢复到列表")
-                        .font(T.font(11))
+        HStack(spacing: T.sp2) {
+            Button {
+                router.openChat(conversationID: conversation.id)
+            } label: {
+                HStack(spacing: T.sp2) {
+                    Image(systemName: "archivebox")
+                        .font(.system(size: 14))
                         .foregroundColor(T.text3)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(conversation.displayTitle)
+                            .font(T.font(14, .semibold))
+                            .foregroundColor(T.text2)
+                            .lineLimit(1)
+                        Text("点击查看历史记录")
+                            .font(T.font(11))
+                            .foregroundColor(T.text3)
+                    }
+                    Spacer(minLength: 4)
                 }
-                Spacer()
+                .contentShape(Rectangle())
             }
-            .padding(12)
-            .background(T.bgCard.opacity(0.6))
-            .clipShape(RoundedRectangle(cornerRadius: T.rM))
+            .buttonStyle(.plain)
+
+            Button {
+                archiveAction(conversation, archived: false)
+                archivedConversations.removeAll { $0.id == conversation.id }
+            } label: {
+                Text("恢复")
+                    .font(T.font(12, .semibold))
+                    .foregroundColor(T.accentText)
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .background(T.bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("04-archact-restore-\(conversation.id)")
         }
-        .buttonStyle(PressableButtonStyle())
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+        .background(T.bgCard.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: T.rM))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
+        .accessibilityElement(children: .contain)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 4, leading: T.sp4, bottom: 4, trailing: T.sp4))
         .listRowSeparator(.hidden)

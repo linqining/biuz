@@ -46,6 +46,8 @@ Page({
     // 审批卡（盖章子轮 2026-11-22）：pendingInteractions 投影 + 落印态（id → true=朱印/false=墨印）
     cards: [],
     stamps: {},
+    foldingIds: {},
+    quickPhrases: ['继续', '先给方案别改代码', '补上单测并验证', '只改当前文件'],
   },
 
   /** 本地已决议遮罩（停驻期满后卡离场；投影回流自然对账）。 */
@@ -491,16 +493,23 @@ Page({
         that.setData({ cards: cards });
         return;
       }
-      // 落印（U-5：印是权威成功专属）+ 停驻 700ms 收卡
+      // 落印（U-5：印是权威成功专属）+ 停驻 520ms 后触发 180ms 折卡退场（V-09 总计 700ms）
       const stamps = Object.assign({}, that.data.stamps);
       stamps[id] = approved;
       that.setData({ stamps: stamps });
-      if (!wx.__reduceMotionStub) wx.vibrateShort({ type: 'medium' });
+      if (!wx.__reduceMotionStub && wx.vibrateShort) wx.vibrateShort({ type: 'medium' });
+      setTimeout(function () {
+        const folding = Object.assign({}, that.data.foldingIds);
+        folding[id] = true;
+        that.setData({ foldingIds: folding });
+      }, 520);
       setTimeout(function () {
         that.resolvedIds[id] = true;
         const rest = Object.assign({}, that.data.stamps);
+        const restFold = Object.assign({}, that.data.foldingIds);
         delete rest[id];
-        that.setData({ stamps: rest });
+        delete restFold[id];
+        that.setData({ stamps: rest, foldingIds: restFold });
         that.renderCards(store.getState());
       }, 700);
     });
@@ -525,6 +534,30 @@ Page({
   },
 
   /** U-02 计划审批修改意见输入（非空时主按钮自动切为「按修改意见重拟」，防静默丢弃）。 */
+  /** P-12 计划审批快捷批语胶囊：一键填入修改意见并自动亮起「按修改意见重拟」。 */
+  onPickPlanPhrase(event) {
+    const id = event.currentTarget.dataset.id;
+    const phrase = event.currentTarget.dataset.phrase || '';
+    if (!id || !phrase) return;
+    const cards = (this.data.cards || []).map(function (c) {
+      if (c.id !== id) return c;
+      const cur = (c.planFeedbackDraft || '').trim();
+      const next = cur ? (cur + '；' + phrase) : phrase;
+      return Object.assign({}, c, { planFeedbackDraft: next, hasPlanFeedback: true });
+    });
+    this.setData({ cards: cards });
+  },
+
+  /** P-12 聊天输入栏快捷批语胶囊：一键追加进草稿并持久化。 */
+  onPickComposerPhrase(event) {
+    const phrase = event.currentTarget.dataset.phrase || '';
+    if (!phrase) return;
+    const cur = (this.data.draft || '').trim();
+    const next = cur ? (cur + ' ' + phrase) : phrase;
+    this.setData({ draft: next });
+    this.persistDraft(this.data.sessionId, next);
+  },
+
   onPlanFeedbackInput(event) {
     const id = event.currentTarget.dataset.id;
     const text = event.detail.value || '';

@@ -1075,4 +1075,37 @@
     <string name="saved_workflows_launched_fmt">已启动工作流「%1$s」</string>
     <string name="saved_workflows_scope_global">全局</string>
     <string name="saved_workflows_scope_project">项目</string>
+    <!-- ============ Phase 2 品牌灵魂与移动超能力 ============ -->
+    <string name="code_wrap_on">自动换行 开</string>
+    <string name="code_wrap_off">自动换行 关</string>
+    <string name="wake_pending_approvals_banner">有 %1$d 项待朱批 · 立即处理 →</string>
+    <string name="notif_channel_running_name">任务执行状态</string>
+    <string name="notif_channel_running_desc">桌面端任务后台执行期间展示静默进度状态</string>
+    <string name="notif_running_single_title">正在执行：%1$s</string>
+    <string name="notif_running_multi_title">%1$d 个任务正在桌面端执行</string>
+    <string name="notif_running_with_pending_body">其中有 %1$d 项待朱批，点击立即处理</string>
+    <string name="notif_running_clean_body">点击随时查看实时输出与变更</string>
+    <string name="quick_seal_phrase_continue">继续</string>
+    <string name="quick_seal_phrase_plan_only">先给方案别改代码</string>
+    <string name="quick_seal_phrase_add_tests">补上单测并验证</string>
+    <string name="quick_seal_phrase_current_file">只改当前文件</string>
+    <string name="dictation_label">语音听写</string>
+    <string name="dictation_prompt">请口述朱批指令…</string>
+    <string name="dictation_unavailable">当前设备未安装可用的语音识别服务，请改用输入法语音输入</string>
+    <string name="action_undo">撤销</string>
+    <string name="action_restore">恢复</string>
+    <string name="archive_undo_toast_label">已归档当前会话</string>
+    <string name="archive_undo_named_fmt">已归档「%1$s」</string>
+    <string name="sessions_archived_view_hint">点击查看历史记录</string>
+    <string name="files_filter_placeholder">筛选文件名…</string>
+    <string name="files_load_more_20">加载更多（+20）</string>
+    <string name="files_single_review">单文件全屏审阅</string>
+    <string name="files_prev_file">‹ 上一文件</string>
+    <string name="files_next_file">下一文件 ›</string>
+    <string name="files_ask_about_file">针对此文件提意见</string>
+    <string name="files_push_branch_title_fmt">推送分支「%1$s」到远端？</string>
+    <string name="files_push_current_title">推送当前分支到远端？</string>
+    <string name="files_push_detail_with_ahead_fmt">远端：%1$s · 待推送提交：%2$d 个</string>
+    <string name="files_push_detail_remote_fmt">远端：%1$s</string>
+    <string name="cap_start_chat_cta">发起对话 →</string>
 </resources>

@@ -186,6 +186,37 @@ struct SessionNotificationTracker: Equatable {
     mutating func removeSession(_ sessionID: String) {
         states.removeValue(forKey: sessionID)
     }
+
+    /// P-01（客户端离席执行摘要 / 灵动岛 Live Activity 投影）：聚合当前运行中会话数、主会话标题与待朱批总数。
+    static func makeExecutionActivitySnapshot(
+        _ rows: [SessionNotificationRowSnapshot]
+    ) -> SealExecutionActivitySnapshot {
+        var runningTitles: [String] = []
+        var totalPending = 0
+        for row in rows {
+            totalPending += max(0, row.pendingApprovalCount)
+            if classifyPhase(row.phase) == .running {
+                let clean = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                runningTitles.append(clean.isEmpty ? String(localized: "会话") : clean)
+            }
+        }
+        return SealExecutionActivitySnapshot(
+            runningCount: runningTitles.count,
+            primarySessionTitle: runningTitles.first,
+            pendingApprovalCount: totalPending
+        )
+    }
+}
+
+/// P-01：客户端离席执行与待朱批状态投影（供 Live Activity / 锁屏状态与 APNs 令牌就绪层消费，零未取证 RPC）
+struct SealExecutionActivitySnapshot: Equatable, Sendable {
+    var runningCount: Int
+    var primarySessionTitle: String?
+    var pendingApprovalCount: Int
+
+    var isActive: Bool {
+        runningCount > 0 || pendingApprovalCount > 0
+    }
 }
 
 @MainActor
@@ -216,6 +247,18 @@ final class NotificationService: NSObject {
     var notifiedRequestIDs: Set<String> = []
     /// 点击路由（由 App 装配：跳对应任务详情）
     var routeHandler: ((String) -> Void)?
+    /// P-01：最近一次离席执行/待批状态快照与 APNs 令牌（客户端就绪存储，待上游 mobile-event-push 通道开放即透传）
+    private(set) var latestExecutionActivitySnapshot = SealExecutionActivitySnapshot(
+        runningCount: 0, primarySessionTitle: nil, pendingApprovalCount: 0)
+    private(set) var apnsDeviceTokenHex: String?
+
+    func updateExecutionActivitySnapshot(from rows: [SessionNotificationRowSnapshot]) {
+        latestExecutionActivitySnapshot = SessionNotificationTracker.makeExecutionActivitySnapshot(rows)
+    }
+
+    func recordAPNsDeviceToken(_ tokenData: Data) {
+        apnsDeviceTokenHex = tokenData.map { String(format: "%02x", $0) }.joined()
+    }
 
     override private init() {
         super.init()

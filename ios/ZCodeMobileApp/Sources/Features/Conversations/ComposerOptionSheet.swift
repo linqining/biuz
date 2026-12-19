@@ -13,14 +13,13 @@ import SwiftUI
 /// 面板档位（宿主各持 options 装配器，本枚举只承载标题/页脚/触发标签）。
 /// 2026-11-25 批4：模型迁二级选择器 ModelPickerSheet，本枚举不再承载 .model。
 enum ComposerSheetKind: String, Identifiable {
-    case collaboration, delivery, target, thought
+    case collaboration, delivery, thought
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .collaboration: return String(localized: "协作模式")
         case .delivery: return String(localized: "投递模式")
-        case .target: return String(localized: "执行目标")
         case .thought: return String(localized: "思考强度")
         }
     }
@@ -29,8 +28,6 @@ enum ComposerSheetKind: String, Identifiable {
         switch self {
         case .collaboration: return nil
         case .delivery: return String(localized: "引导模式桌面语义以实际执行行为为准")
-        // G-012：如实标注——当前为发送偏好记录，无信封级目标路由
-        case .target: return String(localized: "仅记录发送偏好 · 消息经当前连接的桌面端执行")
         case .thought: return nil
         }
     }

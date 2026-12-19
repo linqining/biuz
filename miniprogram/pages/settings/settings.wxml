@@ -9,13 +9,13 @@
     <view class="group">
       <text class="group__title">{{copy.basicGroup}}</text>
       <view class="row" bind:tap="onChooseLanguage">
-        <text class="row__icon">🌐</text>
+        <text class="row__icon">文</text>
         <text class="row__label">{{copy.language}}</text>
         <text class="row__value">{{languageLabel}}</text>
         <text class="row__chevron">›</text>
       </view>
       <view class="row" bind:tap="onChooseAppearance">
-        <text class="row__icon">🌗</text>
+        <text class="row__icon">◑</text>
         <text class="row__label">{{copy.appearance}}</text>
         <text class="row__value">{{appearanceLabel}}</text>
         <text class="row__chevron">›</text>
@@ -25,7 +25,7 @@
     <view class="group">
       <text class="group__title">{{copy.statsGroup}}</text>
       <view class="row" bind:tap="onOpenUsage">
-        <text class="row__icon">📊</text>
+        <text class="row__icon">≡</text>
         <text class="row__label">{{copy.usage}}</text>
         <text class="row__value">{{connected ? copy.connectedDesktop : copy.needDesktop}}</text>
         <text class="row__chevron">›</text>
@@ -35,25 +35,25 @@
     <view class="group">
       <text class="group__title">{{copy.capabilityGroup}}</text>
       <view class="row" bind:tap="onOpenCapability" data-kind="memory" data-test="12-row-memory">
-        <text class="row__icon">🧠</text>
+        <text class="row__icon">忆</text>
         <text class="row__label">{{copy.memory}}</text>
         <text class="row__value">{{copy.memoryHint}}</text>
         <text class="row__chevron">›</text>
       </view>
       <view class="row" bind:tap="onOpenCapability" data-kind="skills" data-test="12-row-skills">
-        <text class="row__icon">✨</text>
+        <text class="row__icon">技</text>
         <text class="row__label">{{copy.skills}}</text>
         <text class="row__value">{{copy.skillsHint}}</text>
         <text class="row__chevron">›</text>
       </view>
       <view class="row" bind:tap="onOpenCapability" data-kind="mcp" data-test="12-row-mcp">
-        <text class="row__icon">🖧</text>
+        <text class="row__icon">联</text>
         <text class="row__label">{{copy.mcp}}</text>
         <text class="row__value">{{copy.mcpHint}}</text>
         <text class="row__chevron">›</text>
       </view>
       <view class="row" bind:tap="onOpenCapability" data-kind="plugins" data-test="12-row-plugins">
-        <text class="row__icon">🧩</text>
+        <text class="row__icon">件</text>
         <text class="row__label">{{copy.plugins}}</text>
         <text class="row__value">{{copy.pluginsHint}}</text>
         <text class="row__chevron">›</text>

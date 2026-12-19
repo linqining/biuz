@@ -198,7 +198,7 @@ struct ConnectHomeView: View {
             ZCodeBrandMark(size: 76)
             VStack(spacing: 3) {
                 Text("朱批")
-                    .font(T.font(22, .heavy))
+                    .font(T.fontSerif(22, .semibold))
                     .foregroundColor(T.text)
                 Text(String(localized: "连接桌面端 Agent 服务（ZCode 社区版），开始遥控与审批"))
                     .font(T.font(13))
@@ -384,23 +384,24 @@ struct ConnectHomeView: View {
     }()
 }
 
-/// 中性探测点（5.1 解耦规则：在线≠任务状态；未探测=半透明灰）
+/// V-10：在线状态点（可达=5s lub-dub 朱砂双搏心跳点；离线=静态浅灰点；未探测=半透明灰）
 struct ProbeDot: View {
     let reachable: Bool?
 
     var body: some View {
-        Circle()
-            .fill(dotColor)
-            .frame(width: 6, height: 6)
-            .padding(.leading, 5)
-    }
-
-    private var dotColor: Color {
-        switch reachable {
-        case .some(true): return T.accent
-        case .some(false): return T.text3
-        case nil: return T.text3.opacity(0.6)
+        Group {
+            switch reachable {
+            case .some(true):
+                HeartbeatOnlineDot(isOnline: true, size: 6)
+            case .some(false):
+                HeartbeatOnlineDot(isOnline: false, size: 6)
+            case nil:
+                Circle()
+                    .fill(T.text3.opacity(0.6))
+                    .frame(width: 6, height: 6)
+            }
         }
+        .padding(.leading, 5)
     }
 }
 

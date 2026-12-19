@@ -3,6 +3,7 @@ package cn.biuz.android.app.ui.chat
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.BiuZSeal
@@ -76,41 +78,68 @@ fun SealStamp(approved: Boolean, modifier: Modifier = Modifier, size: Dp = 116.d
     val ringColor = if (approved) BiuZSeal else BiuZText
     val chars = if (approved) listOf("照", "办") else listOf("不", "准")
 
-    // 真机反馈 2026-11-26「点击批准动效没出来」根修：印面**恒以终态实色渲染**
-    // （alpha 0.94 常量，不参与动画）——此前 alpha 0 起步，动画帧若停滞（用户设备
-    // 实证：淡圈冻结在初始值、印面恒不可见）即只剩圆圈。落印感 = scale/rotation
-    // 过冲（动画增强；冻结时退化为「实印已落」静态章，最坏情形均可见）+ 印泥外溢
-    // 圈（纯 flourish，初始不画）。alpha 0→0.94 的淡入随本次裁决让位给可见性。
+    // V-09：单条连续 460ms keyframes 落印物理曲线（消除三段串行 animateTo 在 0.96x / 1.04x 的二次停顿）
+    // + 前 160ms alpha 0 -> BiuZAlpha.stampFace 淡入 + 250ms 触纸帧触发重触觉。
     val scaleAnim = remember { Animatable(1f) }
     val rotationAnim = remember { Animatable(-2.5f) }
-    val faceAlpha = 0.94f
+    val faceAlphaAnim = remember { Animatable(if (reduceMotion) BiuZAlpha.stampFace else 0f) }
     val ringScaleAnim = remember { Animatable(0f) }
     val ringAlphaAnim = remember { Animatable(0f) }
     val easing = remember { CubicBezierEasing(0.22f, 0.68f, 0.32f, 1f) }
     val ringOut = remember { CubicBezierEasing(0f, 0f, 0.58f, 1f) }
 
-    // 触觉：落印即触发（motion-spec「触觉沿用既有 success/error 通知触觉，落印即触发」）。
-    // Android 无 success/error 语义，取 LongPress（唯一跨版本可用的「重动作」反馈）；
-    // 减弱动态下也保留——触觉不是动画，是「落印发生了」的确认。
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(Unit) {
-        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-        if (reduceMotion) return@LaunchedEffect
-        suspend fun seg(a: Animatable<Float, *>, to: Float, ms: Int) =
-            a.animateTo(to, tween(ms, easing = easing))
-        // 落印起点（snapTo 先行：动画最坏冻结情形 = 停在过冲起点/终点，均可见）
+        if (reduceMotion) {
+            faceAlphaAnim.snapTo(BiuZAlpha.stampFace)
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            return@LaunchedEffect
+        }
         scaleAnim.snapTo(1.6f)
         rotationAnim.snapTo(-10f)
+        faceAlphaAnim.snapTo(0f)
         ringScaleAnim.snapTo(0.9f)
-        ringAlphaAnim.snapTo(0.7f)
+        ringAlphaAnim.snapTo(0f)
         coroutineScope {
-            launch { seg(scaleAnim, 0.96f, 253); seg(scaleAnim, 1.04f, 100); seg(scaleAnim, 1f, 107) }
-            launch { seg(rotationAnim, -2f, 253); seg(rotationAnim, -3.2f, 100); seg(rotationAnim, -2.5f, 107) }
-        }
-        delay(180) // 印泥外溢：延迟 180ms
-        coroutineScope {
-            launch { ringScaleAnim.animateTo(1.45f, tween(520, easing = ringOut)) }
-            launch { ringAlphaAnim.animateTo(0f, tween(520, easing = ringOut)) }
+            launch {
+                faceAlphaAnim.animateTo(BiuZAlpha.stampFace, tween(160, easing = easing))
+            }
+            launch {
+                scaleAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = keyframes {
+                        durationMillis = 460
+                        1.6f at 0 using easing
+                        0.96f at 250 using easing
+                        1.04f at 355 using easing
+                        1.0f at 460
+                    },
+                )
+            }
+            launch {
+                rotationAnim.animateTo(
+                    targetValue = -2.5f,
+                    animationSpec = keyframes {
+                        durationMillis = 460
+                        (-10f) at 0 using easing
+                        (-2f) at 250 using easing
+                        (-3.2f) at 355 using easing
+                        (-2.5f) at 460
+                    },
+                )
+            }
+            launch {
+                delay(250)
+                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            }
+            launch {
+                delay(180)
+                ringAlphaAnim.snapTo(BiuZAlpha.dense)
+                coroutineScope {
+                    launch { ringScaleAnim.animateTo(1.45f, tween(520, easing = ringOut)) }
+                    launch { ringAlphaAnim.animateTo(0f, tween(520, easing = ringOut)) }
+                }
+            }
         }
     }
 
@@ -129,7 +158,7 @@ fun SealStamp(approved: Boolean, modifier: Modifier = Modifier, size: Dp = 116.d
                 scaleX = scaleAnim.value
                 scaleY = scaleAnim.value
                 rotationZ = rotationAnim.value
-                alpha = faceAlpha
+                alpha = faceAlphaAnim.value
             }
         ) {
             Canvas(Modifier.size(100.dp)) {

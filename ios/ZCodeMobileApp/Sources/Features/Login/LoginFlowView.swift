@@ -382,9 +382,9 @@ struct LoginHomeView: View {
             ZCodeBrandMark(size: 84)
             VStack(spacing: 4) {
                 Text("朱批")
-                    .font(T.font(22, .heavy))
+                    .font(T.fontSerif(22, .semibold))
                     .tracking(2)
-                    .foregroundColor(T.seal)
+                    .foregroundColor(T.text)
                     .accessibilityIdentifier("o1-brand-name")
                 Text(String(localized: "请选择与电脑端相同的登录平台，并使用同一账号。"))
                     .font(T.font(13))

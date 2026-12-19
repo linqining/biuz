@@ -6,5 +6,5 @@
   padding: var(--space-6);
   gap: var(--space-2);
 }
-.empty__title { font-size: var(--font-base); color: var(--color-foreground); }
+.empty__title { font-family: var(--font-serif); font-size: var(--font-lg); font-weight: 600; color: var(--color-foreground); }
 .empty__hint { font-size: var(--font-sm); color: var(--color-muted); text-align: center; }

@@ -218,7 +218,8 @@ fun DesktopSettingsScreen(
                                     entry = entry,
                                     busy = busyKey == entry.key,
                                     onToggle = { newValue ->
-                                        pendingChange = PendingChange(entry.key, JSONValue.Bool(newValue))
+                                        // U-12：可逆布尔开关直改直生效 + 行内提示，无需二次确认弹窗
+                                        dispatch(PendingChange(entry.key, JSONValue.Bool(newValue)))
                                     },
                                     onEdit = {
                                         editText = editSeed(entry.value)
@@ -261,7 +262,8 @@ fun DesktopSettingsScreen(
                                     .clickable {
                                         editing = null
                                         if (choiceValue != entry.value) {
-                                            pendingChange = PendingChange(entry.key, choiceValue)
+                                            // U-12：可逆枚举单步选中即生效，废除双层弹窗
+                                            dispatch(PendingChange(entry.key, choiceValue))
                                         }
                                     }
                                     .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.sm)

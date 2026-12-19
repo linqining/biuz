@@ -33,6 +33,7 @@ data class CapabilityRow(
     val mcpServerName: String? = null,
     val mcpTrustDigest: String? = null,
     val mcpTrusted: Boolean? = null,
+    val detailBody: String? = null,
 )
 
 /** 读面失败分类：未连接与读失败要分开叙事（U-7：未连接是引导，不是失败）。 */
@@ -125,14 +126,26 @@ private suspend fun AppSession.readMemories(): List<CapabilityRow> {
         val updated = d["updatedAt"]?.longValue?.let { ms ->
             SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(ms))
         }
+        val fileNames = d["files"]?.arrayValue.orEmpty().mapNotNull { entry ->
+            entry.stringValue
+                ?: entry.objectValue?.get("path")?.stringValue
+                ?: entry.objectValue?.get("name")?.stringValue
+        }
+        val summaryLine = if (updated != null) {
+            "$fileCount 个记忆文件 · 更新于 $updated"
+        } else {
+            "$fileCount 个记忆文件"
+        }
+        val fullDetail = if (fileNames.isEmpty()) {
+            summaryLine
+        } else {
+            summaryLine + "\n\n" + fileNames.joinToString("\n") { "• $it" }
+        }
         CapabilityRow(
             id = label,
             title = label,
-            subtitle = if (updated != null) {
-                "$fileCount 个记忆文件 · 更新于 $updated"
-            } else {
-                "$fileCount 个记忆文件"
-            },
+            subtitle = summaryLine,
+            detailBody = fullDetail,
         )
     }
 }
@@ -152,13 +165,16 @@ private suspend fun AppSession.readSkills(workspace: ServerWorkspaceInfo?): List
     return items.mapNotNull { item ->
         val d = item.objectValue ?: return@mapNotNull null
         val name = d["name"]?.stringValue ?: d["title"]?.stringValue ?: return@mapNotNull null
+        val desc = d["description"]?.stringValue
+            ?: d["summary"]?.stringValue
+            ?: "技能目录条目"
+        val pathNote = d["path"]?.stringValue?.takeIf { it.isNotEmpty() }?.let { "\n\n$it" }.orEmpty()
         CapabilityRow(
             id = name,
             title = name,
-            subtitle = d["description"]?.stringValue
-                ?: d["summary"]?.stringValue
-                ?: "技能目录条目",
+            subtitle = desc,
             badge = d["enabled"]?.boolValue?.let { if (it) "已启用" else "已停用" },
+            detailBody = desc + pathNote,
         )
     }
 }
@@ -179,18 +195,24 @@ private suspend fun AppSession.readMcp(workspace: ServerWorkspaceInfo?): List<Ca
             val trustObj = d?.get("workspaceTrust")?.objectValue ?: d?.get("trust")?.objectValue
             val digest = trustObj?.get("declarationDigest")?.stringValue?.takeIf { it.isNotEmpty() }
             val trusted = trustObj?.get("trusted")?.boolValue
+            val baseSub = listOfNotNull(
+                d?.get("transport")?.stringValue,
+                d?.get("toolCount")?.intValue?.let { "$it 个工具" },
+                if (digest != null) (if (trusted == true) "已信任" else "待信任审核") else null,
+            ).joinToString(" · ").ifEmpty { "MCP 服务器" }
+            val errNote = (d?.get("error")?.stringValue ?: d?.get("lastError")?.stringValue)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "\nError: $it" }
+                .orEmpty()
             CapabilityRow(
                 id = rawId,
                 title = displayMcpName(rawId),
-                subtitle = listOfNotNull(
-                    d?.get("transport")?.stringValue,
-                    d?.get("toolCount")?.intValue?.let { "$it 个工具" },
-                    if (digest != null) (if (trusted == true) "已信任" else "待信任审核") else null,
-                ).joinToString(" · ").ifEmpty { "MCP 服务器" },
+                subtitle = baseSub,
                 badge = mcpStatusLabel(d?.get("status")?.stringValue),
                 mcpServerName = d?.get("serverName")?.stringValue ?: rawId,
                 mcpTrustDigest = digest,
                 mcpTrusted = trusted,
+                detailBody = "ID: $rawId\n$baseSub$errNote",
             )
         }
     }

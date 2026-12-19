@@ -27,13 +27,11 @@ private fun schemeFor(p: BiuZPalette, dark: Boolean) = if (dark) {
         onSecondary = p.bg,
         secondaryContainer = p.border,
         onSecondaryContainer = p.text,
-        // tertiary 曾映射 violet(#7C92FF/#2A2140)——品牌只有朱磦/墨/纸/钤灰，
-        // 紫色是 BiuZ 时代残留（2026-11-24 审查报告 P0-②）。改映射到朱磦系：
-        // 与主印同色，任何 Material 组件取 tertiary 都不会漏紫。
-        tertiary = p.sealPress,
-        onTertiary = p.onSeal,
-        tertiaryContainer = p.sealDim,
-        onTertiaryContainer = p.seal,
+        // V-06「一屏一印」：Material tertiary 映射墨/纸次级中性色，避免内置组件误刷朱砂红，同时杜绝旧紫色残留
+        tertiary = p.text2,
+        onTertiary = p.bg,
+        tertiaryContainer = p.bgInput,
+        onTertiaryContainer = p.text,
         background = p.bg,
         onBackground = p.text,
         surface = p.bgCard,
@@ -70,11 +68,11 @@ private fun schemeFor(p: BiuZPalette, dark: Boolean) = if (dark) {
         onSecondary = p.bg,
         secondaryContainer = p.border,
         onSecondaryContainer = p.text,
-        // 见深档同注：tertiary 由 violet 改映射朱磦系（#EDE4FF 浅紫容器一并去掉）
-        tertiary = p.seal,
-        onTertiary = p.onSeal,
-        tertiaryContainer = p.sealDim,
-        onTertiaryContainer = p.seal,
+        // V-06「一屏一印」：Material tertiary 映射墨/纸次级中性色，避免内置组件误刷朱砂红
+        tertiary = p.text2,
+        onTertiary = p.bg,
+        tertiaryContainer = p.bgInput,
+        onTertiaryContainer = p.text,
         background = p.bg,
         onBackground = p.text,
         surface = p.bgCard,
@@ -105,11 +103,16 @@ fun BiuZTheme(
     darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    // 组合前写入调色板快照：子组件本轮组合即读到新档（切换外观 → 重组即换肤）
-    BiuZColors.current = if (darkTheme) BiuZDarkPalette else BiuZLightPalette
-    MaterialTheme(
-        colorScheme = schemeFor(BiuZColors.current, darkTheme),
-        typography = BiuZTypography,
-        content = content,
-    )
+    // V-12：响应式 mutableStateOf + LocalBiuZPalette，深浅档切换立即触发全树重组
+    val palette = if (darkTheme) BiuZDarkPalette else BiuZLightPalette
+    BiuZColors.current = palette
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalBiuZPalette provides palette,
+    ) {
+        MaterialTheme(
+            colorScheme = schemeFor(palette, darkTheme),
+            typography = BiuZTypography,
+            content = content,
+        )
+    }
 }

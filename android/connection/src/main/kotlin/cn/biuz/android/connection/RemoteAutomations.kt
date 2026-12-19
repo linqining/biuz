@@ -33,12 +33,13 @@ data class AutomationRecord(
     val scheduleText: String get() = cronExpr ?: "--"
 }
 
-/** 一次运行记录（status ∈ success|failed|running…；未知词原样透传）。 */
+/** 一次运行记录（status ∈ success|failed|running…；未知词原样透传；携带 sessionId 时支持点击直跳产出会话）。 */
 data class AutomationRunRecord(
     val id: String,
     val startedAtMs: Long?,
     val status: String,
     val summary: String?,
+    val sessionId: String? = null,
 )
 
 /** 读面失败分类：未连接是引导不是失败（U-7），与读失败分开叙事。 */
@@ -106,11 +107,17 @@ fun parseAutomationRuns(json: JSONValue?): List<AutomationRunRecord> {
     val items = json?.get("runs")?.arrayValue ?: json?.arrayValue ?: emptyList()
     return items.mapIndexedNotNull { index, item ->
         val d = item.objectValue ?: return@mapIndexedNotNull null
+        val resolvedSessionId = (
+            d["sessionId"]?.stringValue
+                ?: d["taskId"]?.stringValue
+                ?: d["conversationId"]?.stringValue
+            )?.takeIf { it.isNotBlank() }
         AutomationRunRecord(
             id = d["runId"]?.stringValue ?: "run-$index",
             startedAtMs = epochMillis(d["startedAt"]),
             status = d["status"]?.stringValue ?: "unknown",
             summary = d["summary"]?.stringValue ?: d["lastError"]?.stringValue,
+            sessionId = resolvedSessionId,
         )
     }
 }

@@ -503,13 +503,24 @@ fun SessionsScreen(
             if (ConversationListCache.epoch == surface.epoch) ConversationListCache.collapsedProjects else emptySet(),
         )
     }
+    var archivedUndoTarget by remember(surface.epoch) { mutableStateOf<Conversation?>(null) }
+    LaunchedEffect(archivedUndoTarget?.id) {
+        if (archivedUndoTarget != null) {
+            kotlinx.coroutines.delay(4_000)
+            archivedUndoTarget = null
+        }
+    }
     val onArchiveRow: (Conversation) -> Unit = { conversation ->
         scope.launch {
             rowActionError = null
             // setArchived 失败不抛（store 设计：回滚 + lastArchiveFailureText 契约）
             runCatching { surface.conversation.setArchived(true, conversation.id) }
             val failure = surface.conversation.lastArchiveFailureText()
-            if (failure.isNotEmpty()) rowActionError = failure
+            if (failure.isNotEmpty()) {
+                rowActionError = failure
+            } else {
+                archivedUndoTarget = conversation
+            }
             conversations = runCatching {
                 surface.conversation.conversations()
             }.getOrDefault(conversations)
@@ -628,6 +639,7 @@ fun SessionsScreen(
             deleteAllResult = deleteAllResult,
             query = searchQuery,
             onToggle = { toggleArchived() },
+            onOpen = { conv -> onOpenChat(conv.id) },
             onUnarchive = onUnarchiveRow,
             onDeleteAllRequest = { deleteAllOpen = true },
         )
@@ -680,6 +692,8 @@ fun SessionsScreen(
                         .testTag("04-device-row"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    HeartbeatOnlineDot(isOnline = mode is AppSession.Mode.Connected)
+                    Spacer(Modifier.size(BiuZSpacing.xs))
                     Icon(
                         imageVector = Icons.Outlined.LaptopMac,
                         contentDescription = null,
@@ -848,6 +862,47 @@ fun SessionsScreen(
             // 菜单**同区**——查找与组织归一处；原「任务列表」标题为 web 侧栏遗留标签，
             // iOS 2026-11-25 UIUX 审查已撤，Android 随同撤除。待批入口也不再在列表内
             // 成行——iOS 由底栏待批 tab（朱磦角标）承载，Android 同构）
+            archivedUndoTarget?.let { target ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = BiuZSpacing.sm)
+                        .clip(BiuZRadius.medium)
+                        .background(BiuZBgElevated)
+                        .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
+                        .testTag("04-archive-undo-toast"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.archive_undo_named_fmt, target.displayTitle),
+                        fontSize = 12.sp,
+                        color = BiuZText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clickable {
+                                archivedUndoTarget = null
+                                onUnarchiveRow(target)
+                            }
+                            .padding(horizontal = BiuZSpacing.sm)
+                            .testTag("04-archive-undo-btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_undo),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZSeal,
+                        )
+                    }
+                }
+            }
             // P-06：搜索与工作区快捷入口（点击顶部搜索直达全局搜索「会话 + 文件」，并列提供轻量「文件」「更改」直通入口 + 视图菜单）
             Row(
                 modifier = Modifier
@@ -3261,6 +3316,7 @@ private fun ArchivedSection(
     deleteAllResult: String?,
     query: String,
     onToggle: () -> Unit,
+    onOpen: (Conversation) -> Unit,
     onUnarchive: (Conversation) -> Unit,
     onDeleteAllRequest: () -> Unit,
 ) {
@@ -3329,6 +3385,7 @@ private fun ArchivedSection(
                     visibleRows.forEach { conversation ->
                         ArchivedRow(
                             conversation = conversation,
+                            onOpen = { onOpen(conversation) },
                             onUnarchive = { onUnarchive(conversation) },
                         )
                     }
@@ -3379,10 +3436,11 @@ private fun ArchivedSection(
     }
 }
 
-/** 归档行（iOS archivedRow :1227-1256 同构）：整行点按 = 取消归档回列表。 */
+/** U-12 归档行：单击只读打开会话查阅历史；右侧独立「恢复」按钮取消归档（防单击误恢复）。 */
 @Composable
 private fun ArchivedRow(
     conversation: Conversation,
+    onOpen: () -> Unit,
     onUnarchive: () -> Unit,
 ) {
     Row(
@@ -3391,8 +3449,9 @@ private fun ArchivedRow(
             .padding(vertical = BiuZSpacing.xxs)
             .clip(BiuZRadius.medium)
             .background(BiuZBgCard.copy(alpha = BiuZAlpha.dense))
-            .clickable(onClick = onUnarchive)
-            .padding(BiuZSpacing.md)
+            .border(1.dp, BiuZBorder, BiuZRadius.medium)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
             .testTag("04-archivedrow-${conversation.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3413,9 +3472,28 @@ private fun ArchivedRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = stringResource(R.string.sessions_archived_unarchive_hint),
+                text = stringResource(R.string.sessions_archived_view_hint),
                 fontSize = 11.sp,
                 color = BiuZText3,
+            )
+        }
+        Spacer(Modifier.size(BiuZSpacing.sm))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 36.dp)
+                .clip(BiuZRadius.small)
+                .background(BiuZBgInput)
+                .border(1.dp, BiuZBorder, BiuZRadius.small)
+                .clickable(onClick = onUnarchive)
+                .padding(horizontal = BiuZSpacing.sm)
+                .testTag("04-archact-restore-${conversation.id}"),
+        ) {
+            Text(
+                text = stringResource(R.string.action_restore),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZAccent,
             )
         }
     }

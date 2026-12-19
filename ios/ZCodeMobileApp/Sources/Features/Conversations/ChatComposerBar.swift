@@ -1,4 +1,6 @@
+import AVFAudio
 import PhotosUI
+import Speech
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -28,10 +30,8 @@ struct ComposerBar: View {
     @State private var retryingSend = false
     /// U-6：未送达时回填的草稿快照——用户手动编辑（draft 与快照不一致）即清错误行
     @State private var restoredDraftText: String?
-    /// 执行目标偏好（G-012 如实口径）：☁️ 云端沙盒 / 💻 我的 Mac——当前仅记录发送偏好
-    /// 并持久化；sendText 信封无目标路由字段，消息仍经当前连接的会话链路下发
-    /// （客户端发命令、桌面代执行边界不变）。UI 已按验收 B 以「偏好」如实标注。
-    @State private var executionTarget = DeviceOption.cloudSandbox
+    /// P-12：原生本地语音听写控制器（SFSpeechRecognizer + AVAudioEngine，无需远端语音 RPC）
+    @State private var dictation = SpeechDictationController()
     /// 触发面板 @ 文件命中（draft "@" query 防抖 searchFiles；250ms web 同窗）
     @State private var triggerFileHits: [FileNode] = []
 
@@ -184,6 +184,14 @@ struct ComposerBar: View {
                 }
                 .accessibilityIdentifier("05-input-hint")
             }
+            // P-12：主输入框聚焦且草稿为空、无内嵌待批卡时露出单手快捷朱批短语胶囊
+            if inputFocused.wrappedValue,
+               viewModel.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               viewModel.pendingInteractions.isEmpty {
+                QuickSealPhrasesBar(identifierPrefix: "05-composer-phrase") { phrase in
+                    viewModel.draft = phrase
+                }
+            }
             inputRow
         }
         .padding(.horizontal, T.sp4)
@@ -191,9 +199,8 @@ struct ComposerBar: View {
         .padding(.bottom, T.sp2)
         .background(T.tabbarBg)
         .overlay(alignment: .top) { Divider().overlay(T.border) }
-        .task(id: viewModel.conversationID) {
-            // 恢复该会话执行目标（per-conversation → 全局默认 → 云端沙盒）
-            executionTarget = ExecutionTargetStore.target(for: viewModel.conversationID)
+        .onDisappear {
+            dictation.stop()
         }
 
         // U-6：用户手动编辑草稿（与回填快照不一致）即清发送失败行；回填写回本身
@@ -339,51 +346,6 @@ struct ComposerBar: View {
             }
             .ignoresSafeArea()
         }
-    }
-
-    // MARK: 执行目标选择器（Qoder 对照屏 2/3：目标内联常驻、单击弹出设备清单、✓ 标当前）
-
-    private var targetRow: some View {
-        HStack(spacing: T.sp2) {
-            executionTargetMenu
-            Text(String(localized: "偏好"))
-                .font(T.mono(10))
-                .foregroundColor(T.text3)
-                .accessibilityIdentifier("05-target-note")
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("05-target-menu")
-    }
-
-    private var executionTargetMenu: some View {
-        Button {
-            openComposerPanel(.target)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: executionTarget.kind == .cloudSandbox ? "cloud.fill" : "laptopcomputer")
-                    .font(.system(size: 11))
-                Text(executionTarget.name)
-                    .font(T.font(12, .medium))
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-            }
-            .foregroundColor(T.text2)
-            .padding(.horizontal, T.sp2)
-            .frame(minHeight: 44)
-            .background(T.bgInput)
-            .clipShape(Capsule())
-        }
-        // identifier 挂触发按钮本体：E2E 以 05-act-target 定位触发、以行按钮
-        // label 精确匹配候选（test07 openTargetMenu 双依赖）
-        .accessibilityIdentifier("05-act-target")
-    }
-
-    private func selectTarget(_ option: DeviceOption) {
-        executionTarget = option
-        ExecutionTargetStore.setTarget(option, conversationID: viewModel.conversationID)
-        UISelectionFeedbackGenerator().selectionChanged()
     }
 
     // MARK: P1-2 模式行（协作 Plan/Build + 投递 立即/排队/引导）
@@ -534,16 +496,6 @@ struct ComposerBar: View {
                     icon: Self.deliveryIcon(mode),
                     selected: viewModel.deliveryMode == mode)
             }
-        case .target:
-            ExecutionTargetStore.machines().map { option in
-                ComposerOptionItem(
-                    id: option.id,
-                    title: option.name,
-                    detail: "",
-                    icon: option.kind == .cloudSandbox ? "cloud.fill" : "laptopcomputer",
-                    selected: option.id == executionTarget.id,
-                    a11yId: option.kind == .cloudSandbox ? "05-target-cloud" : "05-target-mac")
-            }
         case .thought:
             // 行 title 恒等于档位原文（test12 label == 'low' 精确匹配），detail 恒空
             thoughtSheetOptions()
@@ -576,10 +528,6 @@ struct ComposerBar: View {
             selectCollaborationMode(option.id)
         case .delivery:
             selectDeliveryMode(option.id)
-        case .target:
-            if let match = ExecutionTargetStore.machines().first(where: { $0.id == option.id }) {
-                selectTarget(match)
-            }
         case .thought:
             Task {
                 if let message = await viewModel.switchThoughtLevel(option.payload ?? option.id) {
@@ -589,19 +537,15 @@ struct ComposerBar: View {
         }
     }
 
-    /// 面板档位：固定三选择器定高（AttachmentSourceSheet 3 行 348 基准反推：基底
-    /// 152 + 每行 68，页脚一行 +24）；思考清单长度不定，medium/large 双档 + 面板内滚动
+    /// 面板档位：固定选择器定高；思考清单长度不定，medium/large 双档 + 面板内滚动
     private func composerSheetDetents(_ kind: ComposerSheetKind) -> Set<PresentationDetent> {
         switch kind {
         case .thought:
             return [.medium, .large]
-        case .collaboration, .delivery, .target:
-            let rows: Int
-            switch kind {
-            case .collaboration: rows = ComposerModeStore.collaborationModes.count
-            case .delivery: rows = ComposerModeStore.deliveryModes.count
-            default: rows = max(ExecutionTargetStore.machines().count, 1)
-            }
+        case .collaboration, .delivery:
+            let rows: Int = (kind == .collaboration)
+                ? ComposerModeStore.collaborationModes.count
+                : ComposerModeStore.deliveryModes.count
             return [.height(CGFloat(152 + rows * 68 + (kind.footer != nil ? 24 : 0)))]
         }
     }
@@ -1356,8 +1300,29 @@ struct ComposerBar: View {
                 .onSubmit { Task { await sendAndHintDelivery() } }
                 .accessibilityIdentifier("05-composer-input")
 
-            // G-023：麦克风死按钮移除（原仅图标动画无录音/听写行为；语音输入走 iOS
-            // 键盘自带听写，长按语音待 G-055 真实现）
+            // P-12：原生本地语音转文字按钮（SFSpeechRecognizer + AVAudioEngine，44×44pt 热区）
+            Button {
+                let prefix = viewModel.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task {
+                    if let err = await dictation.toggle(
+                        initialPrefix: prefix,
+                        onTranscript: { text in
+                            viewModel.draft = text
+                        }
+                    ) {
+                        showSwitchHint(err)
+                    }
+                }
+            } label: {
+                Image(systemName: dictation.isRecording ? "waveform.circle.fill" : "mic")
+                    .font(.system(size: dictation.isRecording ? 20 : 17, weight: .medium))
+                    .foregroundColor(dictation.isRecording ? T.seal : T.text2)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(dictation.isRecording ? String(localized: "停止语音听写") : String(localized: "语音听写"))
+            .accessibilityIdentifier("05-act-dictation")
 
             sendButton
         }
@@ -1378,11 +1343,12 @@ struct ComposerBar: View {
                 }
                 inputFocused.wrappedValue = false
             } label: {
+                // V-06「一屏一印」：紧急停止改用松烟墨实心圆（T.accent + T.onAccent），与朱磦发送钮一眼区分
                 Image(systemName: "stop.fill")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(T.onSeal)
+                    .foregroundColor(T.onAccent)
                     .frame(width: 44, height: 44)
-                    .background(T.seal)
+                    .background(T.accent)
                     .clipShape(Circle())
             }
             .buttonStyle(PressableButtonStyle(ctaHaptic: true))
@@ -1557,4 +1523,104 @@ struct ComposerBar: View {
         .clipShape(Capsule())
     }
 }
+
+// MARK: - P-12 原生本地语音听写（SFSpeechRecognizer + AVAudioEngine，无需远端语音 RPC）
+
+@Observable
+@MainActor
+final class SpeechDictationController {
+    private(set) var isRecording = false
+
+    private var audioEngine: AVAudioEngine?
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+
+    func toggle(
+        initialPrefix: String,
+        onTranscript: @escaping @MainActor (String) -> Void
+    ) async -> String? {
+        if isRecording {
+            stop()
+            return nil
+        }
+
+        let speechStatus = await withCheckedContinuation { (cont: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { status in
+                cont.resume(returning: status)
+            }
+        }
+        guard speechStatus == .authorized else {
+            return String(localized: "未开启语音识别权限，可在系统设置中开启")
+        }
+
+        let micGranted = await AVAudioApplication.requestRecordPermission()
+        guard micGranted else {
+            return String(localized: "未开启麦克风权限，可在系统设置中开启")
+        }
+
+        guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")),
+              recognizer.isAvailable else {
+            return String(localized: "当前设备暂不支持本地语音听写")
+        }
+
+        do {
+            stop()
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+            let engine = AVAudioEngine()
+            let request = SFSpeechAudioBufferRecognitionRequest()
+            request.shouldReportPartialResults = true
+
+            let inputNode = engine.inputNode
+            let format = inputNode.outputFormat(forBus: 0)
+            guard format.channelCount > 0 else {
+                return String(localized: "未检测到可用麦克风输入源")
+            }
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                request.append(buffer)
+            }
+
+            engine.prepare()
+            try engine.start()
+
+            audioEngine = engine
+            recognitionRequest = request
+            isRecording = true
+            UISelectionFeedbackGenerator().selectionChanged()
+
+            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                Task { @MainActor in
+                    if let text = result?.bestTranscription.formattedString, !text.isEmpty {
+                        let combined = initialPrefix.isEmpty ? text : "\(initialPrefix) \(text)"
+                        onTranscript(combined)
+                    }
+                    if error != nil || result?.isFinal == true {
+                        self?.stop()
+                    }
+                }
+            }
+            return nil
+        } catch {
+            stop()
+            return String(localized: "语音听写启动失败，请改用键盘听写")
+        }
+    }
+
+    func stop() {
+        audioEngine?.stop()
+        audioEngine?.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        audioEngine = nil
+        recognitionRequest = nil
+        recognitionTask = nil
+        if isRecording {
+            isRecording = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+}
+
 

@@ -70,6 +70,7 @@ import cn.biuz.android.app.ui.components.BiuzNoticeKind
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBorderStrong
+import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZOnSeal
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSeal
@@ -221,8 +222,8 @@ fun LoginScreen(
             Spacer(Modifier.height(BiuZSpacing.md))
             Text(
                 text = stringResource(R.string.app_wordmark),
-                color = BiuZSeal,
-                style = MaterialTheme.typography.displayLarge.copy(letterSpacing = 2.sp),
+                color = BiuZText,
+                style = BiuZFont.serifTitle(22.sp, FontWeight.Bold),
             )
             Spacer(Modifier.height(BiuZSpacing.sm))
             Text(

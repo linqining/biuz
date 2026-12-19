@@ -4,14 +4,24 @@
 .title { font-size: 34rpx; font-weight: 600; color: var(--color-foreground); }
 .divider { height: 1rpx; background: var(--color-border); }
 .state { padding: 80rpx 40rpx; display: flex; flex-direction: column; align-items: center; }
-.state-title { font-size: 30rpx; color: var(--color-foreground); margin-bottom: 12rpx; }
+.state-title { font-family: var(--font-serif); font-size: 32rpx; font-weight: 600; color: var(--color-foreground); margin-bottom: 12rpx; }
 .state-hint { font-size: 26rpx; color: var(--color-muted); text-align: center; }
 .state-error { font-size: 26rpx; color: var(--color-destructive); margin-bottom: 16rpx; text-align: center; }
 .retry { font-size: 28rpx; color: var(--color-seal); padding: 8rpx 24rpx; }
 .list { padding: 16rpx 24rpx 60rpx; }
 .row { background: var(--color-card); border: 1rpx solid var(--color-border); border-radius: var(--radius-md);
-  padding: 20rpx 24rpx; margin-bottom: 16rpx; display: flex; align-items: center; }
-.row-main { flex: 1; display: flex; flex-direction: column; }
-.row-title { font-size: 28rpx; color: var(--color-foreground); }
-.row-sub { font-size: 24rpx; color: var(--color-muted); margin-top: 4rpx; }
-.badge { font-size: 22rpx; color: var(--color-muted); }
+  padding: 20rpx 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; gap: 12rpx; }
+.row--expanded { border-color: var(--color-border-strong); }
+.row-top { display: flex; align-items: flex-start; gap: 16rpx; }
+.row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.row-title { font-size: 28rpx; font-weight: 600; color: var(--color-foreground); }
+.row-sub { font-size: 24rpx; line-height: 36rpx; color: var(--color-muted); margin-top: 6rpx; word-break: break-word; }
+.row-sub--clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.row-sub--full { display: block; }
+.badge { flex: 0 0 auto; font-size: 22rpx; color: var(--color-muted); }
+.row-actions { display: flex; justify-content: flex-end; }
+.row-chat-btn {
+  min-height: 64rpx; padding: 0 24rpx; border-radius: 999rpx;
+  border: 2rpx solid var(--color-border-strong); display: flex; align-items: center;
+  font-size: 24rpx; font-weight: 600; color: var(--color-foreground);
+}

@@ -39,7 +39,7 @@ struct ConnectingView: View {
     /// 紧凑状态卡（普通用户唯一可见的 L2 内容）
     private var statusCard: some View {
         VStack(spacing: 14) {
-            SpinnerView(color: T.seal, size: 26)
+            SpinnerView(color: T.text3, size: 26)
             VStack(spacing: 4) {
                 Text(String(localized: "正在连接 \(displayHost)"))
                     .font(T.font(17, .heavy))
@@ -51,7 +51,7 @@ struct ConnectingView: View {
                     .foregroundColor(T.text3)
                     .multilineTextAlignment(.center)
             }
-            ThinProgressBar(progress: progress.fraction, height: 3, tint: T.seal)
+            ThinProgressBar(progress: progress.fraction, height: 3, tint: T.accent)
                 .frame(maxWidth: 180)
         }
         .padding(.horizontal, T.sp6)

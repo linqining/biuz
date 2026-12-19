@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -53,6 +54,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AccountTree
@@ -265,7 +267,7 @@ fun ChatScreen(
     var searchQuery by remember { androidx.compose.runtime.mutableStateOf("") }
     var renameOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     var renameText by remember { androidx.compose.runtime.mutableStateOf("") }
-    var archiveRequested by remember { androidx.compose.runtime.mutableStateOf(false) }
+    var archivedUndoActive by remember { androidx.compose.runtime.mutableStateOf(false) }
     var menuActionError by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var forkCreatedNotice by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var askInNewSessionMessage by remember { androidx.compose.runtime.mutableStateOf<ChatMessage?>(null) }
@@ -731,66 +733,25 @@ fun ChatScreen(
             },
         )
     }
-    // D21 ⋯「归档」二段确认（iOS confirmationDialog :296-309 同构：组织态写面
-    // 确认；成功回会话列表——归档行已不在主列表；失败拒因上屏 §5-12）
-    if (archiveRequested) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { archiveRequested = false },
-            title = {
-                Text(
-                    text = stringResource(
-                        R.string.chat_archive_title_fmt,
-                        currentConversation?.title.orEmpty(),
-                    ),
-                )
-            },
-            text = { Text(stringResource(R.string.chat_archive_message)) },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        archiveRequested = false
-                        val store = surface.conversation
-                        if (!viewModel.isReadOnly) {
-                            menuActionError =
-                                context.getString(R.string.chat_menu_unavailable)
-                        } else {
-                            scope.launch {
-                                store.setArchived(
-                                    archived = true,
-                                    conversationId = sessionId,
-                                )
-                                val failure = store.lastArchiveFailureText()
-                                if (failure.isBlank()) {
-                                    onBack() // 归档行已不在主列表——回列表（iOS 同构）
-                                } else {
-                                    menuActionError = failure
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier.testTag("05-archive-confirm"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.chat_menu_archive),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BiuZRed,
-                    )
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { archiveRequested = false },
-                    modifier = Modifier.testTag("05-archive-cancel"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.chat_rename_cancel),
-                        fontSize = 14.sp,
-                        color = BiuZText2,
-                    )
-                }
-            },
-        )
+    androidx.compose.runtime.LaunchedEffect(archivedUndoActive) {
+        if (archivedUndoActive) {
+            kotlinx.coroutines.delay(4_000)
+            archivedUndoActive = false
+        }
+    }
+    // P-12：原生语音听写启动器（RecognizerIntent.ACTION_RECOGNIZE_SPEECH，无需桌面语音 RPC）
+    val speechLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotEmpty()) {
+                val cur = viewModel.draft.value
+                val next = if (cur.isBlank()) spoken else "${cur.trimEnd()} $spoken"
+                viewModel.updateDraft(next)
+            }
+        }
     }
 
     // 交互卡应答（A-3 对象分形；失败/未知态由卡内错误行如实呈现不撤卡）
@@ -888,11 +849,9 @@ fun ChatScreen(
                             .background(BiuZRed, CircleShape)
                             .testTag("05-chat-failed-dot"),
                     )
-                    headerConversation?.isRunning == true -> Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .background(BiuZBlue, CircleShape)
-                            .testTag("05-chat-running-pill"),
+                    headerConversation?.isRunning == true -> HeartbeatOnlineDot(
+                        isOnline = true,
+                        modifier = Modifier.testTag("05-chat-running-pill"),
                     )
                     else -> Box(
                         modifier = Modifier
@@ -1074,7 +1033,21 @@ fun ChatScreen(
                         text = { Text(stringResource(R.string.chat_menu_archive)) },
                         onClick = {
                             overflowOpen = false
-                            archiveRequested = true
+                            val store = surface.conversation
+                            if (!viewModel.isReadOnly) {
+                                menuActionError = context.getString(R.string.chat_menu_unavailable)
+                            } else {
+                                scope.launch {
+                                    menuActionError = null
+                                    store.setArchived(archived = true, conversationId = sessionId)
+                                    val failure = store.lastArchiveFailureText()
+                                    if (failure.isBlank()) {
+                                        archivedUndoActive = true
+                                    } else {
+                                        menuActionError = failure
+                                    }
+                                }
+                            }
                         },
                         modifier = Modifier
                             .sizeIn(minHeight = 44.dp)
@@ -1574,6 +1547,27 @@ fun ChatScreen(
                             }
                         }
                     },
+                    onLoadCollapsedTurnChanges = (viewModel.attachedStore
+                        as? cn.biuz.android.store.RemoteConversationStore).let { store ->
+                        if (store == null) {
+                            null
+                        } else {
+                            val loader: suspend (cn.biuz.android.protocol.TurnFileChanges) -> List<cn.biuz.android.protocol.TurnFileChangeItem> = { changes ->
+                                val rowId = changes.targetRowId
+                                val entityId = changes.targetEntityId
+                                if (rowId == null || entityId == null) {
+                                    emptyList()
+                                } else {
+                                    store.turnFileChanges(
+                                        sessionId = viewModel.conversationId,
+                                        targetRowId = rowId,
+                                        targetEntityId = entityId,
+                                    )
+                                }
+                            }
+                            loader
+                        }
+                    },
                     renderMessage = renderMessage,
                 )
             }
@@ -1740,17 +1734,23 @@ fun ChatScreen(
                     visibleInteractions.forEach { interaction ->
                         androidx.compose.runtime.key(interaction.id) {
                             val hold = stampHolds[interaction.id]
-                            Box {
+                            Box(modifier = Modifier.fillMaxWidth()) {
                                 InteractionCard(
                                     interaction = interaction,
                                     actions = actions,
                                     onInputFocusChanged = { focused ->
                                         isApprovalInputFocused = focused
                                     },
+                                    isRejected = hold?.approved == false,
                                 )
-                                // 盖章动效（motion-spec）：ACK 权威成功后落印「照办/不准」
+                                // V-09：右侧落款印区（CenterEnd），不居中遮挡公文正文
                                 hold?.let {
-                                    SealStamp(approved = it.approved, modifier = Modifier.align(Alignment.Center))
+                                    SealStamp(
+                                        approved = it.approved,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .padding(end = BiuZSpacing.md),
+                                    )
                                 }
                             }
                         }
@@ -2334,7 +2334,56 @@ fun ChatScreen(
                     }
                 }
             }
-            // 输入行（web 心智复刻：`[＋] [输入框] [↑]`——@/历史/粘贴三能力收编进
+            if (archivedUndoActive) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = BiuZSpacing.xs)
+                        .clip(BiuZRadius.medium)
+                        .background(BiuZBgElevated)
+                        .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
+                        .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
+                        .testTag("05-archive-undo-toast"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.archive_undo_toast_label),
+                        fontSize = 13.sp,
+                        color = BiuZText,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clickable {
+                                archivedUndoActive = false
+                                scope.launch {
+                                    surface.conversation.setArchived(archived = false, conversationId = sessionId)
+                                }
+                            }
+                            .padding(horizontal = BiuZSpacing.sm)
+                            .testTag("05-archive-undo-btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_undo),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BiuZSeal,
+                        )
+                    }
+                }
+            }
+            // P-12：主输入框聚焦且草稿为空时浮出单手快捷朱批短语胶囊条
+            if (composerFocused && draft.isBlank() && !isApprovalInputFocused) {
+                cn.biuz.android.app.ui.chat.QuickSealPhrasesRow(
+                    tagPrefix = "05-composer-quick-phrase",
+                    onSelect = { phrase -> viewModel.updateDraft(phrase) },
+                    modifier = Modifier.padding(bottom = BiuZSpacing.xs),
+                )
+            }
+            // 输入行（web 心智复刻：`[＋] [输入框] [🎤] [↑]`——@/历史/粘贴三能力收编进
             // ＋ 面板与输入触发（用户 2026-11-26 裁决「哪些功能必要重新设计面板」）：
             // @=输入 "@" 自动弹提及面板；历史/粘贴=＋面板两行）
             Row(
@@ -2418,6 +2467,44 @@ fun ChatScreen(
                 // ——有待发且存在未 committed 项禁发（防直发文本丢附件）
                 // 主 CTA = 朱磦实底（严格「朱只落笔」：同屏存在待批卡时发送钮降为墨描边，
                 // 把朱磦聚焦给批准落印）。按压实 + 轻击触觉只给主实底 CTA。
+                // P-12：手机原生语音听写入口（RecognizerIntent.ACTION_RECOGNIZE_SPEECH）
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val speechIntent = android.content.Intent(
+                                android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH,
+                            ).apply {
+                                putExtra(
+                                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                                )
+                                putExtra(
+                                    android.speech.RecognizerIntent.EXTRA_PROMPT,
+                                    context.getString(R.string.dictation_prompt),
+                                )
+                            }
+                            try {
+                                speechLauncher.launch(speechIntent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    context.getString(R.string.dictation_unavailable),
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        .testTag("05-act-dictation"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Mic,
+                        contentDescription = stringResource(R.string.dictation_label),
+                        tint = BiuZText2,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 val hasDraftToSubmit = draft.isNotBlank() || viewModel.uploadsSnapshot().isNotEmpty()
                 val sessionIsRunning = currentConversation?.isRunning == true ||
                     messages.any {
@@ -2429,12 +2516,13 @@ fun ChatScreen(
                 val approvalCoPresent = visibleInteractions.isNotEmpty()
                 val sendInteraction = remember { MutableInteractionSource() }
                 if (showStopCta) {
+                    // V-06「一屏一印」：紧急停止改用松烟墨实心圆（BiuZAccent + BiuZOnAccent），避免与朱磦发送钮撞色
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .ctaPress(sendInteraction)
                             .clip(CircleShape)
-                            .background(BiuZSeal)
+                            .background(BiuZAccent)
                             .clickable(
                                 interactionSource = sendInteraction,
                                 indication = null,
@@ -2447,7 +2535,7 @@ fun ChatScreen(
                         Icon(
                             imageVector = Icons.Filled.Stop,
                             contentDescription = "停止",
-                            tint = BiuZOnSeal,
+                            tint = BiuZOnAccent,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -3395,6 +3483,8 @@ private fun ModelThoughtCompositeChip(
                     style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                     color = BiuZText2,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 148.dp),
                 )
                 Spacer(Modifier.width(BiuZSpacing.xxs))
                 Icon(
@@ -3554,6 +3644,8 @@ private fun TurnSection(
     onFeedback: ((ChatMessage, Boolean?) -> Unit)?,
     /** 消息动作「Fork」回调（携带具体行游标）。 */
     onForkMessage: ((ChatMessage) -> Unit)?,
+    /** P-11：纯工具轮或折叠区外提取轮文件变更摘要条加载回调。 */
+    onLoadCollapsedTurnChanges: ((suspend (cn.biuz.android.protocol.TurnFileChanges) -> List<cn.biuz.android.protocol.TurnFileChangeItem>))? = null,
     renderMessage: @Composable (ChatMessage, Boolean) -> Unit,
 ) {
     val loose = turn.index < 0
@@ -3600,6 +3692,16 @@ private fun TurnSection(
                             )
                         }
                     }
+                }
+                // P-11：将被折叠区（纯工具轮 lastTextIndex < 0 或 workIndex < lastTextIndex）吞掉的轮文件变更摘要条外提呈现
+                val hiddenTurnChanges = turn.workItems
+                    .filterIndexed { idx, _ -> lastTextIndex < 0 || idx < lastTextIndex }
+                    .mapNotNull { it.turnChanges?.takeIf { c -> c.files > 0 } }
+                hiddenTurnChanges.forEach { changes ->
+                    cn.biuz.android.app.ui.chat.MessageChangeSummaryBar(
+                        turnChanges = changes,
+                        onLoad = onLoadCollapsedTurnChanges?.let { loader -> { loader(changes) } },
+                    )
                 }
             }
             // 轮尾动作行（web deferAssistantActions：渲染在**回合最末尾**——

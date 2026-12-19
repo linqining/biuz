@@ -1152,8 +1152,12 @@ interface FileStore {
     /** git.getChanges 是否有超出有界展示（20 条）的更多变更（「更多」提示判定） */
     suspend fun hasMoreChanges(sourceId: String): Boolean = false
 
-    /** 按 sourceId（unstaged/staged）拉取工作区变更；默认实现忽略维度（mock 单维度） */
+    /** 按 sourceId（unstaged/staged/branch）拉取工作区变更；默认实现忽略维度（mock 单维度） */
     suspend fun diffFiles(sourceId: String): List<DiffFile> = diffFiles()
+
+    /** P-11：支持按需扩展拉取上限（默认 20，点「加载更多 (+20)」递增） */
+    suspend fun diffFiles(sourceId: String, limit: Int): List<DiffFile> =
+        diffFiles(sourceId).take(limit.coerceAtLeast(1))
 
     /** 有界读一页文本（readTextFile offset/length + totalBytes）；默认实现整读后包装 */
     suspend fun contentPage(path: String, offset: Int, length: Int): FileContentPage {
@@ -1185,6 +1189,9 @@ interface FileStore {
     /** 推送当前分支（git.push {workspacePath}） */
     suspend fun gitPush(): GitPushOutcome = GitPushOutcome(target = null, errorMessage = null)
 
+    /** U-12：读取当前分支名、远端名与领先落后提交数（git.getRepositorySummary {workspacePath}） */
+    suspend fun repositorySummary(): GitRepositorySummary? = null
+
     /** 分支对比标题（base -> head） */
     suspend fun branchComparisonLabel(): String? = null
 
@@ -1212,6 +1219,13 @@ interface SettingsStore {
 
 /** AppSettings 别名（类型本体在 :protocol Models.kt——此处只消 iOS `AppSettings` 的同名引用面）。 */
 typealias AppSettingsType = cn.biuz.android.protocol.AppSettings
+
+data class GitRepositorySummary(
+    val branchName: String? = null,
+    val remoteName: String? = null,
+    val ahead: Int? = null,
+    val behind: Int? = null,
+)
 
 // MARK: - 未连接态空实现 Store（StoreEnvironment.swift 直译；移除 Mock 后的编译基座）
 //

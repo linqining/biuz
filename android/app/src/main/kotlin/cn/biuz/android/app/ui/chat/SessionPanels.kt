@@ -566,7 +566,7 @@ private fun HookDetailsBottomSheet(
                         Spacer(Modifier.weight(1f))
                         Text(
                             text = hookSourceLabel(exec.sourceKind),
-                            style = TextStyle(fontSize = 10.sp),
+                            style = TextStyle(fontSize = 11.sp),
                             color = BiuZText3,
                         )
                         exec.durationMs?.let { ms ->
@@ -598,14 +598,14 @@ private fun HookDetailsBottomSheet(
                                     }
                                     Text(
                                         text = hookStatusLabel(status),
-                                        style = TextStyle(fontSize = 10.sp),
+                                        style = TextStyle(fontSize = 11.sp),
                                         color = color,
                                     )
                                 }
                                 exec.blockReason?.let { reason ->
                                     Text(
                                         text = "：$reason",
-                                        style = TextStyle(fontSize = 10.sp),
+                                        style = TextStyle(fontSize = 11.sp),
                                         color = BiuZOrange,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1126,7 +1126,8 @@ private fun PanelChip(
             Icon(
                 imageVector = kind.icon,
                 contentDescription = null,
-                tint = if (selected) BiuZAccent else BiuZSeal,
+                // V-06「一屏一印」：常规面板胶囊图标用墨，不刷朱磦
+                tint = if (selected) BiuZAccent else BiuZText2,
                 modifier = Modifier.size(12.dp),
             )
             Text(
@@ -1192,7 +1193,7 @@ private fun PanelCollapseHeader(kind: SessionPanelKind, onCollapse: () -> Unit) 
         Icon(
             imageVector = kind.icon,
             contentDescription = null,
-            tint = BiuZSeal,
+            tint = BiuZText2,
             modifier = Modifier.size(12.dp),
         )
         Text(
@@ -1259,7 +1260,7 @@ fun GoalPanelView(
             Icon(
                 imageVector = Icons.Outlined.TrackChanges,
                 contentDescription = null,
-                tint = BiuZSeal,
+                tint = BiuZText2,
                 modifier = Modifier.size(15.dp),
             )
             Text(
@@ -1342,7 +1343,7 @@ fun PlanPanelView(plan: PlanPanelSummary, modifier: Modifier = Modifier) {
             Icon(
                 imageVector = Icons.Outlined.Checklist,
                 contentDescription = null,
-                tint = BiuZSeal,
+                tint = BiuZText2,
                 modifier = Modifier.size(15.dp),
             )
             Text(
@@ -1429,7 +1430,7 @@ fun WorkflowPanelCard(
             Icon(
                 imageVector = Icons.Outlined.AccountTree,
                 contentDescription = null,
-                tint = BiuZSeal,
+                tint = BiuZText2,
                 modifier = Modifier.size(15.dp),
             )
             Text(

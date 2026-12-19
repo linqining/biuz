@@ -41,7 +41,7 @@
 
           <block wx:else>
             <view class="fold__card-head">
-              <text class="fold__card-title">{{activeCard.title || '待确认事项'}}</text>
+              <text class="fold__card-title {{stampSessionId === item.id && !stampApproved ? 'fold__card-title--rejected' : ''}}">{{activeCard.title || '待确认事项'}}</text>
               <text class="fold__open-link" data-id="{{item.id}}" bind:tap="onOpenChat">查看上下文 →</text>
             </view>
 
@@ -68,6 +68,10 @@
             <block wx:elif="{{activeCard.kind === 'plan_approval'}}">
               <view class="fold__plan" wx:if="{{activeCard.plan}}">
                 <text class="fold__plan-text">{{activeCard.plan}}</text>
+              </view>
+              <view class="ap-phrases">
+                <text class="ap-phrase" wx:for="{{quickPhrases}}" wx:for-item="ph" wx:key="*this"
+                  data-phrase="{{ph}}" bind:tap="onPickPlanPhrase">{{ph}}</text>
               </view>
               <textarea class="fold__textarea" placeholder="修改意见或补充说明（填写后自动转为重拟）"
                 value="{{planDraft}}" bindinput="onPlanInput" auto-height maxlength="4000" />

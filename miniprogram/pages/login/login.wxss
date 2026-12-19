@@ -48,14 +48,15 @@
   min-width: 0;
 }
 .login-brand {
-  font-size: var(--font-xs);
-  font-weight: 500;
+  font-family: var(--font-serif);
+  font-size: 42rpx;
+  font-weight: 700;
   color: var(--color-foreground);
 }
 .login-title {
-  font-size: var(--font-lg);
+  font-size: var(--font-sm);
   font-weight: 500;
-  color: var(--color-foreground);
+  color: var(--color-muted);
 }
 
 .login-desc {

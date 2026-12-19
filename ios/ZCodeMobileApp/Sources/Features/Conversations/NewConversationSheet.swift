@@ -16,7 +16,12 @@ struct NewConversationSheet: View {
     @Environment(AppSettingsModel.self) private var settings
     var onCreated: (Conversation) -> Void
 
-    @State private var title = ""
+    @State private var title: String
+
+    init(initialPrompt: String = "", onCreated: @escaping (Conversation) -> Void) {
+        self.onCreated = onCreated
+        self._title = State(initialValue: initialPrompt)
+    }
     @State private var executor: ExecutorKind = .cloudSandbox
     @State private var machineID = DeviceOption.cloudSandbox.id
     @State private var machineName = DeviceOption.cloudSandbox.name

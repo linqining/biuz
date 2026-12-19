@@ -38,13 +38,23 @@ final class DiffViewModel {
     /// 会话存储弱引用：load 时注入；「本次会话」分段切换/刷新时惰性解析 sessionId
     /// （load 触发于 store 切换瞬间，会话列表可能尚未加载——一次性解析会永久落空）
     private var conversationStore: ConversationStore?
-    /// 超出有界展示（20 条）的「更多」提示
+    /// 超出有界展示（默认 20 条，可 +20 翻页）的「更多」标记
     var hasMoreChanges = false
+    /// P-11：按需翻页上限 + 文件名过滤 + 单文件聚焦弹窗
+    var fetchLimit: Int = 20
+    var filterQuery: String = ""
+    var isLoadingMore = false
+
+    var filteredFiles: [DiffFile] {
+        let q = filterQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return files }
+        return files.filter { $0.path.lowercased().contains(q) }
+    }
 
     private func fetch(store: FileStore, source: DiffSource) async -> [DiffFile] {
         switch source {
         case .workspaceUnstaged:
-            let files = await store.diffFiles()
+            let files = await store.diffFiles(sourceId: "unstaged", limit: fetchLimit)
             hasMoreChanges = await store.hasMoreChanges(sourceId: "unstaged")
             return files
         case .workspaceStaged:
@@ -52,7 +62,7 @@ final class DiffViewModel {
                 hasMoreChanges = false
                 return []
             }
-            let files = await store.diffFiles(sourceId: "staged")
+            let files = await store.diffFiles(sourceId: "staged", limit: fetchLimit)
             hasMoreChanges = await store.hasMoreChanges(sourceId: "staged")
             return files
         case .session:
@@ -67,15 +77,16 @@ final class DiffViewModel {
                 hasMoreChanges = false
                 return []
             }
-            hasMoreChanges = false
-            return await store.sessionDiffFiles(sessionId: sessionId)
+            let all = await store.sessionDiffFiles(sessionId: sessionId)
+            hasMoreChanges = all.count > fetchLimit
+            return Array(all.prefix(fetchLimit))
         case .branch:
             guard store.isRemote else {
                 hasMoreChanges = false
                 return []
             }
-            hasMoreChanges = false
-            let files = await store.diffFiles(sourceId: "branch")
+            let files = await store.diffFiles(sourceId: "branch", limit: fetchLimit)
+            hasMoreChanges = await store.hasMoreChanges(sourceId: "branch")
             branchComparisonLabel = await store.branchComparisonLabel()
             return files
         }
@@ -122,9 +133,18 @@ final class DiffViewModel {
 
     func select(_ newSource: DiffSource, store: FileStore) async {
         source = newSource
+        fetchLimit = 20
         expanded = []
         actionError = nil
         await applyFetch(store: store, replacesExisting: true)
+    }
+
+    func loadMore(store: FileStore) async {
+        guard !isLoadingMore else { return }
+        isLoadingMore = true
+        fetchLimit += 20
+        await applyFetch(store: store, replacesExisting: false)
+        isLoadingMore = false
     }
 
     func toggle(_ file: DiffFile) {
@@ -170,15 +190,18 @@ struct DiffFileCardView: View {
     let file: DiffFile
     @Bindable var viewModel: DiffViewModel
     var onInsertMention: ((String) -> Void)?
+    var onOpenSingleFile: ((DiffFile) -> Void)?
 
     init(
         file: DiffFile,
         viewModel: DiffViewModel,
-        onInsertMention: ((String) -> Void)? = nil
+        onInsertMention: ((String) -> Void)? = nil,
+        onOpenSingleFile: ((DiffFile) -> Void)? = nil
     ) {
         self.file = file
         self.viewModel = viewModel
         self.onInsertMention = onInsertMention
+        self.onOpenSingleFile = onOpenSingleFile
     }
 
     private var isExpanded: Bool { viewModel.expanded.contains(file.id) }
@@ -205,13 +228,13 @@ struct DiffFileCardView: View {
         }
     }
 
-    /// 文件头 44px：图标 + mono 路径 + ±统计 + ⋯ 菜单 + 折叠箭头
+    /// 文件头 44px：图标 + 中间省略 mono 路径 + ±统计 + 全屏审阅 + ⋯ 菜单 + 折叠箭头
     private var head: some View {
         HStack(spacing: T.sp2) {
             Image(systemName: "doc.text")
                 .font(.system(size: 12))
                 .foregroundColor(T.codeLab)
-            Text(file.path)
+            Text(PathFormatter.middleTruncate(file.path, maxChars: 34))
                 .font(T.mono(12))
                 .foregroundColor(T.text)
                 .lineLimit(1)
@@ -222,6 +245,20 @@ struct DiffFileCardView: View {
             Text("-\(file.removed)")
                 .font(T.mono(11))
                 .foregroundColor(T.del)
+            if let onOpenSingleFile {
+                Button {
+                    onOpenSingleFile(file)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(T.text2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "单文件全屏审阅"))
+                .accessibilityIdentifier("08-filecard-fullscreen-\(file.id)")
+            }
             Menu {
                 if viewModel.source == .workspaceStaged {
                     if !file.isRejected {
@@ -380,10 +417,23 @@ struct DiffLineListView: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(indexed) { item in
-                    DiffLineRowView(line: item.line, screenPrefix: screenPrefix, indexInKind: item.indexInKind)
+        let wrap = CodePreviewSettingsState.shared.values.wrapLongLines
+        Group {
+            if wrap {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(indexed) { item in
+                        DiffLineRowView(line: item.line, screenPrefix: screenPrefix, indexInKind: item.indexInKind)
+                    }
+                }
+            } else {
+                // U-09：横滚容器左右预留 16pt 安全内距，避免与系统侧滑返回手势正面抢夺
+                ScrollView(.horizontal, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(indexed) { item in
+                            DiffLineRowView(line: item.line, screenPrefix: screenPrefix, indexInKind: item.indexInKind)
+                        }
+                    }
+                    .padding(.horizontal, 16)
                 }
             }
         }

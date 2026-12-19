@@ -1123,6 +1123,8 @@ struct RemoteCapabilityListPage: View {
         var mcpServerName: String? = nil
         var mcpTrustDigest: String? = nil
         var mcpTrusted: Bool? = nil
+        // P-14：点击展开抽屉阅读完整多行详情
+        var detailBody: String? = nil
     }
 
     /// P3-11B 市场目录行（仅 plugins 能力）：zcode-agent.getPluginsOverview 的
@@ -1176,6 +1178,9 @@ struct RemoteCapabilityListPage: View {
     @State private var startedWorkflowIDs: Set<String> = []
     @State private var mcpTrustTarget: Row?
     @State private var mcpTrustBusyID: String?
+    /// P-14：能力详情抽屉与技能一键发起对话
+    @State private var detailTarget: Row?
+    @State private var skillLaunchPrompt: String?
 
     var body: some View {
         // ZStack 铺满纸底：原来 `.background(T.bg)` 挂在 Group 上——SwiftUI 的 Group
@@ -1271,10 +1276,7 @@ struct RemoteCapabilityListPage: View {
         } message: {
             Text(String(localized: "工作区 MCP 声明摘要：\((mcpTrustTarget?.mcpTrustDigest ?? "").prefix(16))…"))
         }
-        // HIDDEN(对齐修复): startSavedWorkflow 不在 web 枚举、payload 零取证 · 恢复条件：桌面真机探针 accepted
-        // （P2-4 启动工作流 sheet 挂载整体隐藏；StartWorkflowSheet/performStart/interpretStartAck 保留编译）
-        /* HIDDEN(对齐修复) 同上
-        // P2-4 启动工作流 sheet（sheet 本身即确认层；下发经 store 统一信封出口）
+        // P-14：已保存工作流一键启动 sheet（经 store.startSavedWorkflow 两步式 createSession → startSavedWorkflow）
         .sheet(item: $startTarget) { row in
             StartWorkflowSheet(
                 workflowName: row.title,
@@ -1283,7 +1285,97 @@ struct RemoteCapabilityListPage: View {
                 entry: row.workflowEntry,
                 onSend: { args in await performStart(row, args: args) })
         }
-        */
+        // P-14：点击行展开抽屉完整阅读 Memory / Skill / MCP / Workflow 全文详情
+        .sheet(item: $detailTarget) { row in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: T.sp3) {
+                        HStack(spacing: T.sp2) {
+                            Image(systemName: row.icon)
+                                .font(.system(size: 16))
+                                .foregroundColor(T.accentText)
+                            Text(row.title)
+                                .font(T.fontSerif(17, .semibold))
+                                .foregroundColor(T.text)
+                            Spacer(minLength: 0)
+                            if let badge = row.badge {
+                                StatusPill(text: badge, kind: .tag, compact: true)
+                            }
+                        }
+                        Divider().overlay(T.border)
+                        Text(row.detailBody ?? row.subtitle)
+                            .font(T.font(14))
+                            .foregroundColor(T.text2)
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if capability == .skills {
+                            Button {
+                                let prompt = "$\(row.title) "
+                                detailTarget = nil
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                    skillLaunchPrompt = prompt
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text("发起对话")
+                                        .font(T.font(14, .semibold))
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundColor(T.onSeal)
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(T.seal)
+                                .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, T.sp2)
+                        } else if capability == .savedWorkflows, row.id.hasPrefix("wf-") {
+                            Button {
+                                detailTarget = nil
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                    startTarget = row
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text("发起对话")
+                                        .font(T.font(14, .semibold))
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .foregroundColor(T.onSeal)
+                                .frame(maxWidth: .infinity, minHeight: 46)
+                                .background(T.seal)
+                                .clipShape(RoundedRectangle(cornerRadius: T.rM))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, T.sp2)
+                        }
+                    }
+                    .padding(T.sp4)
+                }
+                .background(T.bg)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "完成")) { detailTarget = nil }
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: Binding(
+            get: { skillLaunchPrompt != nil },
+            set: { if !$0 { skillLaunchPrompt = nil } })) {
+            NewConversationSheet(initialPrompt: skillLaunchPrompt ?? "") { conversation in
+                skillLaunchPrompt = nil
+                router.selectedTab = .chat
+                router.openChat(conversationID: conversation.id)
+            }
+        }
     }
 
     /// 行卡（长按 contextMenu 仅 plugins 能力接卸载；卸载中行内 Spinner）
@@ -1294,37 +1386,56 @@ struct RemoteCapabilityListPage: View {
                 .font(.system(size: 14))
                 .foregroundColor(T.accentText)
                 .frame(width: 30)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
-                    .font(T.font(15))
+                    .font(T.font(15, .medium))
                     .foregroundColor(T.text)
                     .lineLimit(1)
                 Text(row.subtitle)
                     .font(T.font(12))
                     .foregroundColor(T.text3)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
-            Spacer()
-            /* HIDDEN(对齐修复): startSavedWorkflow 不在 web 命令枚举、payload {workflowId,args} 零取证
-               （审查报告 §五）· 恢复条件：桌面真机探针 accepted · 列表保留只读（隐藏入口 H2）
-            // P2-4 启动钮（仅 savedWorkflows 工作流行渲染；最近运行 run- 行不渲染；
-            // 样式照 TaskCardView「去审批」44pt 热区，accent 底替代橙底）
-            if capability == .savedWorkflows, row.id.hasPrefix("wf-") {
+            Spacer(minLength: 4)
+            if capability == .skills {
+                Button {
+                    skillLaunchPrompt = "$\(row.title) "
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("发起对话")
+                            .font(T.font(12, .semibold))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundColor(T.accentText)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .background(T.bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("12-capability-act-chat-\(row.id)")
+            } else if capability == .savedWorkflows, row.id.hasPrefix("wf-") {
                 Button {
                     startTarget = row
                 } label: {
-                    Text(String(localized: "启动"))
-                        .font(T.font(13, .semibold))
-                        .foregroundColor(T.onAccent)
-                        .padding(.horizontal, T.sp3)
-                        .frame(minHeight: 44)
-                        .background(T.accent)
-                        .clipShape(RoundedRectangle(cornerRadius: T.rM - 2))
+                    HStack(spacing: 3) {
+                        Text("发起对话")
+                            .font(T.font(12, .semibold))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundColor(T.accentText)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .background(T.bgInput)
+                    .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                    .overlay(RoundedRectangle(cornerRadius: T.rS).stroke(T.border, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("12-capability-act-start-\(row.id)")
             }
-            */
             if uninstallingID == row.id || mcpTrustBusyID == row.id {
                 ProgressView()
                     .scaleEffect(0.7)
@@ -1356,6 +1467,10 @@ struct RemoteCapabilityListPage: View {
             // }
         }
         .card()
+        .contentShape(Rectangle())
+        .onTapGesture {
+            detailTarget = row
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("12-capability-row-\(row.id)")
         if capability == .plugins {
@@ -1469,25 +1584,26 @@ struct RemoteCapabilityListPage: View {
             } else if plugin.installed {
                 StatusPill(text: String(localized: "已安装"), kind: .done, compact: true)
             } else {
-                StatusPill(text: String(localized: "可安装"), kind: .tag, compact: true)
+                // P-14：显式「安装」按钮（不再仅藏于长按菜单，与 Android 对齐）
+                Button {
+                    pendingInstall = plugin
+                } label: {
+                    Text("安装")
+                        .font(T.font(12, .semibold))
+                        .foregroundColor(T.onAccent)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 52, minHeight: 36)
+                        .background(T.accent)
+                        .clipShape(RoundedRectangle(cornerRadius: T.rS))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("12-capability-act-install-\(plugin.id)")
             }
         }
         .card()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("12-capability-market-row-\(plugin.id)")
-        if plugin.installed || installingID != nil {
-            card
-        } else {
-            // 安装入口（写面）：长按 + 确认弹层（confirmationDialog 在 body 根挂载）
-            card.contextMenu {
-                Button {
-                    pendingInstall = plugin
-                } label: {
-                    Label(String(localized: "安装插件"), systemImage: "arrow.down.circle")
-                }
-                .accessibilityIdentifier("12-capability-act-install-\(plugin.id)")
-            }
-        }
+        card
     }
 
     private func performSetMcpTrust(_ row: Row, serverName: String, digest: String, trusted: Bool) async {
@@ -1808,12 +1924,22 @@ struct RemoteCapabilityListPage: View {
                     let updated = (d["updatedAt"]?.intValue).map {
                         Self.shortFormatter.string(from: Date(timeIntervalSince1970: Double($0) / 1000))
                     } ?? ""
+                    let fileNames = (d["files"]?.arrayValue ?? []).compactMap { entry -> String? in
+                        if let str = entry.stringValue { return str }
+                        return entry.objectValue?["path"]?.stringValue
+                            ?? entry.objectValue?["name"]?.stringValue
+                    }
+                    let summaryLine = String(format: String(localized: "%lld 个记忆文件 · 更新于 %@"), fileCount, updated)
+                    let fullDetail = fileNames.isEmpty
+                        ? summaryLine
+                        : "\(summaryLine)\n\n" + fileNames.map { "• \($0)" }.joined(separator: "\n")
                     return Row(
                         id: label,
                         icon: "brain",
                         title: label,
-                        subtitle: String(format: String(localized: "%lld 个记忆文件 · 更新于 %@"), fileCount, updated),
-                        badge: nil)
+                        subtitle: summaryLine,
+                        badge: nil,
+                        detailBody: fullDetail)
                 }
             case .skills:
                 // getSkillReferenceCatalog → 宽容取 skills[]/catalog.skills[]/entries[]；
@@ -1832,14 +1958,17 @@ struct RemoteCapabilityListPage: View {
                     guard let d = item.objectValue,
                           let name = d["name"]?.stringValue ?? d["title"]?.stringValue else { return nil }
                     let enabled = d["enabled"]?.boolValue
+                    let desc = d["description"]?.stringValue
+                        ?? d["summary"]?.stringValue
+                        ?? String(localized: "技能目录条目")
+                    let pathNote = d["path"]?.stringValue.map { "\n\n\($0)" } ?? ""
                     return Row(
                         id: name,
                         icon: "wand.and.stars",
                         title: name,
-                        subtitle: d["description"]?.stringValue
-                            ?? d["summary"]?.stringValue
-                            ?? String(localized: "技能目录条目"),
-                        badge: enabled == nil ? nil : (enabled! ? String(localized: "已启用") : String(localized: "已停用")))
+                        subtitle: desc,
+                        badge: enabled == nil ? nil : (enabled! ? String(localized: "已启用") : String(localized: "已停用")),
+                        detailBody: desc + pathNote)
                 }
             case .mcp:
                 // listMcpServerStatuses（{workspacePath} 界定范围）。
@@ -1879,17 +2008,25 @@ struct RemoteCapabilityListPage: View {
                                              (d?["toolCount"]?.intValue).map { String(format: String(localized: "%lld 个工具"), $0) },
                                              trustNote]
                             .compactMap { $0 }
+                        let errorDetail = d?["error"]?.stringValue ?? d?["lastError"]?.stringValue
+                        let baseSubtitle = subtitleParts.isEmpty
+                            ? String(localized: "MCP 服务器")
+                            : subtitleParts.joined(separator: " · ")
+                        let fullMcpDetail = [
+                            "ID: \(rawID)",
+                            baseSubtitle,
+                            errorDetail.map { "Error: \($0)" }
+                        ].compactMap { $0 }.joined(separator: "\n")
                         return Row(
                             id: rawID,
                             icon: "server.rack",
                             title: name,
-                            subtitle: subtitleParts.isEmpty
-                                ? String(localized: "MCP 服务器")
-                                : subtitleParts.joined(separator: " · "),
+                            subtitle: baseSubtitle,
                             badge: badge,
                             mcpServerName: d?["serverName"]?.stringValue ?? rawID,
                             mcpTrustDigest: digest,
-                            mcpTrusted: trusted)
+                            mcpTrusted: trusted,
+                            detailBody: fullMcpDetail)
                     }
                     phase = .loaded
                     return
@@ -2834,7 +2971,7 @@ struct DesktopSettingsPage: View {
         } message: { entry in
             Text(String(localized: "将把「\(Self.displayName(for: entry.key))」改为输入的新值（当前：\(displayValue(entry.value))）。"))
         }
-        // 枚举型设置离散选择（避免自由文本输入错值被桌面 zod 拒收）
+        // U-12：枚举与布尔开关皆属可逆偏好——单步直改直生效 + 行内 notice 提示，废除叠床架屋的红色 destructive 二次确认
         .confirmationDialog(
             String(localized: "选择 \(pickingEnumEntry.map { Self.displayName(for: $0.key) } ?? "")"),
             isPresented: Binding(
@@ -2846,29 +2983,11 @@ struct DesktopSettingsPage: View {
                     Button(choice.label) {
                         pickingEnumEntry = nil
                         guard choice.value != entry.value else { return }
-                        pendingChange = PendingChange(key: entry.key, newValue: choice.value)
+                        performUpdate(PendingChange(key: entry.key, newValue: choice.value))
                     }
                 }
             }
             Button(String(localized: "取消"), role: .cancel) { pickingEnumEntry = nil }
-        }
-        // 修改确认（硬要求）：桌面配置写即时生效，影响所有正在运行的会话
-        .confirmationDialog(
-            String(localized: "修改桌面设置 \(pendingChange.map { Self.displayName(for: $0.key) } ?? "")？"),
-            isPresented: Binding(
-                get: { pendingChange != nil },
-                set: { if !$0 { pendingChange = nil } }),
-            titleVisibility: .visible) {
-            Button(String(localized: "修改"), role: .destructive) {
-                if let change = pendingChange {
-                    performUpdate(change)
-                }
-                pendingChange = nil
-            }
-            .accessibilityIdentifier("12-desktop-confirm-update")
-            Button(String(localized: "取消"), role: .cancel) { pendingChange = nil }
-        } message: {
-            Text(String(localized: "将立即作用于桌面端，影响所有正在运行的会话。"))
         }
     }
 
@@ -2936,13 +3055,12 @@ struct DesktopSettingsPage: View {
     private func trailing(_ entry: Entry) -> some View {
         switch entry.value {
         case .bool:
-            // boolean→toggleRow 样式（SettingsView 同款）；开关不即时下发，
-            // 触发确认弹层后再改（取消自动回弹：值仍读 entries）
+            // U-12：可逆布尔开关直改直生效 + 行内提示，无需二次 destructive 弹窗
             Toggle("", isOn: Binding(
                 get: { entry.value.boolValue == true },
                 set: { newValue in
                     guard newValue != entry.value.boolValue else { return }
-                    pendingChange = PendingChange(key: entry.key, newValue: .bool(newValue))
+                    performUpdate(PendingChange(key: entry.key, newValue: .bool(newValue)))
                 }))
                 .labelsHidden()
                 .tint(T.seal)

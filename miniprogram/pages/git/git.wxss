@@ -6,10 +6,23 @@
 .git-header__back { width: 85rpx; text-align: center; font-size: 40rpx; color: var(--color-foreground); }
 .git-header__title { font-size: 40rpx; font-weight: 600; color: var(--color-foreground); }
 
-.git-summary { display: flex; align-items: baseline; gap: var(--space-2); padding: 16rpx 32rpx 4rpx; }
+.git-toolbar { display: flex; align-items: center; justify-content: space-between; padding: 16rpx 32rpx 8rpx; }
+.git-summary { display: flex; align-items: baseline; gap: var(--space-2); }
 .git-summary__text { font-size: var(--font-sm); color: var(--color-muted); }
 .git-summary__add { font-size: var(--font-sm); color: var(--color-success); }
 .git-summary__del { font-size: var(--font-sm); color: var(--color-destructive); }
+.git-wrap-toggle {
+  min-height: 60rpx; padding: 0 20rpx; border-radius: 999rpx;
+  border: 2rpx solid var(--color-border-strong); display: flex; align-items: center;
+  font-size: 22rpx; color: var(--color-muted);
+}
+.git-wrap-toggle--on { color: var(--color-seal); border-color: var(--color-seal); background: var(--color-seal-dim); }
+.git-filter { padding: 4rpx 32rpx 12rpx; }
+.git-filter__input {
+  height: 68rpx; padding: 0 24rpx; border-radius: var(--radius-md);
+  background: var(--color-input); border: 2rpx solid var(--color-border);
+  font-size: 26rpx; color: var(--color-foreground);
+}
 
 .git-list { flex: 1; min-height: 0; padding: 0 32rpx; box-sizing: border-box; }
 .git-list__pad { height: 48rpx; }
@@ -19,20 +32,28 @@
 .segment__head { display: flex; align-items: center; gap: var(--space-2); }
 .segment__label { flex: 1; font-size: var(--font-base); font-weight: 500; color: var(--color-muted); }
 .segment__count { font-size: var(--font-sm); color: var(--color-muted-2); }
-.segment__action { font-size: var(--font-sm); color: var(--color-accent); }
 
 .filecard { border: 2rpx solid var(--color-border); border-radius: var(--radius-md); background-color: var(--color-card); overflow: hidden; }
-.filecard__head { display: flex; align-items: center; gap: var(--space-2); height: 80rpx; padding: 0 20rpx; }
-.filecard__head:active { background-color: rgba(127, 127, 127, 0.08); }
+.filecard__head { display: flex; align-items: center; gap: var(--space-2); min-height: 88rpx; padding: 12rpx 20rpx; }
+.filecard__head:active { background-color: var(--color-press); }
 .filecard__chevron { font-size: var(--font-sm); color: var(--color-muted-2); }
-.filecard__name { flex: 1; min-width: 0; font-size: var(--font-base); color: var(--color-foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.filecard__titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2rpx; }
+.filecard__name { font-size: var(--font-base); color: var(--color-foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.filecard__parent { font-size: 22rpx; color: var(--color-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .filecard__add { font-size: var(--font-sm); color: var(--color-success); }
 .filecard__del { font-size: var(--font-sm); color: var(--color-destructive); }
-.filecard__path { padding: 0 20rpx 12rpx 52rpx; font-size: var(--font-xs); color: var(--color-muted-2); word-break: break-all; }
 
 .filecard__lines { border-top: 2rpx solid var(--color-border); }
+.filecard__lines--scroll { width: 100%; white-space: nowrap; }
+.filecard__lines-inner { padding: 0 32rpx; display: inline-block; min-width: 100%; box-sizing: border-box; }
 .line { padding: 2rpx 20rpx; }
 .line--add { background-color: rgba(34, 197, 94, 0.12); }
 .line--del { background-color: rgba(255, 100, 103, 0.12); }
 .line--hunk { background-color: rgba(96, 165, 250, 0.10); }
-.line__text { font-family: Menlo, Consolas, monospace; font-size: var(--font-xs); line-height: 34rpx; color: var(--color-foreground); white-space: pre-wrap; word-break: break-all; }
+.line__text { font-family: var(--font-mono); font-size: var(--font-xs); line-height: 34rpx; color: var(--color-foreground); }
+.line__text--wrap { white-space: pre-wrap; word-break: break-all; }
+.line__text--nowrap { white-space: pre; }
+.git-more {
+  min-height: 76rpx; border-radius: var(--radius-md); border: 2rpx solid var(--color-border);
+  display: flex; align-items: center; justify-content: center; font-size: 24rpx; color: var(--color-muted);
+}

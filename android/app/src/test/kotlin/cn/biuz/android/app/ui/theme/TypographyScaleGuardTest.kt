@@ -19,6 +19,48 @@ import kotlin.test.assertTrue
 
 class TypographyScaleGuardTest {
 
+    companion object {
+        /**
+         * V-11 补强：拦截裸写与括号包裹的 x.5 半档字号，例如 `14.5.sp`、`14.5f.sp`、
+         * `(14.5f).sp`、`(14.5).sp` 以及 `(if (...) 18f else 14.5f).sp`。
+         */
+        val HALF_STEP_FONT_SIZE_REGEX = Regex(
+            """\b\d+\.5f?\s*\)?\.sp\b|fontSize\s*=\s*\([^)]*\b\d+\.5f?\b[^)]*\)\.sp""",
+        )
+
+        /** 合法字号档位 = 文本 8 档 {10,11,12,13,14,15,17,22} ∪ 字形阶 {10,16,20,26}。 */
+        val ALLOWED_FONT_SIZES = setOf("10", "11", "12", "13", "14", "15", "16", "17", "20", "22", "26")
+
+        private val DIRECT_FONT_SIZE_REGEX = Regex("""fontSize\s*=\s*\(?\s*([0-9]+(?:\.[0-9]+)?)f?\s*\)?\.sp""")
+        private val PAREN_EXPR_FONT_SIZE_REGEX = Regex("""fontSize\s*=\s*\(([^)]+)\)\.sp""")
+        private val STANDALONE_PAREN_SP_REGEX = Regex("""\(\s*([0-9]+(?:\.[0-9]+)?)f?\s*\)\.sp""")
+        private val FLOAT_OR_BRANCH_LITERAL_REGEX = Regex(
+            """(?:then|else|\?|:)\s*([0-9]+(?:\.[0-9]+)?)f?\b|\b([0-9]+(?:\.[0-9]+)?)f\b""",
+        )
+
+        /** 提取单行代码中的所有字面量字号（含 `(14.5f).sp` / `(18).sp` / 条件括号表达式）。 */
+        fun extractFontSizeValues(line: String): List<String> {
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("//") || trimmed.startsWith("*")) return emptyList()
+            val found = ArrayList<String>()
+            DIRECT_FONT_SIZE_REGEX.findAll(line).forEach { m ->
+                found.add(m.groupValues[1])
+            }
+            STANDALONE_PAREN_SP_REGEX.findAll(line).forEach { m ->
+                val v = m.groupValues[1]
+                if (v !in found) found.add(v)
+            }
+            PAREN_EXPR_FONT_SIZE_REGEX.findAll(line).forEach { m ->
+                val inner = m.groupValues[1]
+                FLOAT_OR_BRANCH_LITERAL_REGEX.findAll(inner).forEach { lit ->
+                    val v = lit.groupValues[1].ifEmpty { lit.groupValues[2] }
+                    if (v.isNotEmpty() && v !in found) found.add(v)
+                }
+            }
+            return found
+        }
+    }
+
     private fun sourceRoot(): File? {
         val candidates = listOf(
             File("src/main/kotlin"),                 // android/app（常规）
@@ -35,12 +77,13 @@ class TypographyScaleGuardTest {
             println("TypographyScaleGuardTest: 源码目录不在预期位置，跳过（非失败）")
             return
         }
-        // 半档：fontSize = X.5.sp（X 任意整数）
-        val halfStep = Regex("""fontSize\s*=\s*\d+\.5\.sp""")
         val offenders = ArrayList<String>()
         root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             f.readLines().forEachIndexed { i, line ->
-                if (halfStep.containsMatchIn(line)) {
+                val trimmed = line.trimStart()
+                if (!trimmed.startsWith("//") && !trimmed.startsWith("*") &&
+                    HALF_STEP_FONT_SIZE_REGEX.containsMatchIn(line)
+                ) {
                     offenders.add("${f.path}:${i + 1}: ${line.trim()}")
                 }
             }
@@ -171,16 +214,13 @@ class TypographyScaleGuardTest {
         // 合法档位 = 文本 8 档 {10,11,12,13,14,15,17,22} ∪ 字形阶 {10,16,20,26}。
         // 例外：SealStamp 的印面字 30sp（品牌资产，不属排版阶，见 brand/seal/motion-spec）。
         // 2026-11-24 收口时清掉的档外值：7 / 8 / 9 / 18 / 24（共 14 处）。
-        val allowed = setOf("10", "11", "12", "13", "14", "15", "16", "17", "20", "22", "26")
-        val offender = Regex("""fontSize\s*=\s*([0-9.]+)\.sp""")
         val bad = ArrayList<String>()
         root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             val isStamp = f.name == "SealStamp.kt"
             f.readLines().forEachIndexed { i, line ->
-                offender.findAll(line).forEach { m ->
-                    val v = m.groupValues[1]
-                    val ok = v in allowed || (isStamp && v == "30")
-                    if (!ok) bad.add("${f.path}:${i + 1}: ${line.trim()}")
+                extractFontSizeValues(line).forEach { v ->
+                    val ok = v in ALLOWED_FONT_SIZES || (isStamp && v == "30")
+                    if (!ok) bad.add("${f.path}:${i + 1}: ${line.trim()} (value=$v)")
                 }
             }
         }

@@ -115,7 +115,16 @@ struct SealStampView: View {
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: approved ? "已批准" : "已拒绝"))
-        .onAppear { played = true }
+        .onAppear {
+            played = true
+            // V-09：触觉反馈统一对齐 250ms 印面触纸帧（覆盖权限/插件/计划/Hook/提问全卡片）
+            if !reduceMotion {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                }
+            }
+        }
     }
 
     /// 印面本体（不含落印变换）：朱磦/墨印面 + 白刻印文
@@ -144,16 +153,18 @@ struct ApprovalStampOverlay: ViewModifier {
     let interactionId: String
 
     func body(content: Content) -> some View {
-        content.overlay {
+        // V-09：印章落于卡片右侧落款印区（trailing 14pt），保留左侧正文与命令完整可读
+        content.overlay(alignment: .trailing) {
             if let hold = viewModel.stampHolds[interactionId] {
                 ZStack {
-                    SealStampView(approved: hold.approved, size: 116)
+                    SealStampView(approved: hold.approved, size: 112)
                         .accessibilityHidden(true)
                     Text(verbatim: hold.approved ? "已批准" : "已拒绝")
                         .font(.system(size: 1))
                         .foregroundColor(.clear)
                         .accessibilityLabel(String(localized: hold.approved ? "已批准" : "已拒绝"))
                 }
+                .padding(.trailing, 14)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("05-approval-stamp")
             }

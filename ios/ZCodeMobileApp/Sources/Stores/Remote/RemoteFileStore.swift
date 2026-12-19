@@ -379,11 +379,15 @@ actor RemoteFileStore: @preconcurrency FileStore {
     // MARK: Diff（git 层：工作区变更，unstaged/staged 双维度 + refresh 前置）
 
     func diffFiles() async -> [DiffFile] {
-        await fetchChanges(sourceId: "unstaged")
+        await fetchChanges(sourceId: "unstaged", limit: 20)
     }
 
     func diffFiles(sourceId: String) async -> [DiffFile] {
-        await fetchChanges(sourceId: sourceId)
+        await fetchChanges(sourceId: sourceId, limit: 20)
+    }
+
+    func diffFiles(sourceId: String, limit: Int) async -> [DiffFile] {
+        await fetchChanges(sourceId: sourceId, limit: max(1, limit))
     }
 
     /// git.refresh 前置（named gap：Diff 角标/Diff 页读到过期仓库状态）：失败静默降级维持现行为。
@@ -394,10 +398,11 @@ actor RemoteFileStore: @preconcurrency FileStore {
         _ = try? await connection.call("git", "refresh", .json(.object(builder.fields)))
     }
 
-    /// getChanges 有界拉取（prefix(20)）：sourceId ∈ unstaged | staged。
+    /// getChanges 有界拉取（默认 20，支持按需 +20 加载更多）：sourceId ∈ unstaged | staged | branch。
     /// 幂等读级首败 1.2s 退避重试一次（AGENTS §5.8）；再败返回 last-good 并记失败信号
     /// （loadFailure(sourceId:)），列表不得因瞬时失败无提示清空。
-    private func fetchChanges(sourceId: String) async -> [DiffFile] {
+    private func fetchChanges(sourceId: String, limit: Int = 20) async -> [DiffFile] {
+        let boundedLimit = max(1, limit)
         guard let connection else {
             changesFailure[sourceId] = String(localized: "未连接桌面端 · 变更列表暂不可刷新")
             return lastGoodChanges[sourceId] ?? []
@@ -420,7 +425,7 @@ actor RemoteFileStore: @preconcurrency FileStore {
                     lastBranchComparisonLabel = label
                     let changes = dict["changes"]?.arrayValue ?? []
                     var files: [DiffFile] = []
-                    for change in changes.prefix(20) {
+                    for change in changes.prefix(boundedLimit) {
                         guard let item = change.objectValue,
                               let path = item["path"]?.stringValue else { continue }
                         let displayPath = item["repoRelativePath"]?.stringValue ?? path
@@ -442,7 +447,7 @@ actor RemoteFileStore: @preconcurrency FileStore {
                             stagePath: path))
                     }
                     lastGoodChanges["branch"] = files
-                    hasMoreChangesCache["branch"] = changes.count > 20
+                    hasMoreChangesCache["branch"] = changes.count > boundedLimit
                     changesFailure["branch"] = nil
                     return files
                 } catch {
@@ -466,7 +471,7 @@ actor RemoteFileStore: @preconcurrency FileStore {
                     throw RPCError(message: String(localized: "getChanges 回执非数组"), name: "badReply")
                 }
                 var files: [DiffFile] = []
-                for change in changes.prefix(20) { // 移动端有界展示
+                for change in changes.prefix(boundedLimit) { // 移动端有界分页展示
                     guard let dict = change.objectValue,
                           let path = dict["path"]?.stringValue else { continue }
                     let displayPath = dict["repoRelativePath"]?.stringValue ?? path
@@ -485,17 +490,12 @@ actor RemoteFileStore: @preconcurrency FileStore {
                         added: added,
                         removed: removed,
                         lines: lines,
-                        // 已暂存 = 桌面 git index 实态（stagePaths 落地结果）：批准标记以
-                        // 桌面实态对账，Store 重建（重连/换工作区）丢内存 localApprovals
-                        // 后「已批准」投影仍可恢复；未暂存维持本地批准回显
                         isApproved: sourceId == "staged" ? true : localApprovals.contains(path),
                         isRejected: localRejections.contains(path),
-                        // git 写面（stagePaths/unstagePaths）用服务端原始 path——web 同参
-                        //（bundle：变更条目 stagePath=n.path；repoRelativePath 仅展示用）
                         stagePath: path))
                 }
                 lastGoodChanges[sourceId] = files
-                hasMoreChangesCache[sourceId] = changes.count > 20
+                hasMoreChangesCache[sourceId] = changes.count > boundedLimit
                 changesFailure[sourceId] = nil
                 return files
             } catch {
@@ -934,6 +934,23 @@ actor RemoteFileStore: @preconcurrency FileStore {
 
     func branchComparisonLabel() async -> String? {
         lastBranchComparisonLabel
+    }
+
+    func repositorySummary() async -> GitRepositorySummary? {
+        guard let connection else { return nil }
+        var builder = JSONObjectBuilder()
+        builder.set("workspacePath", workspace.path)
+        guard let result = try? await connection.call(
+            "git", "getRepositorySummary", .json(.object(builder.fields))),
+              let dict = result.jsonValue?.objectValue else {
+            return nil
+        }
+        let branch = dict["branchName"]?.stringValue ?? dict["branch"]?.stringValue
+        let remote = dict["remoteName"]?.stringValue
+            ?? dict["trackingBranchName"]?.stringValue?.components(separatedBy: "/").first
+        let ahead = dict["ahead"]?.intValue ?? dict["aheadCount"]?.intValue
+        let behind = dict["behind"]?.intValue ?? dict["behindCount"]?.intValue
+        return GitRepositorySummary(branchName: branch, remoteName: remote, ahead: ahead, behind: behind)
     }
 
     /// git.push {workspacePath}：推送当前分支到远端（ZCode git.ts GitPushRequest）。

@@ -273,6 +273,13 @@ Page({
     nav.push('/pages/git/git');
   },
 
+  onOpenApprovals() {
+    wx.redirectTo({
+      url: '/pages/approvals/approvals',
+      fail: function () { wx.reLaunch({ url: '/pages/approvals/approvals' }); },
+    });
+  },
+
   onOpenViewMenu() {
     wx.showActionSheet({
       itemList: model.VIEWS.map((v) => v.label),

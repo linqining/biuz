@@ -79,6 +79,7 @@ struct TabBadge: View {
             .frame(minWidth: 16, minHeight: 16)
             .background(color)
             .clipShape(Capsule())
+            .overlay(Capsule().stroke(T.bgCard, lineWidth: 1.5))
     }
 }
 
@@ -178,21 +179,26 @@ struct SpinnerView: View {
     }
 }
 
-/// 流式输出光标（绿块闪烁）
+/// V-08：流式输出光标（2×15pt 朱砂竖向落笔游标，告别终端荧光绿块）
 struct BlinkingCursor: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = true
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 1.5)
-            .fill(T.green)
-            .frame(width: 7, height: 14)
-            .opacity(visible ? 1 : 0)
+        RoundedRectangle(cornerRadius: 1)
+            .fill(T.seal)
+            .frame(width: 2, height: 15)
+            .opacity(reduceMotion ? 1 : (visible ? 1 : 0.18))
             .onAppear {
+                guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) {
                     visible = false
                 }
             }
     }
 }
+
+typealias StreamingCursorView = BlinkingCursor
 
 // MARK: - 空态 / 加载态（一律不用骨架屏）
 
@@ -213,7 +219,7 @@ struct EmptyStateView: View {
                 .background(T.bgInput)
                 .clipShape(Circle())
             Text(title)
-                .font(T.font(14, .bold))
+                .font(T.fontSerif(16, .semibold))
                 .foregroundColor(T.text)
             Text(detail)
                 .font(T.font(12))
@@ -396,5 +402,95 @@ struct ThinProgressBar: View {
             }
         }
         .frame(height: height)
+    }
+}
+
+// MARK: - V-10 品牌签名：5s lub-dub 朱砂双搏心跳在线点
+
+struct HeartbeatOnlineDot: View {
+    var isOnline: Bool = true
+    var size: CGFloat = 6
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var haloScale: CGFloat = 1.0
+    @State private var haloOpacity: Double = 0.0
+
+    var body: some View {
+        ZStack {
+            if isOnline && !reduceMotion {
+                Circle()
+                    .stroke(T.seal.opacity(0.45), lineWidth: 1.2)
+                    .frame(width: size, height: size)
+                    .scaleEffect(haloScale)
+                    .opacity(haloOpacity)
+            }
+            Circle()
+                .fill(isOnline ? T.seal : T.text3)
+                .frame(width: size, height: size)
+        }
+        .frame(width: size, height: size)
+        .task(id: isOnline && !reduceMotion) {
+            guard isOnline && !reduceMotion else {
+                haloScale = 1.0
+                haloOpacity = 0.0
+                return
+            }
+            // 5s 周期：0..0.65s 双搏 lub-dub，随后静息 4.35s（低功耗且不阻塞 XCUITest 空闲检测）
+            while !Task.isCancelled {
+                haloScale = 1.0
+                haloOpacity = 0.68
+                withAnimation(.easeOut(duration: 0.18)) {
+                    haloScale = 2.15
+                    haloOpacity = 0.0
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if Task.isCancelled { break }
+                haloScale = 1.0
+                haloOpacity = 0.55
+                withAnimation(.easeOut(duration: 0.24)) {
+                    haloScale = 2.35
+                    haloOpacity = 0.0
+                }
+                try? await Task.sleep(nanoseconds: 4_750_000_000)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - U-09 代码与 Diff 一键「自动换行」切换胶囊
+
+struct CodeWrapTogglePill: View {
+    var identifier: String = "code-wrap-toggle"
+    var compact: Bool = false
+
+    var body: some View {
+        let values = CodePreviewSettingsState.shared.values
+        let wrapped = values.wrapLongLines
+        Button {
+            var next = CodePreviewSettings.read()
+            next.wrapLongLines.toggle()
+            CodePreviewSettings.write(next)
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: wrapped ? "text.line.first.and.arrowtriangle.forward" : "arrow.left.and.right.text.vertical")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("自动换行")
+                    .font(T.font(11, .semibold))
+            }
+            .foregroundColor(wrapped ? T.text : T.text2)
+            .padding(.horizontal, compact ? 8 : 10)
+            .padding(.vertical, compact ? 4 : 6)
+            .background(wrapped ? T.bgElevated : T.bgInput)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(wrapped ? T.borderStrong : T.border, lineWidth: 1)
+            )
+            .frame(minHeight: compact ? 32 : 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 }

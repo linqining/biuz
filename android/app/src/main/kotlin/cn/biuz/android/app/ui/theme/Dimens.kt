@@ -58,4 +58,6 @@ object BiuZAlpha {
     const val half = 0.50f
     const val dense = 0.70f
     const val nearSolid = 0.85f
+    /** 落印印面实色浓度（brand/seal/motion-spec.html 0 -> 0.94） */
+    const val stampFace = 0.94f
 }

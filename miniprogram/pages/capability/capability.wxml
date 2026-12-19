@@ -1,5 +1,5 @@
 <view class="page" style="padding-top: {{statusBarHeight}}px">
-  <view class="header">
+  <view class="header" style="padding-right: {{capsuleRightPad}}px">
     <text class="back" bindtap="onBack" data-test="cap-back">‹</text>
     <text class="title">{{title}}</text>
   </view>
@@ -24,12 +24,18 @@
   </view>
 
   <view wx:else class="list" data-test="cap-list">
-    <view class="row" wx:for="{{rows}}" wx:key="id" data-test="cap-row-{{item.id}}">
-      <view class="row-main">
-        <text class="row-title">{{item.title}}</text>
-        <text class="row-sub">{{item.subtitle}}</text>
+    <view class="row {{expandedIds[item.id] ? 'row--expanded' : ''}}" wx:for="{{rows}}" wx:key="id"
+      data-id="{{item.id}}" bindtap="onToggleRow" data-test="cap-row-{{item.id}}">
+      <view class="row-top">
+        <view class="row-main">
+          <text class="row-title">{{item.title}}</text>
+          <text class="row-sub {{expandedIds[item.id] ? 'row-sub--full' : 'row-sub--clamp'}}">{{item.subtitle}}</text>
+        </view>
+        <text wx:if="{{item.badge}}" class="badge">{{item.badge}}</text>
       </view>
-      <text wx:if="{{item.badge}}" class="badge">{{item.badge}}</text>
+      <view class="row-actions" wx:if="{{kind === 'skills'}}">
+        <text class="row-chat-btn" data-name="{{item.title}}" catchtap="onStartSkillChat">发起对话 →</text>
+      </view>
     </view>
   </view>
 </view>
