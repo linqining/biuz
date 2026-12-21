@@ -231,9 +231,23 @@ final class Phase1ViewportAndIATests: XCTestCase {
             let entry = try XCTUnwrap(strings[key] as? [String: Any], "缺少本地化键: \(key)")
             let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any], "缺少 localizations: \(key)")
             let en = try XCTUnwrap(localizations["en"] as? [String: Any], "缺少 en 翻译条目: \(key)")
-            let unit = try XCTUnwrap(en["stringUnit"] as? [String: Any], "缺少 stringUnit: \(key)")
-            let value = try XCTUnwrap(unit["value"] as? String, "缺少英文译文 value: \(key)")
-            XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "英文译文不得为空: \(key)")
+            // 英文复数走 xcstrings 复数变体（`variations.plural.one/other`，2026-12-20 英文
+            // 轮 E12）：计数的键 en 不再有 stringUnit——两种形态都校验译文非空
+            let values: [String]
+            if let unit = en["stringUnit"] as? [String: Any] {
+                values = [try XCTUnwrap(unit["value"] as? String, "缺少英文译文 value: \(key)")]
+            } else {
+                let variations = try XCTUnwrap(en["variations"] as? [String: Any], "缺少 stringUnit: \(key)")
+                let plural = try XCTUnwrap(variations["plural"] as? [String: Any], "缺少 stringUnit: \(key)")
+                XCTAssertNotNil(plural["other"], "英文复数变体必须有 other 形态: \(key)")
+                values = try plural.values.map { form in
+                    let unit = try XCTUnwrap(form as? [String: Any], "英文复数变体形状异常: \(key)")
+                    return try XCTUnwrap(unit["stringUnit"] as? [String: Any], "英文复数变体缺 stringUnit: \(key)")
+                }.map { try XCTUnwrap($0["value"] as? String, "缺少英文译文 value: \(key)") }
+            }
+            for value in values {
+                XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "英文译文不得为空: \(key)")
+            }
         }
     }
 }

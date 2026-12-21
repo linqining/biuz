@@ -236,14 +236,12 @@ final class FeatureCompletionE2ETests: XCTestCase {
         return true
     }
 
-    /// 设置页 → 添加服务器 → 手动输入页
+    /// 未配对根页 → 手动输入页（2026-12 IA：未配对根页 = ConnectHomeView，**无 Tab 栏**，
+    /// 开发者模式下直达 L1 手动连接页——旧口径「设置页 → 添加服务器 → 连接页」随 demo
+    /// 三 Tab 撤除已不可达，套件曾因此在首步「底部 Tab 栏应出现」整片假红）
     private func openManualConnect(_ application: XCUIApplication) {
-        let meTab = element(application, "12-tab-me")
-        XCTAssertTrue(meTab.waitForExistence(timeout: 10), "底部 Tab 栏应出现")
-        meTab.tap()
-        let addRow = element(application, "l4-row-add")
-        XCTAssertTrue(addRow.waitForExistence(timeout: 8), "设置页应有「添加服务器」行")
-        addRow.tap()
+        let manualButton = element(application, "l1-btn-manual")
+        XCTAssertTrue(manualButton.waitForExistence(timeout: 15), "未配对根页应有「手动输入地址连接」入口（开发者模式）")
         openManualPage(application)
     }
 
@@ -259,6 +257,11 @@ final class FeatureCompletionE2ETests: XCTestCase {
 
     private func fillManualConnect(_ application: XCUIApplication, host: String, token: String) {
         XCTAssertTrue(typeInto(element(application, "l1-field-host"), text: host), "服务器地址栏应可输入")
+        // 先点眼睛把 SecureField 切成明文再输入：iOS 把「地址栏 + 密码栏 + 提交」识别为登录表单，
+        // 连接成功后弹系统「保存密码？」（springboard 层，App 树不可见）——2026-12-20 实测该弹窗
+        // 盖住后续页面并吞掉全部手势与断言（test07 假红根因；LayoutAuditTests.connectStub 同口径）
+        let eye = element(application, "l1-act-eye")
+        if eye.waitForExistence(timeout: 2) { eye.tap() }
         XCTAssertTrue(typeInto(element(application, "l1-field-token"), text: token), "令牌栏应可输入")
     }
 
@@ -270,6 +273,24 @@ final class FeatureCompletionE2ETests: XCTestCase {
         } else {
             element(application, "l1-submit-connect").tap()
         }
+        dismissPasswordAlertIfPresent()
+    }
+
+    /// 关掉 iOS「保存密码？」自动填充弹窗的兜底（系统级、盖在 App 上；双语按钮兼容）。
+    /// 先等 alert 出现再找按钮：无弹窗时只付一次短等待（逐标签 waitForExistence 会把每个
+    /// 经手动连接进场的用例拖慢十余秒）
+    @discardableResult
+    private func dismissPasswordAlertIfPresent(timeout: TimeInterval = 1.5) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        guard springboard.alerts.firstMatch.waitForExistence(timeout: timeout) else { return false }
+        for label in ["以后", "稍后", "Not Now", "Don’t Save", "Later"] {
+            let button = springboard.buttons[label]
+            if button.exists {
+                button.tap()
+                return true
+            }
+        }
+        return false
     }
 
     /// 点击输入框并等待键盘弹出（无键盘不 typeText，避免合成事件落空）
@@ -315,7 +336,7 @@ final class FeatureCompletionE2ETests: XCTestCase {
         // test12 的归档入口行距变深，8 次预算+固定 20s 滚不到物化距离——单跑实证）
         let deadline = Date().addingTimeInterval(max(20, Double(maxSwipes) * 2.5))
         for _ in 0..<maxSwipes where Date() < deadline {
-            if isOnScreen(target, application: application), target.isHittable { return true }
+            if isCenterInBand(target, application: application), target.isHittable { return true }
             let upward: Bool
             if target.exists, target.frame.maxY < application.frame.minY + 80 {
                 upward = false   // 目标整体在视口上方 → 向下拖揭示
@@ -331,14 +352,31 @@ final class FeatureCompletionE2ETests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.4)
             // 诊断：滚动失败定位（目标帧应逐轮变化；不变化=手势未作用于滚动容器）
-            if !isOnScreen(target, application: application) {
+            if !isCenterInBand(target, application: application) {
                 let f = target.exists ? NSCoder.string(for: target.frame) : "n/a"
                 let sf = (scrollElement?.exists ?? false)
                     ? NSCoder.string(for: scrollElement!.frame) : "nil"
-                NSLog("scrollDiag exists=\(target.exists) frame=\(f) hittable=\(target.isHittable) up=\(upward) scrollEl=\(sf)")
+                NSLog("scrollDiag exists=\(target.exists) frame=\(f) up=\(upward) scrollEl=\(sf)")
             }
         }
-        return isOnScreen(target, application: application) && target.isHittable
+        return isCenterInBand(target, application: application) && target.isHittable
+    }
+
+    /// 元素**中点**（XCUI 的激活点）落在可见带内、帧有限且非空——问 `isHittable` 之前的
+    /// 几何门：顶部让位导航栏 110pt，底部以 Tab 栏顶沿为界（Tab 栏不在场时留 40pt）。
+    /// 此前只查「中点距屏沿 ≥40pt」：压在 Tab 栏下的行中点照样过门，`isHittable` 直接以
+    /// 「Activation point invalid and no suggested hit point」报**不可恢复**失败（§5-40 同族；
+    /// 2026-12-21 r18 test05 实证：替身列表新增 8 个渲染会话后 sess-e2e-plan 行首帧压在
+    /// Tab 栏下，688s 后红在 scrollToHittable 首轮）。SwiftUI 逗号短路：门不过不问 isHittable。
+    private func isCenterInBand(_ el: XCUIElement, application: XCUIApplication) -> Bool {
+        guard el.exists else { return false }
+        let f = el.frame, b = application.frame
+        guard f.width.isFinite, f.height.isFinite, f.midX.isFinite, f.midY.isFinite,
+              f.width > 0, f.height > 0 else { return false }
+        let tab = element(application, "04-tab-chat")
+        let limit = tab.exists && tab.frame.minY.isFinite ? tab.frame.minY - 8 : b.maxY - 40
+        return f.midX >= b.minX && f.midX <= b.maxX
+            && f.midY >= b.minY + 110 && f.midY <= limit
     }
 
     /// 列表行 → 会话详情（tapUntil 不胜任的导航场景：①tap 后详情 push 有过渡窗，
@@ -357,7 +395,12 @@ final class FeatureCompletionE2ETests: XCTestCase {
         while Date() < deadline {
             if element(application, "05-composer-input").exists { return true }
             scrollToHittable(row, application: application, maxSwipes: 4)
-            if isOnScreen(row, application: application), row.isHittable {
+            // 行帧不得压到底栏：离屏已物化行的陈旧帧可停在「待批」tab 键上（isOnScreen /
+            // isHittable 仍为真），tap 即切走（2026-12-20 test19 录屏实证）——压栏按未就位处理
+            let tabBarTop = element(application, "04-tab-chat").exists
+                ? element(application, "04-tab-chat").frame.minY : CGFloat.greatestFiniteMagnitude
+            if isOnScreen(row, application: application), row.isHittable,
+               row.frame.maxY < tabBarTop - 2 {
                 let frameNow = NSCoder.string(for: row.frame)
                 if frameNow == lastTappedFrame {
                     dragScroll(application, fromDY: 0.5, toDY: 0.42)
@@ -369,6 +412,13 @@ final class FeatureCompletionE2ETests: XCTestCase {
                 row.tap()
             } else {
                 lastTappedFrame = nil
+                // 行骑在 Tab 栏顶沿（中点在栏上、底边压栏）：scrollToHittable 以中点判「已就位」
+                // 不再滚动，这里若不补一小下上拖就空转到超时（2026-12-21 r18 test20 实证：
+                // 替身列表加 8 个渲染会话后 sess-e2e-exitplan 行首停位正骑栏）
+                if isCenterInBand(row, application: application), row.frame.maxY >= tabBarTop - 2 {
+                    dragScroll(application, fromDY: 0.62, toDY: 0.5)
+                    Thread.sleep(forTimeInterval: 0.4)
+                }
             }
             let settle = Date().addingTimeInterval(1.2)
             while Date() < settle {
@@ -485,12 +535,19 @@ final class FeatureCompletionE2ETests: XCTestCase {
             }
         }
         XCTAssertTrue(dismissed || !button.exists, "点击「开始使用」应收起登录 cover")
-        // 登录可能从推入的账户页发起：cover 收起后仍在推入页（TabBar 隐藏），返回一层
-        if !element(application, "04-tab-chat").waitForExistence(timeout: 5) {
+        // 2026-12 IA：未配对（或连接失败）时根页 = ConnectHomeView（扫码主路径，**无 Tab 栏**），
+        // 已连接时才是三 Tab 壳——两者都是「回到主界面」
+        let tabBar = element(application, "04-tab-chat")
+        let connectHome = element(application, "l1-btn-scan")
+        if !(tabBar.waitForExistence(timeout: 5) || connectHome.exists) {
+            // 登录可能从推入的账户页发起：cover 收起后仍在推入页（TabBar 隐藏），返回一层。
+            // 只在两类根页都不在场时才回退——连接首页导航栏的首个按钮是设置齿轮
+            // （00-connect-root-settings），按旧写法盲点会打开设置 sheet（2026-12-20 录屏实证）
             app_navigationBack(application)
         }
-        XCTAssertTrue(element(application, "04-tab-chat").waitForExistence(timeout: 10),
-                      "「开始使用」后应回到主界面")
+        _ = waitUntil(timeout: 10, "「开始使用」后应回到主界面（已连接=三 Tab 壳 / 未配对=连接首页）") {
+            tabBar.exists || connectHome.exists
+        }
     }
 
     /// 测试进程直连替身的 GET 探针（同登录套件 test11 口径，带回执 JSON）
@@ -535,10 +592,13 @@ final class FeatureCompletionE2ETests: XCTestCase {
                                     "替身应收到 OAuth 令牌交换")
         snap(application, "40-login-direct-no-device-guide")
 
-        // 「开始使用」后回到主界面（未连接 → 演示底座可用，不被登录流程卡死）
+        // 「开始使用」后回到主界面且可操作，不被登录流程卡死。2026-12 IA：未配对根页 =
+        // 连接首页（扫码主路径，无 Tab 栏、无列表）——旧断言「演示列表行在场」已无对应物
         tapStartUsing(application)
-        XCTAssertTrue(element(application, "04-row-c1").waitForExistence(timeout: 10),
-                      "无设备直达后主界面应可用（演示列表）")
+        XCTAssertTrue(waitUntil(timeout: 10, "无设备直达后应回到可操作的连接首页") {
+            let scan = element(application, "l1-btn-scan")
+            return scan.exists && scan.isHittable
+        })
     }
 
     // MARK: - 项 1b：注册表已有中继设备 → OAuth 成功后自动对其发起中继连接（失败引导带设备名）
@@ -598,10 +658,12 @@ final class FeatureCompletionE2ETests: XCTestCase {
         XCTAssertTrue(element(app, "o3-act-paste-link").exists, "失败引导应保留「粘贴链接连接」兜底动作")
         snap(app, "41-login-direct-relay-failed-guide")
 
-        // ④ 「开始使用」回主界面（连接失败回演示底座，界面可用不留半开连接）
+        // ④ 「开始使用」回主界面且可操作，界面可用不留半开连接（未配对根页 = 连接首页，同 test01）
         tapStartUsing(app)
-        XCTAssertTrue(element(app, "04-row-c1").waitForExistence(timeout: 10),
-                      "直达失败后主界面应回演示底座可用")
+        XCTAssertTrue(waitUntil(timeout: 10, "直达失败后应回到可操作的连接首页") {
+            let scan = element(app, "l1-btn-scan")
+            return scan.exists && scan.isHittable
+        })
     }
 
     // MARK: - 项 1c：OAuth 成功后「开始使用」落回真实（替身）会话列表（已连接链路不中断）
@@ -638,10 +700,16 @@ final class FeatureCompletionE2ETests: XCTestCase {
 
         // OAuth 全流程成功（替身授权 + 交换）
         performOAuthLogin(application)
-        // 登录直达状态机运转：注册表无中继设备（LAN 配对不属中继设备）→ 引导卡，且
-        // 不打断既有真实连接（无设备直达为纯 UI 面）
-        XCTAssertTrue(application.staticTexts["暂未发现已配对的桌面设备"].waitForExistence(timeout: 12),
-                      "无中继设备时登录直达应展示引导（既有连接不受影响）")
+        // 登录直达状态机运转：本用例前置是**已连接**（LAN 替身）——autoConnectAfterLogin 对已连接
+        // 会话短路返回 .connected（AppSession.autoConnectAfterLogin 首行，2026-10-05 起即如此），
+        // O3 展示「已自动连接桌面端」卡而不是无设备引导（无设备引导由 test01 在未连接前置下覆盖）。
+        // 2026-12-20 实跑取证（单跑 test03：失败时刻层级含「已使用 Z.ai 账号登录」「已自动连接
+        // 桌面端」）——旧断言「暂未发现已配对的桌面设备」自始与产品行为相悖，属陈旧断言而非产品回归。
+        XCTAssertTrue(element(application, "o3-card-autolink-connected").waitForExistence(timeout: 12),
+                      "已连接态登录直达应确认既有连接（不打断真实链路）")
+        XCTAssertFalse(application.staticTexts["暂未发现已配对的桌面设备"].exists,
+                       "已连接时不得误报「未发现已配对设备」引导")
+        XCTAssertTrue(application.staticTexts["已自动连接桌面端"].exists, "已连接卡应带确认文案")
         snap(application, "42-login-direct-over-connected")
 
         // 「开始使用」→ 落回的是真实（替身）会话列表：页脚为执行边界口径、服务器行替身名、
@@ -661,6 +729,40 @@ final class FeatureCompletionE2ETests: XCTestCase {
                       "真实链路在场时不应回退演示数据（mock 置顶行应离场）")
         // 替身侧证据：登录直达全程未破坏 v4 会话链路（sessions-index 快照已下发）
         waitUntil(timeout: 6, "替身应已下发 sessions-index 快照") { stub.sessionsIndexEventFires >= 1 }
+    }
+
+    // MARK: - 走查 D32 回归：首帧协作模式胶囊取桌面投影，不显示陈旧持久值
+
+    /// 用户可见契约（2026-12-20 走查 D32）：错误持久值不得体现为首帧胶囊文案。种子：启动参数
+    /// 注入错误持久值 `-chat.collabMode.sess-e2e-1 plan`（argument domain 优先于持久域，E2E 复位
+    /// 不清它），替身快照 state.config.mode = build → 胶囊自出现起 3s 内的每次采样都不得是 plan 档。
+    /// 注意：本层只守「最终可见胶囊正确」——替身快照到达早于胶囊可查询，**撤掉 D32 修复同样
+    /// 通过**（2026-12-20 负向实测）；区分修复在与否的回归门是单测
+    /// CollabModeFirstFrameProjectionTests（store 有投影 + 事件流静默）。
+    func testD32_collabModeChipFirstFrameUsesDesktopProjection() throws {
+        stub.setSnapshotConfigMode(sessionId: "sess-e2e-1", mode: "build")
+        let application = connectAndEnterMain(
+            launchFresh(extraArguments: ["-chat.collabMode.sess-e2e-1", "plan"]))
+        let row = element(application, "04-row-sess-e2e-1")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "应呈现替身会话行")
+        XCTAssertTrue(openConversation(row, application: application), "应进入会话页")
+        let chip = element(application, "05-chip-mode")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "会话页应有协作模式胶囊")
+        var labels = Set<String>()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            let label = chip.label
+            if !label.isEmpty { labels.insert(label) }
+            usleep(50_000)
+        }
+        XCTAssertFalse(labels.isEmpty, "胶囊应带可读文案")
+        for label in labels {
+            XCTAssertFalse(label.contains("Plan mode") || label.contains("计划模式"),
+                           "首帧胶囊不得显示陈旧持久值（plan 档）；采样=\(labels.sorted())")
+        }
+        XCTAssertTrue(labels.contains { $0.contains("Ask before changes") || $0.contains("变更前确认") },
+                      "首帧胶囊应为桌面投影档（build）；采样=\(labels.sorted())")
+        snap(application, "d32-first-frame-mode-chip")
     }
 
     // MARK: - 项 2：新建会话选项目 → createSession 携带对应 workspace（替身计数断言）
@@ -782,9 +884,11 @@ final class FeatureCompletionE2ETests: XCTestCase {
             element(application, "05-approval-stamp").waitForExistence(timeout: 3)
         }
         XCTAssertTrue(stampSeen, "驳回后应落墨印（05-approval-stamp）")
-        XCTAssertTrue(tapUntil(rejectButton, timeout: 8) {
-            self.waitGoneQuickly(element(application, "05-approval-card"), within: 6)
-        }, "驳回计划后审批卡应随停驻期满撤下")
+        // 首击已由印面在场证实：停驻期内（本用例 5s）落印动画让驳回钮的 AX 帧变 {{inf, inf}, {0, 0}}，
+        // 补点的合成 tap 记「Activation point invalid」失败（不可恢复），元素随卡离树后再报
+        // no matches——2026-12-20 终版构建实跑假红。此处只等卡随停驻期满撤下，不再补点。
+        XCTAssertTrue(waitGoneQuickly(element(application, "05-approval-card"), within: 10),
+                      "驳回计划后审批卡应随停驻期满撤下")
         XCTAssertTrue(waitGoneQuickly(element(application, "05-act-plan-reject"), within: 4),
                       "驳回按钮应随卡撤下")
 
@@ -867,15 +971,28 @@ final class FeatureCompletionE2ETests: XCTestCase {
             stub.lastAcceptedPairingToken == stub.pairingToken && stub.websocketUpgrades >= 1
         })
         XCTAssertTrue(waitDisappear(element(app, "l1-submit-connect"), timeout: 15,
-                                    "LAN 连接成功后连接流程应自动收起（回到设置 Tab）"))
-        XCTAssertTrue(element(app, "l4-row-add").waitForExistence(timeout: 10),
-                      "连接流程收起后应回到主界面（设置 Tab）")
-        openManualConnect(app)
+                                    "LAN 连接成功后连接流程应自动收起"))
+        // 现行 IA（2026-12 三 Tab）：连接后落会话列表，手动连接入口不在列表根页——经
+        // 「设置 Tab → 添加服务器」重开连接流程再进手动页。旧写法在此直接找 l1-btn-manual
+        // （「未配对根页」口径）必红：2026-12-20 终版构建失败录屏取证（已在会话列表上空等 15s）。
+        let meTab = element(app, "12-tab-me")
+        XCTAssertTrue(meTab.waitForExistence(timeout: 10), "连接流程收起后应回到三 Tab 主界面")
+        meTab.tap()
+        let addRow = element(app, "l4-row-add")
+        XCTAssertTrue(addRow.waitForExistence(timeout: 10), "设置页应有「添加服务器」行")
+        scrollToHittable(addRow, application: app)
+        XCTAssertTrue(tapUntil(addRow) { element(app, "l1-btn-manual").exists },
+                      "「添加服务器」应重新打开连接流程")
+        openManualPage(app)
         XCTAssertTrue(typeLink(element(app, "l1-field-host"), text: stub.stubRelayLink),
                       "地址栏应可输入替身中继链接（回读校验一致）")
         submitManualConnect(app)
-        XCTAssertTrue(element(app, "l3-btn-retry").waitForExistence(timeout: 30),
-                      "中继链接应真实发起连接并失败（回环 443 拒连；注册表已 upsert relay 设备）")
+        // 中继链接连接失败的落点随 2026-11-25「断网整屏接管」IA 变成连接门页（13-connection-gate，
+        // 详情带中继设备名「E2E-Relay-Mac · 无法建立 WebSocket」）；旧的 cover 内 L3 失败页
+        // （l3-btn-retry）不再出现（2026-12-21 终版构建失败录屏 + 层级取证）。两形态都认。
+        XCTAssertTrue(waitUntil(timeout: 30, "中继链接应真实发起连接并失败（回环 443 拒连；注册表已 upsert relay 设备）") {
+            element(app, "l3-btn-retry").exists || element(app, "13-connection-gate").exists
+        })
 
         // ② Launch 2：自动重连 LAN（选中服务器），进入替身会话详情
         relaunch(app)

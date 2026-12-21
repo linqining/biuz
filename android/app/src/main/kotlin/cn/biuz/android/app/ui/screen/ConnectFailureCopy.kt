@@ -1,8 +1,18 @@
 package cn.biuz.android.app.ui.screen
 
+import androidx.annotation.StringRes
+import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.common.AppStrings
+import cn.biuz.android.app.ui.common.AppStringsHolder
+
 /**
- * P-017 连接失败 12 种文案（web `webRemoteControlScreenCopy.ts:16-141` zh-CN 全量
+ * P-017 连接失败 14 种文案（web `webRemoteControlScreenCopy.ts:16-141` zh-CN 全量
  * 直译；miniprogram `connection-screen-model.js` FAILURE 同源镜像）。
+ *
+ * 文案单一真相源 = `strings_walk_nonui.xml` / `values-en`（UI 走查修复轮 2026-12-20
+ * 收口：原 Kotlin 内嵌 zh 字面量表在英文 locale 直出中文）。词条按 reason 前缀
+ * `cf_<slug>_*` 落资源；动作标签复用既有键（connect_reconnect / chat_load_retry /
+ * state_action_retry / gate_rescan / login_entry）。
  *
  * ConnectError 类型映射：
  * - Http 401 → invalid-mobile-connection（校验失败）
@@ -24,78 +34,146 @@ data class ConnectFailureCopy(
     val action: String,
 )
 
+/** [ConnectFailureCopy] 的资源 id 底稿（tone / reason 是机读词表 token，非用户可见文案）。 */
+private data class ConnectFailureCopyIds(
+    val tone: String,
+    @StringRes val badge: Int,
+    @StringRes val title: Int,
+    @StringRes val description: Int,
+    @StringRes val detailLabel: Int,
+    val nextSteps: List<Int>,
+    @StringRes val action: Int,
+)
+
 private val FAILURE_COPY = mapOf(
-    "device-not-owned" to ConnectFailureCopy(
-        "device-not-owned", "warning", "账号不匹配", "该设备不属于当前账号",
-        "请使用与电脑端相同的账号登录。", "失败原因",
-        listOf("确认电脑端当前登录的账号。", "切换为相同账号后重新连接。"), "重新连接",
+    "device-not-owned" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_device_not_owned_badge,
+        R.string.cf_device_not_owned_title,
+        R.string.cf_device_not_owned_desc,
+        R.string.cf_detail_reason,
+        listOf(R.string.cf_device_not_owned_step1, R.string.cf_device_not_owned_step2),
+        R.string.connect_reconnect,
     ),
-    "session-not-found" to ConnectFailureCopy(
-        "session-not-found", "warning", "链接不可用", "访问链接已失效",
-        "这次 Web 远程控制链接已经不存在，通常是桌面端重新生成了二维码。", "Relay 返回",
-        listOf("回到桌面端重新打开 Web 远程控制。", "用手机扫描最新二维码。"), "重新加载",
+    "session-not-found" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_session_not_found_badge,
+        R.string.cf_session_not_found_title,
+        R.string.cf_session_not_found_desc,
+        R.string.cf_detail_relay,
+        listOf(R.string.cf_session_not_found_step1, R.string.cf_session_not_found_step2),
+        R.string.chat_load_retry,
     ),
-    "session-expired" to ConnectFailureCopy(
-        "session-expired", "warning", "会话结束", "本次远程控制已结束",
-        "当前远程控制会话已经过期或被桌面端关闭。", "结束原因",
-        listOf("在桌面端重新开启 Web 远程控制。", "用新的链接进入当前工作区。"), "重新加载",
+    "session-expired" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_session_expired_badge,
+        R.string.cf_session_expired_title,
+        R.string.cf_session_expired_desc,
+        R.string.cf_detail_ended,
+        listOf(R.string.cf_session_expired_step1, R.string.cf_session_expired_step2),
+        R.string.chat_load_retry,
     ),
-    "session-conflict" to ConnectFailureCopy(
-        "session-conflict", "warning", "设备接管", "已被其他设备接管",
-        "另一台远程控制设备已经接入，同一时间只能保留一个手机控制端。", "Relay 返回",
-        listOf("继续使用新接入的设备。", "如果要用本设备控制，请重新扫描桌面端二维码。"), "重新连接",
+    "session-conflict" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_session_conflict_badge,
+        R.string.cf_session_conflict_title,
+        R.string.cf_session_conflict_desc,
+        R.string.cf_detail_relay,
+        listOf(R.string.cf_session_conflict_step1, R.string.cf_session_conflict_step2),
+        R.string.connect_reconnect,
     ),
-    "workspace-closed" to ConnectFailureCopy(
-        "workspace-closed", "neutral", "项目关闭", "当前项目已关闭",
-        "电脑端已经关闭了当前项目，手机暂时无法继续访问。", "电脑端返回",
-        listOf("在电脑端重新打开目标项目。", "重新发起远程连接。"), "重新加载",
+    "workspace-closed" to ConnectFailureCopyIds(
+        "neutral",
+        R.string.cf_workspace_closed_badge,
+        R.string.cf_workspace_closed_title,
+        R.string.cf_workspace_closed_desc,
+        R.string.cf_detail_computer,
+        listOf(R.string.cf_workspace_closed_step1, R.string.cf_workspace_closed_step2),
+        R.string.chat_load_retry,
     ),
-    "desktop-disconnected" to ConnectFailureCopy(
-        "desktop-disconnected", "danger", "电脑端离线", "桌面端已离线",
-        "电脑端已经断开连接，当前手机页面不能继续控制电脑端项目。", "服务返回",
-        listOf("确认电脑端应用仍在运行并联网。", "在电脑端重新开启远程控制后再连接。"), "重新连接",
+    "desktop-disconnected" to ConnectFailureCopyIds(
+        "danger",
+        R.string.cf_desktop_disconnected_badge,
+        R.string.cf_desktop_disconnected_title,
+        R.string.cf_desktop_disconnected_desc,
+        R.string.cf_detail_service,
+        listOf(R.string.cf_desktop_disconnected_step1, R.string.cf_desktop_disconnected_step2),
+        R.string.connect_reconnect,
     ),
-    "invalid-mobile-connection" to ConnectFailureCopy(
-        "invalid-mobile-connection", "warning", "校验失败", "手机连接已失效",
-        "当前连接凭证已失效，请重新扫描电脑端的最新二维码。", "失败原因",
-        listOf("不要复用旧截图或旧链接。", "回到电脑端扫描最新二维码。"), "重新连接",
+    "invalid-mobile-connection" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_invalid_mobile_connection_badge,
+        R.string.cf_invalid_mobile_connection_title,
+        R.string.cf_invalid_mobile_connection_desc,
+        R.string.cf_detail_reason,
+        listOf(R.string.cf_invalid_mobile_connection_step1, R.string.cf_invalid_mobile_connection_step2),
+        R.string.connect_reconnect,
     ),
-    "lan-token-expired" to ConnectFailureCopy(
-        "lan-token-expired", "warning", "凭证已更新", "配对凭证已更新",
-        "电脑端重启后本地连接凭证已更新，请重新扫描电脑上的二维码。", "失败原因",
-        listOf("在电脑端查看最新的远程连接二维码。", "用手机重新扫码配对。"), "重新扫码配对",
+    "lan-token-expired" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_lan_token_expired_badge,
+        R.string.cf_lan_token_expired_title,
+        // 同句既有键：zh「电脑端重启后本地连接凭证已更新，请重新扫描电脑上的二维码。」
+        R.string.connect_fail_s_lan_auth_body,
+        R.string.cf_detail_reason,
+        listOf(R.string.cf_lan_token_expired_step1, R.string.cf_lan_token_expired_step2),
+        R.string.gate_rescan,
     ),
-    "desktop-bootstrap-timeout" to ConnectFailureCopy(
-        "desktop-bootstrap-timeout", "warning", "响应超时", "电脑端响应超时",
-        "手机已发起连接，但电脑端没有及时响应。", "超时详情",
-        listOf("确认电脑没有休眠或卡在系统确认弹窗。", "保持电脑和手机网络畅通后重试。"), "重试",
+    "desktop-bootstrap-timeout" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_desktop_bootstrap_timeout_badge,
+        R.string.cf_desktop_bootstrap_timeout_title,
+        R.string.cf_desktop_bootstrap_timeout_desc,
+        R.string.cf_detail_timeout,
+        listOf(R.string.cf_desktop_bootstrap_timeout_step1, R.string.cf_desktop_bootstrap_timeout_step2),
+        R.string.state_action_retry,
     ),
-    "connection-recovery-timeout" to ConnectFailureCopy(
-        "connection-recovery-timeout", "warning", "恢复超时", "连接恢复超时",
-        "手机端连接没有及时恢复，当前页面暂时无法继续同步远程控制。", "恢复详情",
-        listOf("保持手机网络可用后重试。", "如果仍无法恢复，再回到桌面端重新开启 Web 远程控制。"), "重试",
+    "connection-recovery-timeout" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_connection_recovery_timeout_badge,
+        R.string.cf_connection_recovery_timeout_title,
+        R.string.cf_connection_recovery_timeout_desc,
+        R.string.cf_detail_recovery,
+        listOf(R.string.cf_connection_recovery_timeout_step1, R.string.cf_connection_recovery_timeout_step2),
+        R.string.state_action_retry,
     ),
-    "relay-unavailable" to ConnectFailureCopy(
-        "relay-unavailable", "danger", "中转异常", "无法连接中转服务",
-        "手机端无法稳定连接 Web 远程控制中转服务。", "连接详情",
-        listOf("检查手机网络是否可访问外网。", "如果电脑端仍在线，可以稍后刷新重试。"), "重试",
+    "relay-unavailable" to ConnectFailureCopyIds(
+        "danger",
+        R.string.cf_relay_unavailable_badge,
+        R.string.cf_relay_unavailable_title,
+        R.string.cf_relay_unavailable_desc,
+        R.string.cf_detail_connection,
+        listOf(R.string.cf_relay_unavailable_step1, R.string.cf_relay_unavailable_step2),
+        R.string.state_action_retry,
     ),
     // 云中继登录门槛（iOS ConnectError.relayAuthRequired 同构）：桌面端二维码是云中继链接，
     // 手机端未登录即此态——登录后自动重连，或改用局域网直连（免登录）。
-    "relay-auth-required" to ConnectFailureCopy(
-        "relay-auth-required", "warning", "登录门槛", "云中继需要登录 Z.ai 账号",
-        "这台电脑通过云中继连接，需要手机端先登录 Z.ai 账号（与电脑端同一账号）。", "登录状态",
-        listOf("登录成功后会自动连接已配对的电脑。", "如果电脑和手机在同一局域网，也可以改用局域网直连（免登录）。"), "登录 Z.ai 账号",
+    "relay-auth-required" to ConnectFailureCopyIds(
+        "warning",
+        R.string.cf_relay_auth_required_badge,
+        R.string.cf_relay_auth_required_title,
+        R.string.cf_relay_auth_required_desc,
+        R.string.cf_detail_login,
+        listOf(R.string.cf_relay_auth_required_step1, R.string.cf_relay_auth_required_step2),
+        R.string.login_entry,
     ),
-    "unsupported-action" to ConnectFailureCopy(
-        "unsupported-action", "neutral", "暂不支持", "当前动作暂不支持",
-        "Web 远程控制只支持访问桌面端已经打开的工作区。", "限制说明",
-        listOf("先在桌面端打开目标工作区。", "再从手机端选择这个工作区。"), "重新加载",
+    "unsupported-action" to ConnectFailureCopyIds(
+        "neutral",
+        R.string.cf_unsupported_action_badge,
+        R.string.cf_unsupported_action_title,
+        R.string.cf_unsupported_action_desc,
+        R.string.cf_detail_limits,
+        listOf(R.string.cf_unsupported_action_step1, R.string.cf_unsupported_action_step2),
+        R.string.chat_load_retry,
     ),
-    "unexpected-error" to ConnectFailureCopy(
-        "unexpected-error", "danger", "未知异常", "Web 远程控制失败",
-        "打开远程控制页面时发生了未预期错误。", "错误详情",
-        listOf("刷新页面再试一次。", "如果仍然失败，请回到桌面端重新生成二维码。"), "重试",
+    "unexpected-error" to ConnectFailureCopyIds(
+        "danger",
+        R.string.cf_unexpected_error_badge,
+        R.string.cf_unexpected_error_title,
+        R.string.cf_unexpected_error_desc,
+        R.string.cf_detail_error,
+        listOf(R.string.cf_unexpected_error_step1, R.string.cf_unexpected_error_step2),
+        R.string.state_action_retry,
     ),
 )
 
@@ -126,13 +204,30 @@ fun failureReasonForConnectError(
     is cn.biuz.android.connection.ConnectError.RelayAuthRequired -> "relay-auth-required"
 }
 
-fun failureCopyFor(reason: String): ConnectFailureCopy =
-    FAILURE_COPY[reason] ?: FAILURE_COPY[DEFAULT_REASON]!!
+fun failureCopyFor(
+    reason: String,
+    strings: AppStrings = AppStringsHolder.current,
+): ConnectFailureCopy {
+    val (matchedReason, ids) = FAILURE_COPY[reason]?.let { reason to it }
+        ?: (DEFAULT_REASON to FAILURE_COPY[DEFAULT_REASON]!!)
+    return ConnectFailureCopy(
+        reason = matchedReason,
+        tone = ids.tone,
+        badge = strings.get(ids.badge),
+        title = strings.get(ids.title),
+        description = strings.get(ids.description),
+        detailLabel = strings.get(ids.detailLabel),
+        nextSteps = ids.nextSteps.map { strings.get(it) },
+        action = strings.get(ids.action),
+    )
+}
 
 fun failureCopyForConnectError(
     error: cn.biuz.android.connection.ConnectError,
     isRelay: Boolean = false,
-): ConnectFailureCopy = failureCopyFor(failureReasonForConnectError(error, isRelay = isRelay))
+    strings: AppStrings = AppStringsHolder.current,
+): ConnectFailureCopy =
+    failureCopyFor(failureReasonForConnectError(error, isRelay = isRelay), strings)
 
 // MARK: - 失败卡简化呈现层（2026-11-24 交互重构，用户裁决「简化错误信息」）
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -37,9 +39,11 @@ import androidx.compose.ui.unit.sp
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
+import cn.biuz.android.app.ui.common.AppStrings
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBorder
+import java.util.Locale
 import cn.biuz.android.app.ui.theme.BiuZRed
 import cn.biuz.android.app.ui.theme.BiuZRadius
 import cn.biuz.android.app.ui.theme.BiuZSpacing
@@ -82,6 +86,8 @@ fun TaskOutputScreen(
     var stopping by remember { mutableStateOf(false) }
     var stopError by remember { mutableStateOf<String?>(null) }
     var taskTitleState by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val appStrings = remember(context) { AppStrings { id, args -> context.getString(id, *args) } }
 
     LaunchedEffect(sessionId) {
         messages = conversationStore.messages(sessionId)
@@ -90,7 +96,7 @@ fun TaskOutputScreen(
         modelSelection = runCatching { taskStore.taskModelSelection(sessionId) }.getOrNull()
         tokenUsage = runCatching {
             taskStore.taskTokenUsage(sessionId)?.let { usage ->
-                "total ${usage.total} · in ${usage.input} · out ${usage.output}"
+                tokenUsageLine(appStrings, input = usage.input, output = usage.output, total = usage.total)
             }
         }.getOrNull()
         // 行增量：任一事件后重读（内存读，成本低）
@@ -128,6 +134,11 @@ fun TaskOutputScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // A-D9：edge-to-edge 下滚动容器必须收口在系统导航栏之上（本页未用
+                // SettingsPageScaffold，此前只有 statusBarsPadding）——三键导航机型
+                // （不透明 48dp 条）滚到底时「停止任务」被导航键压住下半截；手势导航
+                // 机型也只剩几像素余量（2026-12-20 小屏模拟器双导航模式实拍）
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(BiuZSpacing.md),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
@@ -233,14 +244,32 @@ fun TaskOutputScreen(
     }
 }
 
-/** 轨迹条目（渲染用投影）。 */
+/** 轨迹条目（渲染用投影）。kind 是稳定类型键（分派/比较用它），显示文案走 [labelRes] 资源。 */
 private data class TrajectoryEntry(
     val id: String,
-    val label: String,
+    val kind: TrajectoryKind,
     val accent: androidx.compose.ui.graphics.Color,
     val text: String,
     val meta: String,
+    /** 工具行状态（meta 纯时长；状态词上屏时经 [statusRes] 资源解析） */
+    val status: ToolCallStatus? = null,
 )
+
+/** 轨迹三类稳定类型键（思考/工具/回复——此前用显示文案 label 当比较键，英文轮会判型失效）。 */
+private enum class TrajectoryKind { Thinking, Tool, Reply }
+
+private val TrajectoryKind.labelRes: Int
+    get() = when (this) {
+        TrajectoryKind.Thinking -> R.string.tool_label_thinking
+        TrajectoryKind.Tool -> R.string.tool_label_tool
+        TrajectoryKind.Reply -> R.string.tool_label_reply
+    }
+
+private fun statusRes(status: ToolCallStatus): Int = when (status) {
+    ToolCallStatus.failed -> R.string.status_failed
+    ToolCallStatus.running -> R.string.status_running
+    else -> R.string.tool_status_done
+}
 
 private fun trajectoryEntries(messages: List<ChatMessage>): List<TrajectoryEntry> {
     val entries = ArrayList<TrajectoryEntry>()
@@ -249,7 +278,7 @@ private fun trajectoryEntries(messages: List<ChatMessage>): List<TrajectoryEntry
             entries.add(
                 TrajectoryEntry(
                     id = "${message.id}-think",
-                    label = "思考",
+                    kind = TrajectoryKind.Thinking,
                     accent = androidx.compose.ui.graphics.Color(0xFFA78BFA),
                     text = thought,
                     meta = "",
@@ -257,19 +286,14 @@ private fun trajectoryEntries(messages: List<ChatMessage>): List<TrajectoryEntry
             )
         }
         message.toolCall?.let { tool ->
-            val statusText = when (tool.status) {
-                ToolCallStatus.failed -> "失败"
-                ToolCallStatus.running -> "运行中"
-                else -> "完成"
-            }
             entries.add(
                 TrajectoryEntry(
                     id = "${message.id}-tool",
-                    label = "工具",
+                    kind = TrajectoryKind.Tool,
                     accent = BiuZBlue,
                     text = tool.target,
-                    meta = listOfNotNull(statusText.takeIf { it.isNotBlank() }, tool.duration)
-                        .joinToString(" · "),
+                    meta = tool.duration ?: "",
+                    status = tool.status,
                 ),
             )
         }
@@ -277,7 +301,7 @@ private fun trajectoryEntries(messages: List<ChatMessage>): List<TrajectoryEntry
             entries.add(
                 TrajectoryEntry(
                     id = "${message.id}-text",
-                    label = "回复",
+                    kind = TrajectoryKind.Reply,
                     accent = BiuZText3,
                     text = message.text,
                     meta = "",
@@ -294,16 +318,26 @@ private fun TrajectoryRow(entry: TrajectoryEntry) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val statusText = entry.status?.let { stringResource(statusRes(it)) }
+        val metaText = listOfNotNull(
+            statusText,
+            entry.meta.takeIf { it.isNotEmpty() },
+        ).joinToString(" · ")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier.size(6.dp).clip(CircleShape).background(entry.accent),
             )
-            Text(text = entry.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = entry.accent)
-            if (entry.meta.isNotEmpty()) {
-                Text(text = entry.meta, fontSize = 11.sp, color = BiuZText3)
+            Text(
+                text = stringResource(entry.kind.labelRes),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = entry.accent,
+            )
+            if (metaText.isNotEmpty()) {
+                Text(text = metaText, fontSize = 11.sp, color = BiuZText3)
             }
         }
-        if (entry.label == "回复") {
+        if (entry.kind == TrajectoryKind.Reply) {
             // 回复正文走 markdown（与聊天正文同渲染器；iOS TaskOutputView 同款富文本）
             cn.biuz.android.app.ui.chat.MarkdownText(
                 text = entry.text,
@@ -318,8 +352,44 @@ private fun TrajectoryRow(entry: TrajectoryEntry) {
                 color = BiuZText2,
                 maxLines = 8,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                style = TextStyle(fontFamily = if (entry.label == "工具") FontFamily.Monospace else FontFamily.Default),
+                style = TextStyle(
+                    fontFamily = if (entry.kind == TrajectoryKind.Tool) FontFamily.Monospace else FontFamily.Default,
+                ),
             )
         }
     }
+}
+
+/**
+ * Token 用量行（iOS `TaskOutputView.tokenUsageLine` 同口径）：逐段本地化 + 千分位分组，
+ * 段内标签与数值以不换行空格相连——折行只发生在「·」两侧，不会把「合计」与数值拆到
+ * 两行（2026-12-20 走查：此前是写死的 "total N · in N · out N"，中文态也直出英文且无分组）。
+ */
+internal fun tokenUsageLine(strings: AppStrings, input: Int, output: Int, total: Int): String {
+    fun grouped(value: Int): String = String.format(Locale.getDefault(), "%,d", value)
+    return listOf(
+        strings.get(R.string.task_output_tokens_in, grouped(input)),
+        strings.get(R.string.task_output_tokens_out, grouped(output)),
+        strings.get(R.string.task_output_tokens_total, grouped(total)),
+    ).joinToString(" · ") { segment -> unbreakableSegment(segment) }
+}
+
+/**
+ * 段内禁折行：空格换成不换行空格（拉丁「标签 数值」之间），相邻表意文字之间插词连接符
+ * U+2060——CJK 字间本身就是折行点，只换空格会折出「合 / 计 123,456」（iOS 深色轮实证；
+ * `TaskOutputView.unbreakableSegment` 同口径）。
+ */
+internal fun unbreakableSegment(segment: String): String {
+    val builder = StringBuilder(segment.length + 4)
+    segment.forEachIndexed { index, char ->
+        builder.append(if (char == ' ') '\u00A0' else char)
+        val next = segment.getOrNull(index + 1)
+        if (next != null && char.isIdeographic() && next.isIdeographic()) builder.append('\u2060')
+    }
+    return builder.toString()
+}
+
+private fun Char.isIdeographic(): Boolean {
+    val script = Character.UnicodeScript.of(code)
+    return script == Character.UnicodeScript.HAN
 }

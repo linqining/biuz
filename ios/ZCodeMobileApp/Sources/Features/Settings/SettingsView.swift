@@ -99,9 +99,13 @@ struct SettingsView: View {
                     Task { await refreshNotificationAuthorization() }
                 }
             }
-            // 底部呼吸缓冲：TabBar 已由 RootView.safeAreaInset 避让，模态页无底栏，保留 sp4 即可
+            // 底部呼吸缓冲：模态页无底栏，保留 sp4 即可；Tab 根页另由下方
+            // tabRootBottomAvoidance 补底栏避让（本页是 NavigationStack 根 ScrollView，
+            // 收不到 RootView 的底栏 safeAreaInset——2026-12-19 走查实测末两行被底栏盖住）
             .padding(.bottom, T.sp4)
         }
+        // 仅 Tab 根页（非模态）启用：模态呈现无底栏
+        .tabRootBottomAvoidance(enabled: onClose == nil)
         .scrollIndicators(.hidden)
         .background(T.bg)
         .navigationTitle("")
@@ -151,7 +155,7 @@ struct SettingsView: View {
                 } label: {
                     sessionRow(
                         icon: "laptopcomputer.and.iphone",
-                        title: "设备与配对",
+                        title: String(localized: "设备与配对"),
                         subtitle: pairingSubtitle,
                         online: nil,
                         value: pairingValue)
@@ -165,10 +169,10 @@ struct SettingsView: View {
                     } label: {
                         sessionRow(
                             icon: "laptopcomputer.and.iphone",
-                            title: "服务器",
+                            title: String(localized: "服务器"),
                             subtitle: server.name ?? server.displayName,
                             online: true,
-                            value: session.isConnected ? "已连接" : "已保存")
+                            value: session.isConnected ? String(localized: "已连接") : String(localized: "已保存"))
                     }
                     .accessibilityIdentifier("l4-row-server")
                     Divider().overlay(T.border)
@@ -185,12 +189,12 @@ struct SettingsView: View {
                     } label: {
                         sessionRow(
                             icon: "key",
-                            title: "访问令牌",
+                            title: String(localized: "访问令牌"),
                             subtitle: server.token.isEmpty
-                                ? "免鉴权（--no-token）· Keychain"
+                                ? String(localized: "免鉴权（--no-token）· Keychain")
                                 : "Keychain · \(OAuthCredentialStore.mask(server.token))",
                             online: nil,
-                            value: "更新")
+                            value: String(localized: "更新"))
                     }
                     .accessibilityIdentifier("l4-row-token")
                     Divider().overlay(T.border)
@@ -204,7 +208,7 @@ struct SettingsView: View {
                 } label: {
                     sessionRow(
                         icon: "qrcode.viewfinder",
-                        title: "添加服务器",
+                        title: String(localized: "添加服务器"),
                         subtitle: settings.effectiveDeveloperMode
                             ? String(localized: "扫码 / 剪贴板 / 手动输入")
                             : String(localized: "扫描电脑端二维码配对"),
@@ -257,10 +261,13 @@ struct SettingsView: View {
                     if let online {
                         ProbeDot(reachable: online)
                     }
+                    // UI 走查 E6：副标题允许两行——中文单行不变，英文长句不再截成「…」
                     Text(subtitle)
                         .font(T.font(12))
                         .foregroundColor(T.text3)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()
@@ -336,7 +343,7 @@ struct SettingsView: View {
             } label: {
                 sessionRow(
                     icon: "person",
-                    title: "账户",
+                    title: String(localized: "账户"),
                     subtitle: session.oauthUserInfo.map { "Coding Plan · \($0.displayName)" }
                         ?? String(localized: "连接桌面端无需登录"),
                     online: nil,
@@ -476,7 +483,7 @@ struct SettingsView: View {
         if case .connected(let server) = session.mode {
             return String(localized: "\(server.name ?? server.displayAddress) 在线")
         }
-        return "未连接桌面端"
+        return String(localized: "未连接桌面端")
     }
 
     /// G-034：在线数与实际连接数一致（中继/局域网同一时刻至多 1 条连接）
@@ -490,13 +497,14 @@ struct SettingsView: View {
 
     private var settingGroups: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
-            group("基础设置") {
-                navRow(route: .model, icon: "cpu", title: "模型设置",
-                       subtitle: nil, value: settings.value.model, identifier: "12-row-model")
+            group(String(localized: "基础设置")) {
                 navRow(route: .appearance, icon: "circle.lefthalf.filled", title: "外观",
                        subtitle: nil, value: settings.value.appearance.label, identifier: "12-row-appearance")
                 navRow(route: .language, icon: "globe", title: "语言",
-                       subtitle: nil, value: settings.value.language, identifier: "12-row-language")
+                       // 取值按当前生效偏好即时本地化（与外观行 appearance.label 同口径）——
+                       // 存档字段 language 存的是当时语言的显示串，英文 locale 下直出中文
+                       // 「跟随系统」（2026-12-20 走查第 3 轮英文轮实拍）
+                       subtitle: nil, value: AppLanguagePreference.current().label, identifier: "12-row-language")
                 toggleRow(icon: "bell", title: "通知", subtitle: "任务完成 / 待审批 / 失败本地推送",
                           isOn: Binding(
                             get: { settings.value.notificationsEnabled },
@@ -570,7 +578,7 @@ struct SettingsView: View {
                             }),
                           identifier: "12-row-stream-todos")
             }
-            group("数据与统计") {
+            group(String(localized: "数据与统计")) {
                 navRow(route: .usage, icon: "chart.bar", title: "用量统计",
                        subtitle: String(localized: "连接后同步桌面用量"),
                        value: nil, identifier: "12-row-usage")
@@ -581,7 +589,7 @@ struct SettingsView: View {
                        subtitle: String(localized: "侧栏项目与已移除项目（只读）"),
                        value: nil, identifier: "18-row-projects")
             }
-            group("Agent 能力") {
+            group(String(localized: "Agent 能力")) {
                 // P-09：空壳不可点「个性化」行已移除；钩子/自动归档与存储清理/IM Bot/诊断日志收归开发者模式
                 navRow(route: .skills, icon: "wand.and.stars", title: "技能",
                        subtitle: String(localized: "连接后同步桌面技能"),
@@ -595,7 +603,7 @@ struct SettingsView: View {
                 navRow(route: .plugins, icon: "puzzlepiece.extension", title: "插件商店",
                        subtitle: nil, value: nil, badge: "New", identifier: "12-row-plugins")
                 navRow(route: .automation, icon: "clock.badge.checkmark", title: "自动化",
-                       subtitle: "定时任务与触发器", value: nil, badge: "Beta", identifier: "12-row-automation")
+                       subtitle: String(localized: "定时任务与触发器"), value: nil, badge: "Beta", identifier: "12-row-automation")
                 navRow(route: .savedWorkflows, icon: "flowchart.fill", title: String(localized: "工作流库"),
                        subtitle: String(localized: "已保存工作流与最近运行"), value: nil, identifier: "12-row-workflows")
                 navRow(route: .offPeakTasks, icon: "moon.stars", title: "错峰任务",
@@ -609,9 +617,9 @@ struct SettingsView: View {
             }
             // P-09：低频运维 / 开发者诊断项统一收归开发者模式（7 套 E2E 携带 -ZCodeDevMode 保持可见）
             if settings.effectiveDeveloperMode {
-                group("开发者") {
+                group(String(localized: "开发者")) {
                     navRow(route: .bots, icon: "app.badge.filled", title: "IM Bot",
-                           subtitle: "微信 / 飞书 / Telegram 通道 · 桌面端托管",
+                           subtitle: String(localized: "微信 / 飞书 / Telegram 通道 · 桌面端托管"),
                            value: nil, identifier: "12-row-bot")
                     navRow(route: .hooks, icon: "anchor", title: "钩子",
                            subtitle: String(localized: "任务生命周期钩子（只读）"),
@@ -620,9 +628,9 @@ struct SettingsView: View {
                            subtitle: String(localized: "旧任务按保留时长自动归档（桌面侧设置）"),
                            value: nil, identifier: "12-row-auto-archive")
                     navRow(route: .diagnostics, icon: "stethoscope", title: "诊断与日志",
-                           subtitle: "导出连接日志用于问题反馈", value: nil, identifier: "12-row-diagnostics")
+                           subtitle: String(localized: "导出连接日志用于问题反馈"), value: nil, identifier: "12-row-diagnostics")
                     toggleRow(icon: "hammer.fill", title: "开发者模式",
-                              subtitle: "连接页显示手动输入 / 桌面端开启指引 / 令牌说明",
+                              subtitle: String(localized: "连接页显示手动输入 / 桌面端开启指引 / 令牌说明"),
                               isOn: Binding(
                                 get: { settings.value.developerMode },
                                 set: { newValue in settings.update { $0.developerMode = newValue } }),
@@ -635,7 +643,6 @@ struct SettingsView: View {
     @ViewBuilder
     func destination(for route: SettingsRoute) -> some View {
         switch route {
-        case .model: ModelSettingsView()
         case .appearance: AppearanceSettingsView()
         case .language: LanguageSettingsView()
         case .serverAccount: ServerAccountConfigView()
@@ -643,11 +650,11 @@ struct SettingsView: View {
         case .savedWorkflows:
             RemoteCapabilityListPage(capability: .savedWorkflows, title: String(localized: "工作流库"), icon: "flowchart.fill")
         case .offPeakTasks:
-            RemoteCapabilityListPage(capability: .offPeak, title: "错峰任务", icon: "moon.stars")
+            RemoteCapabilityListPage(capability: .offPeak, title: String(localized: "错峰任务"), icon: "moon.stars")
         case .feedbackTickets:
             // HIDDEN(对齐修复): 入口行已隐藏，此分支不可达；switch 穷尽性无 default 且
             // SettingsRoute.feedbackTickets case 保留（防路由枚举连锁改动，隐藏入口 H1），故本分支留存编译
-            RemoteCapabilityListPage(capability: .feedback, title: "反馈工单", icon: "ladybug")
+            RemoteCapabilityListPage(capability: .feedback, title: String(localized: "反馈工单"), icon: "ladybug")
         case .serverDetail: ServerDetailView()
         case .devices: DevicesPage() // G-034/G-059：真实连接态 + 多机切换，替换硬编码假在线
         case .bots: BotManagementView() // G-001：真实列表/运行态（桌面 botsService 读面），替换静态假数据
@@ -656,16 +663,16 @@ struct SettingsView: View {
             // G-011：连接态接桌面只读清单（listProjectMemories）；未连接路由未连接空态
             // （H9：原 GenericListPage 演示清单为假数据，已删）
             if session.isConnected {
-                RemoteCapabilityListPage(capability: .memory, title: "记忆", icon: "brain")
+                RemoteCapabilityListPage(capability: .memory, title: String(localized: "记忆"), icon: "brain")
             } else {
-                NotConnectedCapabilityPage(icon: "brain", title: "记忆")
+                NotConnectedCapabilityPage(icon: "brain", title: String(localized: "记忆"))
             }
         case .skills:
             // G-011：连接态接桌面技能目录只读读面（getSkillReferenceCatalog）；启停写面维持拦截
             if session.isConnected {
-                RemoteCapabilityListPage(capability: .skills, title: "技能", icon: "wand.and.stars")
+                RemoteCapabilityListPage(capability: .skills, title: String(localized: "技能"), icon: "wand.and.stars")
             } else {
-                NotConnectedCapabilityPage(icon: "wand.and.stars", title: "技能")
+                NotConnectedCapabilityPage(icon: "wand.and.stars", title: String(localized: "技能"))
             }
         case .mcp:
             // G-011：连接态接 MCP 服务器状态只读读面（listMcpServerStatuses）；启停写面维持拦截
@@ -679,16 +686,15 @@ struct SettingsView: View {
             // 确认弹层，zcode-agent.uninstallPlugin 桌面代执行）；P3-11B 市场目录 +
             // 安装已接（getPluginsOverview availablePlugins + installPlugin 确认弹层）
             if session.isConnected {
-                RemoteCapabilityListPage(capability: .plugins, title: "插件商店", icon: "puzzlepiece.extension")
+                RemoteCapabilityListPage(capability: .plugins, title: String(localized: "插件商店"), icon: "puzzlepiece.extension")
             } else {
-                NotConnectedCapabilityPage(icon: "puzzlepiece.extension", title: "插件商店")
+                NotConnectedCapabilityPage(icon: "puzzlepiece.extension", title: String(localized: "插件商店"))
             }
         case .automation: AutomationsView() // G-016：真实列表+运行历史（zcode-agent listAutomations），替换硬编码占位
         case .desktopSettings: DesktopSettingsPage() // P3-11C：settingService get/update（修改带确认弹层）
         case .autoArchive: AutoArchiveSettingsPage() // G43：自动归档（setting 频道两键）
         case .behaviorSettings: BehaviorSettingsPage() // G41：行为设置（setting 频道五键）
         // 027/024/026/018 四页（上游取证 2026-11-10；RemoteSettingsExtrasViews.swift）
-        case .personalization: PersonalizationGuidePage() // web LocalOnlyPersonalizationHint 同口径，零服务调用
         case .hooks: HooksPage() // hooks.loadHooks 只读清单（saveHooks 写面 gate 拦截）
         case .subagents: SubagentsPage() // subagents.list 只读清单（写面 gate 拦截）
         case .projects: ProjectsPage() // project.readTree 只读第一波（写面暂不接）
@@ -770,7 +776,9 @@ struct SettingsView: View {
                 Text(LocalizedStringKey(subtitle))
                     .font(T.font(12))
                     .foregroundColor(T.text3)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Toggle("", isOn: isOn)
@@ -798,7 +806,9 @@ struct SettingsView: View {
                     Text(LocalizedStringKey(subtitle))
                         .font(T.font(12))
                         .foregroundColor(T.text3)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()
@@ -830,353 +840,6 @@ struct SettingsView: View {
         .font(.system(size: 14))
         .foregroundColor(T.accentText)
         .frame(width: 30)
-    }
-}
-
-// MARK: - 模型设置（真实持久化）
-
-struct ModelSettingsView: View {
-    @Environment(AppSettingsModel.self) private var settings
-    @Environment(\.conversationStore) private var conversationStore
-    @Environment(AppSession.self) private var session
-    /// 连接态：模型清单与当前绑定来自桌面 model-selection 通道（与桌面列表一致），
-    /// 列表**只读展示**（H12：绑定由桌面端决定，切换入口在会话输入区）；
-    /// 未连接/演示回退本地缺省清单（离线偏好，可点选本地落态）。
-    @State private var remoteModels: [String] = []
-    @State private var remoteActiveModel: String?
-    @State private var usedRemoteList = false
-    /// H12 连接态只读行的点按提示（2026-10-08 用户复报「模型也不能切换」：静默
-    /// 不响应观感即死交互——上游 model-selection 频道只有读面（providerFacadeServices.ts
-    /// :95-98 getView+onDidChange），桌面默认绑定走本地配置文件（NodeModelSelectionConfig
-    /// Repository）无远程写接口；会话输入区模型胶囊（switchModelConfig 会话级）才是
-    /// 真实切换面，点按一行提示引导）
-    @State private var modelTapHint: String?
-    @State private var modelTapHintClear: Task<Void, Never>?
-
-    /// P3-11B 供应商连接态行（provider-settings.getView 只读投影）：全部 provider 的
-    /// accountState.availability（available|unavailable|unknown）+ unavailableReason
-    /// （web 消费点 providers[].accountState?.availability === 'available' 等，bundle
-    /// 逆向 N8/JHt 映射模型）。只读展示，写面（personal provider 增删改）维持拦截。
-    struct ProviderConnection: Identifiable {
-        let providerId: String
-        /// 桌面回执展示名（【实证·上游仓 provider/facades.ts:149-151】
-        /// ProviderSettingsProviderView extends Pick<ProviderConfigRule, "providerName"|"templateId">；
-        /// 缺席 = 走内置 id 中文映射，再缺席原样 id——2026-10-08 用户报障「供应商没翻译」）
-        let providerName: String?
-        let availability: String?
-        let unavailableReason: String?
-        var id: String { providerId }
-    }
-
-    @State private var providerRows: [ProviderConnection] = []
-    @State private var providerLoadFailed = false
-    @State private var providersLoaded = false
-
-    private let fallbackModels = ["GLM-5.3", "GLM-5", "GLM-4.7"]
-
-    private var models: [String] { usedRemoteList && !remoteModels.isEmpty ? remoteModels : fallbackModels }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: T.sp4) {
-                section("模型") {
-                    ForEach(models, id: \.self) { item in
-                        if usedRemoteList {
-                            // H12（U-8）：连接态列表只读展示——模型绑定由桌面端决定；
-                            // 上游无远程写接口（见 modelTapHint 注释），点按一行提示
-                            // 引导到会话输入区（原「视觉不动、不响应」改显式反馈）
-                            Button {
-                                showModelTapHint()
-                            } label: {
-                                HStack {
-                                    Text(item)
-                                        .font(T.font(15, .medium))
-                                        .foregroundColor(isActiveModel(item) ? T.text : T.text2)
-                                    Spacer()
-                                    if isActiveModel(item) {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundColor(T.accent)
-                                    }
-                                }
-                                .padding(.horizontal, T.sp3)
-                                .frame(minHeight: 48)
-                            }
-                            .accessibilityIdentifier("12-model-\(item)")
-                        } else {
-                            Button {
-                                settings.update { $0.model = item }
-                            } label: {
-                                HStack {
-                                    Text(item)
-                                        .font(T.font(15, .medium))
-                                        .foregroundColor(T.text)
-                                    Spacer()
-                                    if isActiveModel(item) {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundColor(T.accent)
-                                    }
-                                }
-                                .padding(.horizontal, T.sp3)
-                                .frame(minHeight: 48)
-                            }
-                            .accessibilityIdentifier("12-model-\(item)")
-                        }
-                    }
-                }
-                // H12：状态说明行——连接态声明绑定权威源；未连接态声明本地偏好语义
-                Text(usedRemoteList
-                     ? String(localized: "当前绑定由桌面端决定 · 在会话输入区切换模型")
-                     : String(localized: "离线偏好，连接后以桌面清单为准"))
-                    .font(T.font(12))
-                    .foregroundColor(T.text3)
-                // H12 点按提示（3s 自动清除，ChatView switchHint 同款口径）
-                if let modelTapHint {
-                    Text(modelTapHint)
-                        .font(T.font(12))
-                        .foregroundColor(T.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("12-model-tap-hint")
-                }
-                // P3-11B 供应商连接状态（provider-settings.getView 只读；连接态呈现）
-                if session.isConnected {
-                    providerConnectionSection
-                }
-                // P-09：已连接态隐藏仅写本地偏好的误导性思考等级分段器，明确引导至会话输入区按会话切换
-                if session.isConnected || usedRemoteList {
-                    section("思考等级") {
-                        HStack(spacing: T.sp2) {
-                            Image(systemName: "brain")
-                                .font(.system(size: 14))
-                                .foregroundColor(T.accentText)
-                                .frame(width: 24)
-                            Text(String(localized: "思考等级按会话独立生效，请在会话输入框底部点思考胶囊切换（新建会话时亦可在表单中预设）。"))
-                                .font(T.font(13))
-                                .foregroundColor(T.text2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(T.sp3)
-                        .accessibilityIdentifier("12-thought-per-session-hint")
-                    }
-                } else {
-                    section("思考等级") {
-                        ZSegmentedPicker(
-                            items: ThoughtLevel.allCases,
-                            label: \.label,
-                            selection: Binding(
-                                get: { settings.value.thoughtLevel },
-                                set: { newValue in settings.update { $0.thoughtLevel = newValue } }),
-                            identifierPrefix: "12-seg-thought")
-                    }
-                    Text("思考等级越高，Agent 推理越深入，但响应更慢、额度消耗更快。")
-                        .font(T.font(12))
-                        .foregroundColor(T.text3)
-                }
-            }
-            .padding(T.sp4)
-        }
-        .background(T.bg)
-        .navigationTitle("模型设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .task(id: ObjectIdentifier(conversationStore)) {
-            guard let remote = conversationStore as? RemoteConversationStore,
-                  let info = await remote.modelSelectionView(), !info.models.isEmpty else {
-                remoteModels = []
-                remoteActiveModel = nil
-                usedRemoteList = false
-                return
-            }
-            remoteModels = info.models
-            remoteActiveModel = info.activeModel
-            usedRemoteList = true
-        }
-        // 连接态变化时重取（task(id:) 首次出现即执行；避免开页未连接→随后连接停在加载态）
-        .task(id: session.isConnected) { await loadProviderConnections() }
-    }
-
-    /// 只读模型行点按提示（3s 自动清除；ChatView showSwitchHint 同款口径）
-    private func showModelTapHint() {
-        modelTapHintClear?.cancel()
-        modelTapHint = String(localized: "连接态由桌面端绑定 · 请在会话输入区点模型胶囊切换")
-        modelTapHintClear = Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run { modelTapHint = nil }
-        }
-    }
-
-    // MARK: P3-11B 供应商连接状态（provider-settings.getView 只读面）
-
-    /// provider-settings 频道 getView 无参调用（web providerSettingsService.getView()
-    /// 同参；gate 该频道仅拦写命令，读面放行）。回执 providers[] 键组【移植·bundle 逆向】：
-    /// {providerId, providerName?, enabled?, executable?, accountState?: {availability,
-    /// unavailableReason?, connectionKey?, current?}, effectiveConfig: {access…}, …}——
-    /// 移动端只读消费 providerId + accountState 两键，缺键宽容（无 accountState = 未知态）。
-    private func loadProviderConnections() async {
-        let connection = session.connection
-        guard connection.isActive else {
-            providerRows = []
-            providerLoadFailed = false
-            providersLoaded = false
-            return
-        }
-        do {
-            let result = try await connection.call("provider-settings", "getView", .undefined)
-            providerRows = (result.jsonValue?["providers"]?.arrayValue ?? []).compactMap { item in
-                guard let d = item.objectValue,
-                      let providerId = d["providerId"]?.stringValue else { return nil }
-                let state = d["accountState"]?.objectValue
-                return ProviderConnection(
-                    providerId: providerId,
-                    providerName: d["providerName"]?.stringValue,
-                    availability: state?["availability"]?.stringValue,
-                    unavailableReason: state?["unavailableReason"]?.stringValue)
-            }
-            providerLoadFailed = false
-            providersLoaded = true
-        } catch {
-            // 读面失败态：清空 + 失败标记（section 呈如实文案，不臆造连接态）
-            providerRows = []
-            providerLoadFailed = true
-            providersLoaded = true
-        }
-    }
-
-    /// availability 原值 → 胶囊（web 三值词表：available/unavailable/unknown）
-    private static func availabilityPill(_ provider: ProviderConnection) -> StatusPill {
-        switch provider.availability {
-        case "available":
-            return StatusPill(text: String(localized: "可用"), kind: .done, compact: true)
-        case "unavailable":
-            return StatusPill(text: String(localized: "不可用"), kind: .err, compact: true)
-        default: // "unknown" / accountState 缺席
-            return StatusPill(text: String(localized: "未知"), kind: .wait, compact: true)
-        }
-    }
-
-    /// 供应商行展示名回退序：providerName（桌面权威）→ 内置 id 中文映射 → 原样 id。
-    /// 内置六 id【实证·上游仓 shared/src/model-provider-types.ts:7-14 BUILTIN_MODEL_
-    /// PROVIDER_IDS】；品牌词逐字取自 id（zai→Z.ai、bigmodel→BigModel），档位词与
-    /// 模型面板套餐分组（parseModelSelectionView planName）同口径
-    static func providerDisplayName(_ provider: ProviderConnection) -> String {
-        // trim 判空与上游同语义（config-service.ts:204 providerName?.trim() || null——
-        // 空白串视同缺席，防止旧数据残留空白名）
-        if let name = provider.providerName?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
-            return name
-        }
-        switch provider.providerId {
-        case "account:zai-individual-coding-plan":
-            return String(localized: "Z.ai 个人套餐")
-        case "account:zai-team-coding-plan":
-            return String(localized: "Z.ai 团队套餐")
-        case "account:zai-start-plan":
-            return String(localized: "Z.ai 体验套餐")
-        case "account:bigmodel-individual-coding-plan":
-            return String(localized: "BigModel 个人套餐")
-        case "account:bigmodel-team-coding-plan":
-            return String(localized: "BigModel 团队套餐")
-        case "account:bigmodel-start-plan":
-            return String(localized: "BigModel 体验套餐")
-        default:
-            return provider.providerId
-        }
-    }
-
-    /// 拒因中文化（【实证·上游仓 shared/src/account-provider-state.ts:7-11】
-    /// accountProviderUnavailableReasonSchema 四值；credential-failed 语义=凭据获取/
-    /// 校验失败，不能据此断言 OAuth 已失效——注释逐字）；未知值原样透出（宽容解析
-    /// ≠协议事实，§4.3）
-    static func unavailableReasonText(_ reason: String?) -> String? {
-        switch reason {
-        case "not-authenticated":
-            return String(localized: "未认证")
-        case "not-connected":
-            return String(localized: "未连接")
-        case "credential-failed":
-            return String(localized: "凭据校验失败")
-        case "not-entitled":
-            return String(localized: "未订阅该套餐")
-        default:
-            return reason
-        }
-    }
-
-    @ViewBuilder
-    private var providerConnectionSection: some View {
-        section("供应商连接状态") {
-            if !providerRows.isEmpty {
-                ForEach(providerRows) { provider in
-                    HStack(spacing: T.sp2) {
-                        Image(systemName: "checkmark.seal")
-                            .font(.system(size: 14))
-                            .foregroundColor(T.accentText)
-                            .frame(width: 30)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(Self.providerDisplayName(provider))
-                                .font(T.font(15))
-                                .foregroundColor(T.text)
-                                .lineLimit(1)
-                            if let reason = Self.unavailableReasonText(provider.unavailableReason),
-                               !reason.isEmpty {
-                                Text(reason)
-                                    .font(T.font(12))
-                                    .foregroundColor(T.text3)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                        Self.availabilityPill(provider)
-                    }
-                    .padding(.horizontal, T.sp3)
-                    .frame(minHeight: 48)
-                    .accessibilityIdentifier("12-provider-row-\(provider.providerId)")
-                }
-            } else if providersLoaded, providerLoadFailed {
-                Text(String(localized: "供应商连接状态读取失败 · 下拉或稍后重进本页重试"))
-                    .font(T.font(12))
-                    .foregroundColor(T.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(T.sp3)
-                    .accessibilityIdentifier("12-provider-failed")
-            } else if providersLoaded {
-                Text(String(localized: "桌面端未返回供应商清单"))
-                    .font(T.font(12))
-                    .foregroundColor(T.text3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(T.sp3)
-                    .accessibilityIdentifier("12-provider-empty")
-            } else {
-                HStack(spacing: T.sp2) {
-                    ProgressView().scaleEffect(0.7)
-                    Text(String(localized: "正在读取供应商状态…"))
-                        .font(T.font(12))
-                        .foregroundColor(T.text3)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(T.sp3)
-                .accessibilityIdentifier("12-provider-loading")
-            }
-        }
-    }
-
-    /// 连接态打勾以桌面绑定为准；本地偏好仅用于演示/离线回退清单
-    private func isActiveModel(_ item: String) -> Bool {
-        if usedRemoteList, let active = remoteActiveModel {
-            return item == active
-        }
-        return settings.value.model == item
-    }
-
-    @ViewBuilder
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: T.sp2) {
-            Text(title).font(T.font(12, .semibold)).foregroundColor(T.text3).padding(.leading, 2)
-            VStack(spacing: 0) { content() }
-                .background(T.bgCard)
-                .clipShape(RoundedRectangle(cornerRadius: T.rL))
-        }
     }
 }
 
@@ -1469,8 +1132,8 @@ struct LanguageSettingsView: View {
         }
         // 同步既有偏好字段（语言页展示 + 兼容旧存档语义；现已有本页消费点）
         let display = switch option {
-        case .system: "跟随系统"
-        case .zhHans: "简体中文"
+        case .system: String(localized: "跟随系统")
+        case .zhHans: String(localized: "简体中文")
         case .english: "English"
         }
         settings.update { $0.language = display }

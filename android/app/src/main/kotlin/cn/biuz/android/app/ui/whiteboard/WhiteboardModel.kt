@@ -117,19 +117,26 @@ object WhiteboardBoardStore {
      *  每 workspace 保留最近活动的一块——重开屏不丢笔画，与 web 面板关闭再开同体验）。 */
     private val boards = LinkedHashMap<String, WhiteboardDocument>()
 
+    /**
+     * 取活动板（缺席时以 [defaultName] 建新板）。defaultName 由调用方 Composable 经
+     * stringResource(R.string.whiteboard_title) 预解析传入——纯 model 层不持资源，
+     * 英文 locale 新板名随语言（进程内存活、不持久化，改名即刻生效）。
+     */
     @Synchronized
-    fun boardFor(workspaceKey: String): WhiteboardDocument =
+    fun boardFor(workspaceKey: String, defaultName: String): WhiteboardDocument =
         boards.getOrPut(workspaceKey) {
-            WhiteboardDocument(name = defaultName())
+            WhiteboardDocument(name = defaultName)
         }
 
     /** 换 workspace（会话切换）时取不同板；键同 web 口径。 */
     @Synchronized
-    fun mutate(workspaceKey: String, mutation: (WhiteboardDocument) -> WhiteboardDocument): WhiteboardDocument {
-        val next = mutation(boardFor(workspaceKey))
+    fun mutate(
+        workspaceKey: String,
+        defaultName: String,
+        mutation: (WhiteboardDocument) -> WhiteboardDocument,
+    ): WhiteboardDocument {
+        val next = mutation(boardFor(workspaceKey, defaultName))
         boards[workspaceKey] = next
         return next
     }
-
-    private fun defaultName(): String = "白板"
 }

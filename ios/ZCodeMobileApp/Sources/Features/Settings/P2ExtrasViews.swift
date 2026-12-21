@@ -553,7 +553,8 @@ struct UsageStatsView: View {
                 .clipShape(RoundedRectangle(cornerRadius: T.rL))
             }
         } else {
-            Text(String(localized: "App 用量分布：桌面端未提供（getAppUsageStats 不可用）"))
+            // 去术语（2026-12-19 UI 走查：普通模式也看得到 RPC 方法名）——技术标识只留在代码注释
+            Text(String(localized: "App 用量分布：当前桌面端暂未提供"))
                 .font(T.font(11))
                 .foregroundColor(T.text3)
                 .accessibilityIdentifier("12-usage-app-missing")
@@ -1035,7 +1036,7 @@ struct DiagnosticsExportView: View {
             exportURL = url
             errorText = nil
         } catch {
-            errorText = String(localized: "导出失败 · \(error.localizedDescription)")
+            errorText = String(localized: "导出失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -1061,8 +1062,10 @@ struct RemoteCapabilityPlaceholderPage: View {
     let icon: String
     /// 读面失败原文（可选；空 = 清单确实为空，不是失败）
     var failureDetail: String? = nil
-    @Environment(AppSession.self) private var session
-    @State private var reloadToken = 0
+    /// 「重新检查」= 重发本页读面（宿主 load()）。此前 CTA 只给占位页自己的 @State
+    /// reloadToken +1 再 `.id(reloadToken)`——仅重建占位视图自身，宿主 `.task(id:)`
+    /// 的 token 不动、RPC 不重发，点了毫无反应（2026-12-21 清查实证）
+    var onRetry: (() -> Void)? = nil
 
     var body: some View {
         EmptyStateView(
@@ -1074,9 +1077,8 @@ struct RemoteCapabilityPlaceholderPage: View {
                 : String(localized: "读取失败"),
             detail: failureDetail ?? String(localized: "桌面端没有\(title)相关数据；可稍后重新检查。"),
             cta: String(localized: "重新检查"),
-            ctaAction: { reloadToken += 1 },
+            ctaAction: { onRetry?() },
             ctaIdentifier: "12-capability-act-reload")
-            .id(reloadToken)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
     }
@@ -1230,7 +1232,7 @@ struct RemoteCapabilityListPage: View {
                 // 失败把服务端/RPC 原文带上屏——「尚未接入」是旧文案，不能当失败原因
                 // 的唯一解释（AGENTS §5-12 禁静默吞错）
                 RemoteCapabilityPlaceholderPage(title: title, icon: icon,
-                                               failureDetail: loadFailureText)
+                                               failureDetail: loadFailureText, onRetry: { Task { await load() } })
             }
         }
         .navigationTitle(title)
@@ -2145,7 +2147,10 @@ struct RemoteCapabilityListPage: View {
                             title: d["workflowName"]?.stringValue
                                 ?? d["name"]?.stringValue ?? runId,
                             subtitle: started.isEmpty ? String(localized: "最近运行") : String(format: String(localized: "最近运行 · %@"), started),
-                            badge: String(localized: "运行"))
+                            // E14（2026-12-20 英文走查）：徽标此前取「运行」——该键 en 是动词原形
+                            // 「Run」，挂在「最近运行」行上读成按钮；改用过去式专用键（zh 词面
+                            // 「已运行」反而更准，en「Ran」）。「运行」键另有按钮调用点，不能改其译文。
+                            badge: String(localized: "已运行"))
                     }
                 }
                 rows = loaded
@@ -3561,10 +3566,10 @@ struct AutoArchiveSettingsPage: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, T.sp4)
                 case .loaded:
-                    settingsCard(title: "自动归档") {
+                    settingsCard(title: String(localized: "自动归档")) {
                         settingsToggleRow(
-                            title: "自动归档旧任务",
-                            subtitle: "超过保留时长的旧任务自动移入归档",
+                            title: String(localized: "自动归档旧任务"),
+                            subtitle: String(localized: "超过保留时长的旧任务自动移入归档"),
                             isOn: Binding(
                                 get: { enabled },
                                 set: { newValue in
@@ -3727,14 +3732,14 @@ struct BehaviorSettingsPage: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, T.sp4)
                 case .loaded:
-                    settingsCard(title: "交互") {
+                    settingsCard(title: String(localized: "交互")) {
                         // 审批响应方式（web zcodeInteractionBehavior 两枚举 Select）→
                         // 触屏用两行勾选承载（原生 Picker .inline 在纸底卡里是系统蓝勾，
                         // 与品牌印色不一致）
                         settingsLabelRow(title: "审批响应方式")
                         settingsCheckRow(
-                            title: "排队等待确认",
-                            detail: "新审批排队，处理完一条再来下一条",
+                            title: String(localized: "排队等待确认"),
+                            detail: String(localized: "新审批排队，处理完一条再来下一条"),
                             identifier: "12-behavior-interaction-queue",
                             selected: interactionBehavior == "queue",
                             disabled: busyKey != nil) {
@@ -3743,8 +3748,8 @@ struct BehaviorSettingsPage: View {
                             }
                         settingsRowDivider()
                         settingsCheckRow(
-                            title: "逐条引导确认",
-                            detail: "每条审批立即弹出，逐条确认",
+                            title: String(localized: "逐条引导确认"),
+                            detail: String(localized: "每条审批立即弹出，逐条确认"),
                             identifier: "12-behavior-interaction-guide",
                             selected: interactionBehavior == "guide",
                             disabled: busyKey != nil) {
@@ -3753,8 +3758,8 @@ struct BehaviorSettingsPage: View {
                             }
                         settingsRowDivider()
                         settingsToggleRow(
-                            title: "提问自动继续",
-                            subtitle: "Agent 提问后按默认答案自动继续",
+                            title: String(localized: "提问自动继续"),
+                            subtitle: String(localized: "Agent 提问后按默认答案自动继续"),
                             isOn: Binding(
                                 get: { askAutoResolution },
                                 set: { newValue in
@@ -3767,10 +3772,10 @@ struct BehaviorSettingsPage: View {
                     // P-09：「显示思考过程」与「显示待办」已合一至设置首页「基础设置」（本地+远端双写），此处不再三处重复；
                     // 存储保留项（完整保留模型 IO）收归开发者模式。
                     if appSettings.effectiveDeveloperMode {
-                        settingsCard(title: "数据") {
+                        settingsCard(title: String(localized: "数据")) {
                             settingsToggleRow(
-                                title: "完整保留模型输入输出",
-                                subtitle: "关闭时只保留近期轮次，节省磁盘",
+                                title: String(localized: "完整保留模型输入输出"),
+                                subtitle: String(localized: "关闭时只保留近期轮次，节省磁盘"),
                                 isOn: Binding(
                                     get: { modelIoRetention },
                                     set: { newValue in

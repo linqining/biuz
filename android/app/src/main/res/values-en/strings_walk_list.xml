@@ -1,0 +1,182 @@
+<resources>
+    <!-- UI walk-through fix round (2026-12-20): English for strings added in
+         values/strings_walk_list.xml. iOS wording reused where Localizable.xcstrings
+         already carries an English translation. -->
+
+    <!-- Sessions list (SessionsScreen) -->
+    <string name="sess_watchdog_retry">Desktop hasn\'t returned the chat list yet (initialization incomplete) · Tap to retry</string>
+    <string name="sess_switching">Switching…</string>
+    <string name="sess_ws_switch_title">Switch workspace</string>
+    <string name="sess_ws_switch_empty">Desktop didn\'t report a workspace list — the current workspace is all there is</string>
+    <string name="sess_group_create">＋ New group</string>
+    <string name="sess_group_create_title">New group</string>
+    <string name="sess_group_menu_color">Change color</string>
+    <string name="sess_group_rename">Rename group</string>
+    <string name="sess_group_pin_top">Pin to top</string>
+    <string name="sess_group_move_up">Move up one</string>
+    <string name="sess_group_ungroup">Ungroup</string>
+    <string name="sess_group_no_chats">No chats yet</string>
+    <string name="sess_pinned_collapse">Collapse pinned</string>
+    <string name="sess_pinned_more_fmt">Show more pinned (%1$d)</string>
+    <string name="sess_move_group_title">Move to group</string>
+    <string name="sess_move_group_menu">Move to group…</string>
+    <string name="sess_move_group_hint">Enter a group name (a new group is created if it doesn\'t exist)</string>
+    <string name="sess_act_move">Move to</string>
+    <string name="sess_group_name">Group name</string>
+    <string name="sess_act_create">Create</string>
+    <string name="sess_ungroup_title_fmt">Dissolve group &quot;%1$s&quot;?</string>
+    <string name="sess_ungroup_message">Chats in this group stay in the chat list after the group is removed</string>
+    <string name="sess_pick_workspace">Choose project workspace</string>
+    <string name="sess_fork">Derived conversation</string>
+    <string name="sess_attach_max">Up to 10 attachments</string>
+    <string name="sess_attach_too_large">Each attachment can\'t exceed 20 MB</string>
+
+    <!-- Files (FilesScreen) -->
+    <string name="files_push_fail_fmt">Push failed: %1$s</string>
+    <string name="files_pushed">Pushed</string>
+    <string name="files_push_confirm">Confirm push</string>
+    <string name="files_cd_graph">Commit graph</string>
+    <string name="files_cd_commit">Commit</string>
+    <string name="files_cd_changes_only">Changed only</string>
+    <string name="files_copied_mention_paste_fmt">Copied mention %1$s — paste it into a chat</string>
+    <string name="files_copied_mention_fmt">Copied mention %1$s</string>
+    <string name="files_copied_path_fmt">Copied path %1$s</string>
+    <string name="files_copy_path">Copy path</string>
+    <string name="files_git_commit_title">Git commit</string>
+    <string name="files_git_identity_checking">Checking desktop Git identity…</string>
+    <string name="files_git_identity_missing">Desktop Git user or email is not configured — commits are unavailable</string>
+    <string name="files_commit_msg_hint">Enter commit message</string>
+    <string name="files_commit_gen_busy">Generating commit message…</string>
+    <string name="files_commit_gen">Generate commit message</string>
+    <string name="files_commit_gen_fail">Couldn\'t generate a commit message — write one manually</string>
+    <string name="files_commit_stage_empty">Staging area is empty — approve or stage files in the change list before committing</string>
+    <string name="files_committing">Committing…</string>
+    <string name="files_commit_act_fmt">Commit changes (%1$d staged)</string>
+    <string name="files_commit_confirm_title">Commit these changes?</string>
+    <string name="files_commit_confirm_msg_fmt">Will commit %1$d staged files:&#10;%2$s</string>
+    <plurals name="files_commit_confirm_msg_fmt_pl">
+        <item quantity="one">Will commit %1$d staged file:&#10;%2$s</item>
+        <item quantity="other">Will commit %1$d staged files:&#10;%2$s</item>
+    </plurals>
+    <string name="files_commit_fail_fmt">Commit failed: %1$s</string>
+    <string name="files_commit_confirm">Confirm commit</string>
+    <string name="files_graph_title">Commit graph</string>
+    <string name="files_graph_empty">No commits yet</string>
+    <string name="files_cd_share">Share</string>
+    <string name="files_preview_pdf">PDFs can\'t be previewed on mobile yet</string>
+    <string name="files_preview_binary">Binary files can\'t be previewed as text</string>
+    <string name="files_preview_desktop_fmt">Open on the desktop to view the full content (%1$s)</string>
+    <string name="files_linenums_on">Line numbers on</string>
+    <string name="files_linenums_off">Line numbers off</string>
+    <string name="files_wrap_on">Wrap on</string>
+    <string name="files_wrap_off">Wrap off</string>
+
+    <!-- Desktop settings (DesktopSettingsScreen): enum choice labels / edit validation -->
+    <string name="desktop_value_follow_default">Use default</string>
+    <string name="desktop_value_days_fmt">%1$d days</string>
+    <string name="desktop_invalid_int_fmt">&quot;%1$s&quot; expects an integer (input: %2$s)</string>
+    <string name="desktop_invalid_double_fmt">&quot;%1$s&quot; expects a number (input: %2$s)</string>
+    <string name="desktop_invalid_parse">Change failed · couldn\'t parse the input</string>
+    <!-- Desktop UI language options: language endonyms, same word in both tables -->
+    <string name="desktop_lang_zh_cn">中文简体</string>
+    <string name="desktop_lang_en_us">English</string>
+    <string name="desktop_lang_ja_jp">日本語</string>
+    <string name="desktop_lang_ko_kr">한국어</string>
+    <string name="desktop_lang_es_es">Español</string>
+    <string name="desktop_lang_pt_br">Português (BR)</string>
+    <string name="desktop_lang_ru_ru">Русский</string>
+    <string name="desktop_lang_id_id">Bahasa Indonesia</string>
+    <string name="desktop_lang_hi_in">हिन्दी</string>
+    <string name="desktop_lang_tr_tr">Türkçe</string>
+
+    <!-- Usage stats (UsageStatsScreen, app usage section) -->
+    <string name="usage_app_dist_title">App usage breakdown</string>
+    <string name="usage_m_total_tokens">Total tokens</string>
+    <string name="usage_m_peak_tokens">Peak day tokens</string>
+    <string name="usage_m_total_sessions">Total sessions</string>
+    <string name="usage_m_total_turns">Total turns</string>
+    <string name="usage_m_active_days">Active days</string>
+    <string name="usage_m_days_value_fmt">%1$d days</string>
+    <string name="usage_m_cache_hit">Cache hit rate</string>
+    <string name="usage_m_longest_session">Longest session</string>
+    <string name="usage_m_streak">Active streak</string>
+    <string name="usage_m_favorite_model">Favorite model</string>
+    <string name="usage_model_share_title">Model usage share</string>
+    <string name="usage_tool_rank_title">Top tool calls</string>
+    <string name="usage_calls_fmt">%1$d calls</string>
+
+    <!-- Login (LoginScreen) -->
+    <string name="login_failed_generic">Sign-in failed</string>
+    <string name="login_title">Sign in to Seal</string>
+    <string name="login_dev_paste_entry">Developer: paste a ZCode JWT manually</string>
+    <string name="login_dev_paste_title">Developer: paste ZCode JWT</string>
+    <string name="login_dev_paste_hint">Copy localStorage[\'zcodejwttoken\'] from a signed-in web session. For integration testing of the device directory / Relay V2 only.</string>
+    <string name="login_dev_save_continue">Save and continue</string>
+    <string name="login_debug_account">Debug account</string>
+    <string name="login_err_open_page_fmt">Couldn\'t open the authorization page (%1$s)</string>
+    <string name="login_err_network">network error</string>
+    <string name="login_err_http_fmt">Authorization page returned HTTP %1$s</string>
+    <string name="login_err_render_fmt">Authorization page renderer exited unexpectedly (%1$s) — tap reload</string>
+
+    <!-- Command center (CommandCenterScreen) -->
+    <string name="cmd_recent_sessions">Recent conversations</string>
+    <string name="cmd_no_sessions">No matching chats</string>
+    <string name="cmd_no_files">No matching files</string>
+
+    <!-- Connection banner (BiuZApp) -->
+    <string name="conn_banner_connecting">Connecting to desktop…</string>
+    <string name="conn_banner_failed">Desktop connection failed</string>
+    <string name="conn_banner_disconnected">Disconnected · Showing data from before the drop</string>
+    <string name="conn_banner_reconnect">Reconnect</string>
+
+    <!-- Projects (ProjectsScreen) -->
+    <string name="proj_restored_fmt">Restored %1$s</string>
+    <string name="proj_removed_fmt">Removed %1$s</string>
+    <string name="proj_deleted_fmt">Deleted %1$s and its data</string>
+
+    <!-- Devices (DevicesScreen) -->
+    <string name="dev_online">Online</string>
+    <string name="dev_offline">Offline</string>
+    <string name="dev_relay_suffix">" · Cloud relay"</string>
+    <string name="dev_suffix_offline">" · Offline"</string>
+
+    <!-- Share preview (SharePreviewScreen) -->
+    <string name="share_load_fail">Failed to load share preview</string>
+    <string name="share_role_you">You</string>
+
+    <!-- Hooks (HooksScreen) -->
+    <string name="hooks_enabled_fmt">Enabled %1$s</string>
+    <string name="hooks_disabled_fmt">Disabled %1$s</string>
+    <string name="hooks_deleted_fmt">Deleted %1$s</string>
+
+    <!-- Archives (ArchivesScreen) -->
+    <string name="archives_unarchive_fail_fmt">Failed to unarchive %1$d items · %2$s</string>
+    <plurals name="archives_unarchive_fail_fmt_pl">
+        <item quantity="one">Failed to unarchive %1$d item · %2$s</item>
+        <item quantity="other">Failed to unarchive %1$d items · %2$s</item>
+    </plurals>
+
+    <!-- Local notifications (LocalNotificationCoordinator) -->
+    <string name="notif_fallback_task_title">Task chat</string>
+    <string name="notif_fallback_session_title">Chat</string>
+    <!-- 连接层文案资源映射（ConnectErrorCopy.kt；:connection 为 JVM 模块无法持有资源） -->
+    <string name="connect_err_headline_http_401">Cannot verify the access token</string>
+    <string name="connect_err_headline_http">Server returned an error</string>
+    <string name="connect_err_headline_protocol">Protocol version mismatch</string>
+    <string name="connect_err_headline_empty_workspaces">Workspace list is empty</string>
+    <string name="connect_err_headline_handshake">Protocol handshake failed</string>
+    <string name="connect_err_headline_transport">Cannot establish WebSocket</string>
+    <string name="connect_err_friendly_http_401">The pairing credentials were updated. Scan the QR code again.</string>
+    <string name="connect_err_friendly_http">The desktop service returned an error. Try again later.</string>
+    <string name="connect_err_friendly_timeout">The computer isn\'t responding. Make sure the desktop app is open and on the same network.</string>
+    <string name="connect_err_friendly_protocol">The desktop app is out of date. Update it and try again.</string>
+    <string name="connect_err_friendly_empty_workspaces">No project is open on the computer. Open one on the desktop first.</string>
+    <string name="connect_err_friendly_handshake">Handshake with the computer failed. Make sure the desktop app is up to date.</string>
+    <string name="connect_err_friendly_transport">Can\'t reach the computer. Make sure the desktop app is running and on the same network.</string>
+    <string name="connect_parse_err_unrecognizable">Unrecognized address: paste a full link or host:port (missing scheme/port)</string>
+    <string name="connect_parse_err_missing_port">Unrecognized address: missing port (desktop default 3030)</string>
+    <string name="connect_err_friendly_relay_auth">Remote access requires signing in with the same Z.ai account as the computer.</string>
+    <string name="connect_err_code_protocol">PROTOCOL %1$s · expected remote v1 · v4 v3</string>
+    <string name="connect_err_code_relay_auth">relay-auth-required · missing sign-in credentials (JWT)</string>
+    <string name="server_default_display_name">My desktop</string>
+</resources>

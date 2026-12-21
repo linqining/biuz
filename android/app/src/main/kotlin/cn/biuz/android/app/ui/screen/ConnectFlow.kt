@@ -1,6 +1,7 @@
 package cn.biuz.android.app.ui.screen
 
 import android.content.Context
+import androidx.annotation.StringRes
 import cn.biuz.android.app.R
 import cn.biuz.android.connection.AppSession
 import cn.biuz.android.connection.ServerConfig
@@ -18,9 +19,19 @@ import java.util.UUID
  * - 解析失败 → 返回用户可读错误文案（内联红字，f-err 口径），不发起连接。
  *
  * 错误文案资源化（设置里程碑对账裁决「服务层错误串也进资源」）：本面 UI 自持提示
- * （空输入）经 [context] 取资源（双语）；协议层解析错误（ConnectURLParser.Failure
- * .error.message）仍是数据面原文，原样透传。
+ * （空输入）经 [context] 取资源（双语）；协议层解析错误（ConnectURLParser.Failure）
+ * 是纯枚举，`:protocol` 的 `.error.message` 是中文字面量——英文 locale 内联红字直出
+ * 中文（2026-12-20 小屏模拟器实证「Unrecognized address」位直出中文），UI 一律经
+ * [ParseError.messageRes] 取资源（zh 词面与 `:protocol` 原常量逐字一致）。
  */
+
+/** 解析错误 → 资源（`:protocol` 是纯 JVM 模块无法持有资源；与 iOS ConnectURLParser 同词面）。 */
+@StringRes
+internal fun ConnectURLParser.ParseError.messageRes(): Int = when (this) {
+    ConnectURLParser.ParseError.missingScheme, ConnectURLParser.ParseError.unrecognizable ->
+        R.string.connect_parse_err_unrecognizable
+    ConnectURLParser.ParseError.missingPort -> R.string.connect_parse_err_missing_port
+}
 internal object ConnectFlow {
 
     /**
@@ -50,7 +61,7 @@ internal object ConnectFlow {
                     connectDirect(session, parsed.parsed.copy(token = parsed.parsed.token ?: token))
                     null
                 }
-                is ConnectURLParser.ParseResult.Failure -> parsed.error.message
+                is ConnectURLParser.ParseResult.Failure -> context.getString(parsed.error.messageRes())
             }
         }
     }

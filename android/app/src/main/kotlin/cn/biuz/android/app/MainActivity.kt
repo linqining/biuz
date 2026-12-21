@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.settings.AppAppearance
 import cn.biuz.android.app.settings.AppLanguagePreference
 import cn.biuz.android.app.ui.BiuZApp
+import cn.biuz.android.app.ui.common.AppStringsHolder
 import cn.biuz.android.app.ui.theme.BiuZTheme
 import cn.biuz.android.connection.SharePreviewClient
 import java.util.Locale
@@ -58,7 +59,12 @@ class MainActivity : ComponentActivity() {
     private val openSessionIdState = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(wrapLocale(newBase))
+        val wrapped = wrapLocale(newBase)
+        // 非 UI 类（ChatViewModel / CronHumanizer / ConnectFailureCopy 等）文案解析口：
+        // 装在**已包 locale 的 base context** 上，strings 解析与应用内语言档同源；
+        // 页面切语言重建 Activity 时本函数重跑即刷新（UI 走查修复轮 2026-12-20）。
+        AppStringsHolder.install { id, args -> wrapped.getString(id, *args) }
+        super.attachBaseContext(wrapped)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

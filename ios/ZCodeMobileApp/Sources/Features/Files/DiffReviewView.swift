@@ -655,7 +655,7 @@ struct CommitGraphPage: View {
     static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale.current   // 跟随 App 生效语言，不写死 zh_CN
         return formatter
     }()
 }

@@ -142,8 +142,8 @@ final class CompletenessUnitTests: XCTestCase {
         let settings = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
         XCTAssertEqual(settings.appearance, .dark)
         XCTAssertEqual(settings.notificationsEnabled, false)
-        XCTAssertEqual(settings.model, "GLM-5")
-        XCTAssertEqual(settings.thoughtLevel, .high)
+        // 旧档仍带已移除的 model/thoughtLevel 键（2026-12-21 随模型设置页删除）：
+        // 自定义解码逐键 decodeIfPresent，未知键忽略、其余偏好不丢
         XCTAssertEqual(settings.language, "English")
         XCTAssertEqual(settings.developerMode, false, "旧档缺键应落默认关")
     }

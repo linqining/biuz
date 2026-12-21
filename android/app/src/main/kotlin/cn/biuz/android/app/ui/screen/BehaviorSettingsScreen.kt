@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import cn.biuz.android.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +62,10 @@ fun BehaviorSettingsScreen(
     val store = surface.conversation
     val scope = rememberCoroutineScope()
     val connected = mode is AppSession.Mode.Connected
+    // 失败文案在组合期解析：LaunchedEffect / 点击回调不是组合作用域，取不到 stringResource
+    val needConnectionText = stringResource(R.string.settings_need_connection)
+    val loadFailedText = stringResource(R.string.settings_load_failed)
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     var phase by remember { mutableStateOf<BehaviorPhase>(BehaviorPhase.Loading) }
     var interactionBehavior by remember { mutableStateOf("queue") }
@@ -84,13 +90,13 @@ fun BehaviorSettingsScreen(
 
     LaunchedEffect(connected, surface.epoch) {
         if (!connected) {
-            phase = BehaviorPhase.Failed("连接桌面端后可读写")
+            phase = BehaviorPhase.Failed(needConnectionText)
             return@LaunchedEffect
         }
         phase = BehaviorPhase.Loading
         val settings = runCatching { store.behaviorSettings() }.getOrNull()
         if (settings == null) {
-            phase = BehaviorPhase.Failed("设置读取失败（连接中断或桌面端不支持）")
+            phase = BehaviorPhase.Failed(loadFailedText)
         } else {
             applySettings(settings)
             phase = BehaviorPhase.Loaded
@@ -109,12 +115,12 @@ fun BehaviorSettingsScreen(
             if (failure == null) {
                 onApplied()
             } else {
-                errorText = "写入失败：$failure"
+                errorText = context.getString(R.string.settings_write_failed_fmt, failure)
             }
         }
     }
 
-    SettingsPageScaffold(title = "行为设置", onBack = onBack) {
+    SettingsPageScaffold(title = stringResource(R.string.behavior_title), onBack = onBack) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -125,7 +131,7 @@ fun BehaviorSettingsScreen(
             Spacer(Modifier.height(BiuZSpacing.sm))
             when (val current = phase) {
                 is BehaviorPhase.Loading -> Text(
-                    text = "读取中…",
+                    text = stringResource(R.string.settings_loading),
                     fontSize = 13.sp,
                     color = BiuZText3,
                     modifier = Modifier
@@ -142,7 +148,7 @@ fun BehaviorSettingsScreen(
                             .testTag("12-behavior-failed"),
                     )
                     Text(
-                        text = "重试",
+                        text = stringResource(R.string.state_action_retry),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = BiuZAccent,
@@ -153,7 +159,7 @@ fun BehaviorSettingsScreen(
                                     phase = BehaviorPhase.Loading
                                     val settings = runCatching { store.behaviorSettings() }.getOrNull()
                                     if (settings == null) {
-                                        phase = BehaviorPhase.Failed("设置读取失败（连接中断或桌面端不支持）")
+                                        phase = BehaviorPhase.Failed(loadFailedText)
                                     } else {
                                         applySettings(settings)
                                         phase = BehaviorPhase.Loaded
@@ -167,9 +173,9 @@ fun BehaviorSettingsScreen(
                 BehaviorPhase.Loaded -> {
                     // 与设置主页同一设计语言：分组标题 + 纸底卡 + 48/56dp 行（原为
                     // 自绘 SectionCard + 12sp 胶囊 chips——2026-11-25 用户报「设计风格不符」）
-                    SettingsGroup(title = "交互") {
+                    SettingsGroup(title = stringResource(R.string.behavior_group_interaction)) {
                         Text(
-                            text = "审批响应方式",
+                            text = stringResource(R.string.behavior_approval_response),
                             style = MaterialTheme.typography.labelMedium,
                             color = BiuZText3,
                             modifier = Modifier.padding(
@@ -179,7 +185,7 @@ fun BehaviorSettingsScreen(
                             ),
                         )
                         SettingsCheckRow(
-                            title = "排队等待确认",
+                            title = stringResource(R.string.behavior_queue),
                             selected = interactionBehavior == "queue",
                             testTagId = "12-behavior-interaction-queue",
                             onClick = {
@@ -190,7 +196,7 @@ fun BehaviorSettingsScreen(
                         )
                         HorizontalDivider(color = BiuZBorder)
                         SettingsCheckRow(
-                            title = "逐条引导确认",
+                            title = stringResource(R.string.behavior_guide),
                             selected = interactionBehavior == "guide",
                             testTagId = "12-behavior-interaction-guide",
                             onClick = {
@@ -201,8 +207,8 @@ fun BehaviorSettingsScreen(
                         )
                         HorizontalDivider(color = BiuZBorder)
                         SettingsToggleRow(
-                            title = "提问自动继续",
-                            subtitle = "Agent 提问后按默认答案自动继续",
+                            title = stringResource(R.string.behavior_ask_auto),
+                            subtitle = stringResource(R.string.behavior_ask_auto_sub),
                             isOn = askAutoResolution,
                             onToggle = { newValue ->
                                 write("askUserQuestionAutoResolutionEnabled", JSONValue.Bool(newValue)) {
@@ -214,10 +220,10 @@ fun BehaviorSettingsScreen(
                         )
                     }
                     // P-09：「显示思考过程」与「显示待办」已在设置主页统一承载并双向同步，此处不再重复罗列防多处脑裂
-                    SettingsGroup(title = "数据") {
+                    SettingsGroup(title = stringResource(R.string.behavior_group_data)) {
                         SettingsToggleRow(
-                            title = "完整保留模型输入输出",
-                            subtitle = "关闭时只保留近期轮次，节省磁盘",
+                            title = stringResource(R.string.behavior_modelio),
+                            subtitle = stringResource(R.string.behavior_modelio_sub),
                             isOn = modelIoRetention,
                             onToggle = { newValue ->
                                 write("modelIoFullRetentionEnabled", JSONValue.Bool(newValue)) {
@@ -232,7 +238,7 @@ fun BehaviorSettingsScreen(
                         Text(text = it, fontSize = 12.sp, color = BiuZRed)
                     }
                     Text(
-                        text = "这些设置写入桌面端并即时生效。",
+                        text = stringResource(R.string.behavior_footer),
                         fontSize = 11.sp,
                         color = BiuZText3,
                     )

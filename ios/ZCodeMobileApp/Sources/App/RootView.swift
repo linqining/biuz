@@ -28,6 +28,8 @@ struct RootView: View {
     @State private var pendingSessionIDs: Set<String> = []
     @State private var didEnterBackground = false
     @State private var wakeBannerDismissTask: Task<Void, Never>?
+    /// 底栏（横幅 + tab 栏）safeAreaInset 内容的实测高度；0 = 底栏未渲染
+    @State private var bottomBarInsetHeight: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -106,8 +108,20 @@ struct RootView: View {
                     ZCodeTabBar()
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                // 底栏实际占位高度实测（不含被背景延伸盖住的安全区）：供 Tab 根页
+                // ScrollView 对账补差（TabRootBottomAvoidance——设置/待批两页作为
+                // NavigationStack 根视图收不到本 inset，2026-12-19 走查实测）
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onChange(of: geometry.size.height, initial: true) { _, height in
+                                bottomBarInsetHeight = height
+                            }
+                    }
+                }
             }
         }
+        .environment(\.bottomBarInsetHeight, bottomBarInsetHeight)
         .animation(.easeOut(duration: 0.22), value: router.isPushing)
         .animation(.easeOut(duration: 0.2), value: wakeBannerCount)
         .onChange(of: router.selectedTab) { _, tab in
@@ -553,8 +567,10 @@ struct ReconnectLoadingPage: View {
         }
         .padding(.horizontal, T.sp6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(T.bg.ignoresSafeArea())
-        .accessibilityIdentifier("13-connection-gate")
+        // 容器标识挂背景层：挂在整个 VStack 上会把全部子元素的 identifier 覆盖成
+        // 「13-connection-gate」（iOS 27 a11y 树实拍——重连/重扫/离线缓存/上次连接
+        // 五个锚点全部失名，走查与 E2E 按钮锚点查不到；2026-12-20 走查第 3 轮）
+        .background(T.bg.ignoresSafeArea().accessibilityIdentifier("13-connection-gate"))
     }
 }
 
@@ -869,7 +885,7 @@ private struct PendingApprovalWakeBanner: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(T.text3)
-                    .frame(width: 40, height: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

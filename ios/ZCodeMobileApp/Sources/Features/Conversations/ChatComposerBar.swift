@@ -9,9 +9,7 @@ import UniformTypeIdentifiers
 // 只读 chips（model-selection.getView 真实数据，缺数据不渲染），演示态沿用本机设置。
 
 struct ComposerBar: View {
-    @Environment(AppSettingsModel.self) private var settings
     @Environment(AppSession.self) private var session
-    /// 管理模型页跳转（2026-11-25 批4：模型选择器页脚「管理模型」→ 设置.模型）
     @Environment(AppRouter.self) private var router
     /// 触发面板 @ 文件检索（G38 wave5 注入的 fileStore 环境沿视图树下达）
     @Environment(\.fileStore) private var fileStore
@@ -23,6 +21,10 @@ struct ComposerBar: View {
     var onMention: () -> Void = {}
     /// P-07 白板面板唤起（由 `+` 附件菜单接力呈现）
     var onOpenWhiteboard: () -> Void = {}
+    /// 触发候选面板（/ $ # @）高度上限：默认 176；小屏 + 键盘下由宿主 ChatView 按消息区
+    /// 余量收紧（2026-12-20 走查 D24，见 ChatView.reconcileTriggerMenuReserve）
+    var triggerMenuMaxHeight: CGFloat = ComposerBar.defaultTriggerMenuMaxHeight
+    static let defaultTriggerMenuMaxHeight: CGFloat = 176
     /// U-6 发送失败持久错误行（非 3s 自动消失）：失败时置位 + 草稿已由 viewModel
     /// 回填；清除时机 = 发送成功 / 用户手动编辑 draft / 离开会话（数据安全提示
     /// 必须显式关闭）
@@ -34,6 +36,15 @@ struct ComposerBar: View {
     @State private var dictation = SpeechDictationController()
     /// 触发面板 @ 文件命中（draft "@" query 防抖 searchFiles；250ms web 同窗）
     @State private var triggerFileHits: [FileNode] = []
+    /// D30 工具行溢出测量（2026-12-20 走查）：胶囊行内容宽 / 可视宽 / 滚动偏移——英文态
+    /// 四枚胶囊已占满 402pt，末尾「@」被裁成一道弧、小屏上整枚不可见且无任何「可横滑」提示。
+    @State private var chipsContentWidth: CGFloat = 0
+    @State private var chipsVisibleWidth: CGFloat = 0
+    @State private var chipsOffsetX: CGFloat = 0
+    private static let chipRowSpace = "composer.chipRow"
+    /// 渐隐宽度取 16：SE 中文态「…| 🧠 high」整枚可见、仅「@」被裁——24 会把 high 胶囊右端
+    /// 也扫进渐隐区（已完整可见的胶囊不该被压暗），16 恰好只盖被裁的那一枚
+    private static let chipFadeWidth: CGFloat = 16
 
     // P1-1 附件三来源（底部 sheet 拍照/照片图库/文件）
     @State private var showAttachmentSource = false
@@ -158,7 +169,10 @@ struct ComposerBar: View {
             // web 同构："/" = 桌面 config slashCommands + 内建集；"$" = skills 频道技能；
             // "#" = 会话检索；"@" = 插件 + 文件。选中插入见各分支——尾随空格终止菜单）
             if composerTrigger != nil {
+                // D24：候选面板最后测量（layoutPriority(-1)）——竖向空间不足时先让位给
+                // 输入行/采纳行/横杆，面板自身在 slashMenu 内按提案收缩、内部滚动
                 slashMenu
+                    .layoutPriority(-1)
             }
             // 3.17.2 输入预测 ghost hint（灰字续写，点按采纳拼到草稿尾部）。仅连接态 +
             // Host 能力门开启时 store 才返候选；无 hint 不渲染整行（同附件条「无排队不渲染」）
@@ -294,9 +308,6 @@ struct ComposerBar: View {
                             showSwitchHint(String(localized: "模型列表获取失败 · 桌面端未回执，点按重试"))
                         }
                     }
-                },
-                onManageModels: {
-                    router.pushSettings(.model)
                 })
         }
         // P2-7 压缩确认（主键普通按钮非 destructive——压缩不丢数据、
@@ -537,17 +548,13 @@ struct ComposerBar: View {
         }
     }
 
-    /// 面板档位：固定选择器定高；思考清单长度不定，medium/large 双档 + 面板内滚动
+    /// 面板档位：全部按行数定高（PresentationDetent.composerOptionFitted）
+    ///
+    /// 2026-12-20 走查 D23（小屏 375×667）：思考档此前固定 `[.medium, .large]`——medium 只有
+    /// 约半屏，四档清单放不下，**当前选中项（high）首现即被取消钮裁掉一半**，不滚动看不到
+    /// 自己选的是哪档。统一为与协作/投递同口径的按行数定高；行数多到超屏时系统封顶 + 面板内滚动。
     private func composerSheetDetents(_ kind: ComposerSheetKind) -> Set<PresentationDetent> {
-        switch kind {
-        case .thought:
-            return [.medium, .large]
-        case .collaboration, .delivery:
-            let rows: Int = (kind == .collaboration)
-                ? ComposerModeStore.collaborationModes.count
-                : ComposerModeStore.deliveryModes.count
-            return [.height(CGFloat(152 + rows * 68 + (kind.footer != nil ? 24 : 0)))]
-        }
+        [.composerOptionFitted(rows: composerSheetOptions(kind).count, hasFooter: kind.footer != nil)]
     }
 
     private func selectCollaborationMode(_ mode: String) {
@@ -602,7 +609,12 @@ struct ComposerBar: View {
                     .accessibilityIdentifier("05-composer-mode-row")
                 }
 
-                modelThoughtCompositePill(viewModel.modelSelection)
+                // 模型/思考胶囊仅连接态渲染（数据源 = 桌面 model-selection 投影）；未连接
+                // 不再显示本地假值「GLM-5.3 · 中」（2026-12-21 用户裁决：无 RPC 支撑的
+                // 配置面移除，与模型设置页同批）
+                if viewModel.isReadOnly {
+                    modelThoughtCompositePill(viewModel.modelSelection)
+                }
 
                 Button {
                     onMention()
@@ -640,6 +652,41 @@ struct ComposerBar: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(viewModel.modelSelection != nil ? "05-composer-remote-chips" : "05-composer-tools")
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onChange(of: proxy.size.width, initial: true) { _, width in
+                            chipsContentWidth = width
+                        }
+                        .onChange(of: proxy.frame(in: .named(Self.chipRowSpace)).minX, initial: true) { _, minX in
+                            chipsOffsetX = -minX
+                        }
+                }
+            }
+        }
+        .coordinateSpace(.named(Self.chipRowSpace))
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onChange(of: proxy.size.width, initial: true) { _, width in
+                        chipsVisibleWidth = width
+                    }
+            }
+        }
+        // D30：横向溢出时两端渐隐（掩码，不叠色——深浅色主题与纸底同构）——只在一侧确有
+        // 被裁内容时出现；内容不溢出（中文大屏四枚 + @ 全可见）时掩码为整块不透明零变化
+        .mask {
+            HStack(spacing: 0) {
+                if chipsFadeLeading {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.chipFadeWidth)
+                }
+                Rectangle().fill(.black)
+                if chipsFadeTrailing {
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: Self.chipFadeWidth)
+                }
+            }
         }
         .onAppear {
             guard viewModel.isReadOnly, !modeDisclaimerShown else { return }
@@ -648,98 +695,81 @@ struct ComposerBar: View {
         }
     }
 
+    /// 滚离起点（左侧有被裁内容）→ 起点侧渐隐
+    private var chipsFadeLeading: Bool { chipsOffsetX > 1 }
+    /// 尚未滚到末尾（右侧有被裁内容）→ 末尾侧渐隐
+    private var chipsFadeTrailing: Bool {
+        chipsContentWidth > chipsVisibleWidth + 1
+            && chipsOffsetX + chipsVisibleWidth < chipsContentWidth - 1
+    }
+
     /// 模型 + 思考复合胶囊（同一胶囊容器承载两个独立可点热区，保持 05-chip-model 与 05-chip-thought）
     @ViewBuilder
     private func modelThoughtCompositePill(_ selection: ModelSelectionInfo?) -> some View {
-        let modelText = selection?.activeModel ?? (viewModel.isReadOnly ? settings.value.model : settings.value.model)
+        // 投影缺席（getView 未回执且 state 无 modelSelection）显示占位符，不借本地偏好名冒充
+        let modelText = selection?.activeModel ?? "--"
         let thoughtText: String = {
-            if let selection {
-                let modelLevels = selection.activeModel.flatMap { selection.thoughtByModel[$0] } ?? selection.thoughtLevels
-                if let active = selection.activeThoughtLevel, !active.isEmpty {
-                    return active
-                } else if !modelLevels.isEmpty {
-                    return String(localized: "思考")
-                } else {
-                    return "--"
-                }
+            guard let selection else { return "--" }
+            let modelLevels = selection.activeModel.flatMap { selection.thoughtByModel[$0] } ?? selection.thoughtLevels
+            if let active = selection.activeThoughtLevel, !active.isEmpty {
+                return active
+            } else if !modelLevels.isEmpty {
+                return String(localized: "思考")
             } else {
-                return settings.value.thoughtLevel.label
+                return "--"
             }
         }()
 
         HStack(spacing: 0) {
-            if viewModel.isReadOnly {
-                Button {
-                    if selection != nil {
-                        presentModelPicker()
-                    } else {
-                        Task { await retryThenOpenModelPanel() }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(modelText)
-                            .font(T.font(11, .medium))
-                            .lineLimit(1)
-                            .frame(maxWidth: 136)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundColor(T.text3)
-                    }
-                    .foregroundColor(T.text2)
-                    .padding(.leading, T.sp2)
-                    .padding(.trailing, 7)
-                    .frame(minHeight: 30)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+            Button {
+                if selection != nil {
+                    presentModelPicker()
+                } else {
+                    Task { await retryThenOpenModelPanel() }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("05-chip-model")
-
-                Rectangle()
-                    .fill(T.border)
-                    .frame(width: 1, height: 14)
-
-                Button {
-                    openComposerPanel(.thought)
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "brain")
-                            .font(.system(size: 10))
-                        Text(thoughtText)
-                            .font(T.font(11, .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(T.text2)
-                    .padding(.leading, 7)
-                    .padding(.trailing, T.sp2)
-                    .frame(minHeight: 30)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("05-chip-thought")
-            } else {
+            } label: {
                 HStack(spacing: 4) {
-                    Text(modelText).font(T.font(11, .medium)).lineLimit(1)
+                    Text(modelText)
+                        .font(T.font(11, .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: 136)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundColor(T.text3)
                 }
                 .foregroundColor(T.text2)
                 .padding(.leading, T.sp2)
                 .padding(.trailing, 7)
                 .frame(minHeight: 30)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("05-chip-model")
 
-                Rectangle()
-                    .fill(T.border)
-                    .frame(width: 1, height: 14)
+            Rectangle()
+                .fill(T.border)
+                .frame(width: 1, height: 14)
 
+            Button {
+                openComposerPanel(.thought)
+            } label: {
                 HStack(spacing: 3) {
-                    Image(systemName: "brain").font(.system(size: 10))
-                    Text(thoughtText).font(T.font(11, .medium)).lineLimit(1)
+                    Image(systemName: "brain")
+                        .font(.system(size: 10))
+                    Text(thoughtText)
+                        .font(T.font(11, .medium))
+                        .lineLimit(1)
                 }
                 .foregroundColor(T.text2)
                 .padding(.leading, 7)
                 .padding(.trailing, T.sp2)
                 .frame(minHeight: 30)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("05-chip-thought")
         }
         .background(
             Capsule()
@@ -938,7 +968,75 @@ struct ComposerBar: View {
 
     private var slashMenu: some View {
         let trigger = composerTrigger
-        return ScrollView {
+        // D24 让位形态（2026-12-20 走查，小屏 375×667 + 键盘）：首选 ideal = min(内容高,
+        // 上限)——小内容收缩、大内容封顶可滚（面板三联症同款修饰符顺序：frame 出有界提案 →
+        // fixedSize 取 ideal）；宿主提案不足时取第二候选——接受更小高度、面板内滚动。
+        // 本视图带 layoutPriority(-1) 最后测量，输入行等固定行先按 ideal 占位，不再被
+        // 溢出居中排布挤到键盘之下
+        return ViewThatFits(in: .vertical) {
+            triggerMenuList(trigger: trigger)
+                .frame(maxHeight: triggerMenuMaxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+            triggerMenuList(trigger: trigger)
+                .frame(maxHeight: triggerMenuMaxHeight)
+        }
+        .background(T.bgCard)
+        .clipShape(RoundedRectangle(cornerRadius: T.rM))
+        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(trigger?.symbol == "$" ? "05-skill-menu"
+            : trigger?.symbol == "#" ? "05-session-menu"
+            : trigger?.symbol == "@" ? "05-mention-menu"
+            : "05-slash-menu")
+        // 数据装载：技能/插件懒加载一次；# 会话与 @ 文件按 query 防抖检索
+        //（web deferred query 同窗；.task(id:) 换 query 自动取消旧任务）
+        .task(id: trigger?.symbol) {
+            switch trigger?.symbol {
+            case "$": await viewModel.loadTriggerSkillsIfNeeded()
+            case "@": await viewModel.loadTriggerPluginsIfNeeded()
+            case "/": await viewModel.loadTriggerSavedWorkflowsIfNeeded()
+            default: break
+            }
+        }
+        .task(id: "\(trigger?.symbol ?? " ")|\(trigger?.query ?? "")") {
+            guard let symbol = trigger?.symbol else { return }
+            let query = trigger?.query ?? ""
+            if symbol == "#" {
+                guard !query.isEmpty else { return }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                await viewModel.loadTriggerSessions(query: query)
+            } else if symbol == "@" {
+                if query.isEmpty {
+                    let searchHits = fileStore.isRemote ? await fileStore.searchFiles("", limit: 25) : []
+                    if !searchHits.isEmpty {
+                        triggerFileHits = searchHits
+                    } else {
+                        let tree = await fileStore.fileTree()
+                        var flat: [FileNode] = []
+                        func collect(_ items: [FileNode]) {
+                            for item in items {
+                                if !item.isDirectory { flat.append(item) }
+                                if let children = item.children { collect(children) }
+                                if flat.count >= 25 { return }
+                            }
+                        }
+                        collect(tree)
+                        triggerFileHits = flat
+                    }
+                } else {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled else { return }
+                    triggerFileHits = fileStore.isRemote
+                        ? await fileStore.searchFiles(query, limit: 30) : []
+                }
+            }
+        }
+    }
+
+    /// 候选清单滚动窗本体（slashMenu 的两个 ViewThatFits 候选共用）
+    private func triggerMenuList(trigger: (symbol: Character, query: String)?) -> some View {
+        ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 switch trigger?.symbol {
                 case "$":
@@ -1077,62 +1175,6 @@ struct ComposerBar: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        // 自适应高度滚动窗（面板三联症同款修饰符顺序：frame 出有界提案 →
-        // fixedSize 取 ideal = min(内容高, 上限)，小内容收缩、大内容封顶可滚）
-        .frame(maxHeight: 176)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(T.bgCard)
-        .clipShape(RoundedRectangle(cornerRadius: T.rM))
-        .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(trigger?.symbol == "$" ? "05-skill-menu"
-            : trigger?.symbol == "#" ? "05-session-menu"
-            : trigger?.symbol == "@" ? "05-mention-menu"
-            : "05-slash-menu")
-        // 数据装载：技能/插件懒加载一次；# 会话与 @ 文件按 query 防抖检索
-        //（web deferred query 同窗；.task(id:) 换 query 自动取消旧任务）
-        .task(id: trigger?.symbol) {
-            switch trigger?.symbol {
-            case "$": await viewModel.loadTriggerSkillsIfNeeded()
-            case "@": await viewModel.loadTriggerPluginsIfNeeded()
-            case "/": await viewModel.loadTriggerSavedWorkflowsIfNeeded()
-            default: break
-            }
-        }
-        .task(id: "\(trigger?.symbol ?? " ")|\(trigger?.query ?? "")") {
-            guard let symbol = trigger?.symbol else { return }
-            let query = trigger?.query ?? ""
-            if symbol == "#" {
-                guard !query.isEmpty else { return }
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                guard !Task.isCancelled else { return }
-                await viewModel.loadTriggerSessions(query: query)
-            } else if symbol == "@" {
-                if query.isEmpty {
-                    let searchHits = fileStore.isRemote ? await fileStore.searchFiles("", limit: 25) : []
-                    if !searchHits.isEmpty {
-                        triggerFileHits = searchHits
-                    } else {
-                        let tree = await fileStore.fileTree()
-                        var flat: [FileNode] = []
-                        func collect(_ items: [FileNode]) {
-                            for item in items {
-                                if !item.isDirectory { flat.append(item) }
-                                if let children = item.children { collect(children) }
-                                if flat.count >= 25 { return }
-                            }
-                        }
-                        collect(tree)
-                        triggerFileHits = flat
-                    }
-                } else {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    guard !Task.isCancelled else { return }
-                    triggerFileHits = fileStore.isRemote
-                        ? await fileStore.searchFiles(query, limit: 30) : []
-                }
-            }
         }
     }
 

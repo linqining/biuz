@@ -78,8 +78,8 @@ fun AppearanceScreen(
     @Composable
     fun label(appearance: AppAppearance): String = when (appearance) {
         AppAppearance.SYSTEM -> stringResource(R.string.appearance_system)
-        AppAppearance.LIGHT -> "朱批 · 浅色"
-        AppAppearance.DARK -> "朱批 · 深色"
+        AppAppearance.LIGHT -> stringResource(R.string.settings_appearance_light)
+        AppAppearance.DARK -> stringResource(R.string.settings_appearance_dark)
     }
 
     SettingsPageScaffold(
@@ -111,7 +111,7 @@ fun AppearanceScreen(
             }
 
             Spacer(Modifier.height(BiuZSpacing.lg))
-            SettingsGroup(title = "界面字号 ($fontScalePx px)") {
+            SettingsGroup(title = stringResource(R.string.appearance_ui_font_fmt, fontScalePx)) {
                 Column(modifier = Modifier.padding(BiuZSpacing.md)) {
                     BiuzSegmentedPicker(
                         options = listOf(12, 13, 14, 16, 18, 20).map { it to "$it" },
@@ -126,13 +126,13 @@ fun AppearanceScreen(
             }
 
             Spacer(Modifier.height(BiuZSpacing.lg))
-            SettingsGroup(title = "代码预览偏好") {
+            SettingsGroup(title = stringResource(R.string.appearance_code_preview)) {
                 Column(modifier = Modifier.padding(BiuZSpacing.md)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(text = "代码字号", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
+                        Text(text = stringResource(R.string.appearance_code_font), fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
                         Text(text = "$codeFontPx px", fontSize = 13.sp, color = BiuZText3)
                     }
                     Slider(
@@ -160,7 +160,7 @@ fun AppearanceScreen(
                         .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = "显示行号", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
+                    Text(text = stringResource(R.string.appearance_line_numbers), fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
                     Switch(
                         checked = showLineNumbers,
                         onCheckedChange = { checked ->
@@ -182,7 +182,7 @@ fun AppearanceScreen(
                         .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text = "长行自动换行", fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
+                    Text(text = stringResource(R.string.appearance_wrap), fontSize = 14.sp, color = BiuZText, modifier = Modifier.weight(1f))
                     Switch(
                         checked = wrapLongLines,
                         onCheckedChange = { checked ->

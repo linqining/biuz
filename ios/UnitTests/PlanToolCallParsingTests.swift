@@ -66,6 +66,19 @@ final class PlanToolCallParsingTests: XCTestCase {
         XCTAssertNil(PlanToolCallSupport.planTitle(""))
     }
 
+    /// 全文正文从首个 H1 之后起（标题已上导航栏，不重复）；无 H1 时原样返回
+    func testPlanBodyDropsLeadingH1Only() {
+        XCTAssertEqual(
+            PlanToolCallSupport.planBody("# E2E 计划标题\n\n## 背景\n\n正文"),
+            "## 背景\n\n正文")
+        XCTAssertEqual(
+            PlanToolCallSupport.planBody("前言\n\n# 真标题\n## 二级"),
+            "## 二级")
+        XCTAssertEqual(PlanToolCallSupport.planBody("### 三级标题开头\n正文"), "### 三级标题开头\n正文")
+        XCTAssertEqual(PlanToolCallSupport.planBody(""), "")
+        XCTAssertEqual(PlanToolCallSupport.planBody("# 只有标题"), "")
+    }
+
     // MARK: 文件名尾段（官方 getPlanFileLabel = getPathLeaf）
 
     func testPlanFileLabelLeaf() {

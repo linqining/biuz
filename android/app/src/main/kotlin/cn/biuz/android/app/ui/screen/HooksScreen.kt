@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,6 +109,8 @@ fun HooksScreen(
     LaunchedEffect(connected) { if (connected) reload() }
 
     val workspace = session.storeSurface.value.workspace
+    // 操作提示文案在回调内拼装（回调不可调 stringResource）——经 appContext.getString
+    val appContext = androidx.compose.ui.platform.LocalContext.current
     fun persist(mutated: List<HookRow>, successText: String) {
         if (busyHookId != null) return
         scope.launch {
@@ -180,12 +183,13 @@ fun HooksScreen(
                 ) {
                     item {
                         Text(
-                            text = stringResource(
+                            text = pluralStringResource(
                                 if (snapshot?.hooksEnabled == true) {
-                                    R.string.hooks_summary_enabled
+                                    R.plurals.hooks_summary_enabled_pl
                                 } else {
-                                    R.string.hooks_summary_disabled
+                                    R.plurals.hooks_summary_disabled_pl
                                 },
+                                hooks.size,
                                 hooks.size,
                             ),
                             fontSize = 11.sp,
@@ -228,7 +232,13 @@ fun HooksScreen(
                                             it
                                         }
                                     }
-                                    persist(mutated, "已${if (newValue) "启用" else "停用"} ${hook.event}")
+                                    persist(
+                                        mutated,
+                                        appContext.getString(
+                                            if (newValue) R.string.hooks_enabled_fmt else R.string.hooks_disabled_fmt,
+                                            hook.event,
+                                        ),
+                                    )
                                 },
                                 onDelete = { pendingDelete = hook },
                             )
@@ -252,7 +262,7 @@ fun HooksScreen(
                     val snapshotHooks = snapshot?.hooks.orEmpty()
                     persist(
                         snapshotHooks.filter { it.id != target.id },
-                        "已删除 ${target.event}",
+                        appContext.getString(R.string.hooks_deleted_fmt, target.event),
                     )
                 }) { Text(stringResource(R.string.projects_remove_confirm)) }
             },

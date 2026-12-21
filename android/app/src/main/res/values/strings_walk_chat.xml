@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UI 走查修复轮（2026-12-20）· 会话/聊天域专属资源表（zh 源语言；en 镜像见
+     values-en/strings_walk_chat.xml——双语对账纪律：每个键两表同形，改键必须双表同批）。
+     职责边界：本表只收 chat/SessionPanels/TaskOutput/MentionPicker/Whiteboard/Attachment/
+     PendingApprovals 域收口键；其它域键仍在 values/strings.xml。既有同义键一律复用主表
+     （action_close/action_cancel/action_undo/action_back/chat_msg_copied/chat_error_copy/
+     composer_model_other_group/panel_control_undelivered/saved_workflows_scope_project/
+     saved_workflows_scope_global/subagents_field_name/subagents_field_description/
+     chat_rename_save/whiteboard_title/trigger_loading），不在本表复刻。 -->
+<resources>
+    <!-- 会话面板胶囊徽标（SessionPanels panelBadgeText） -->
+    <string name="wf_badge_paused">已暂停</string>
+    <string name="wf_badge_live_fmt">%1$d活/%2$d</string>
+    <string name="wf_badge_running_n">%1$d 运行中</string>
+
+    <!-- 状态五态词表（run/plan/tool 共用闭集；unknown 回退由调用方处理） -->
+    <string name="status_running">运行中</string>
+    <string name="status_completed">已完成</string>
+    <string name="status_failed">失败</string>
+    <string name="status_stopped">已停止</string>
+    <string name="status_pending">待执行</string>
+
+    <!-- 工作流 run 详情（血缘 / 冷却 / 终态 / 保存与再次运行） -->
+    <string name="wf_lineage_amends">改自</string>
+    <string name="wf_lineage_superseded">已被替代，后继</string>
+    <string name="wf_cooldown_active">并发限流冷却中</string>
+    <string name="wf_stop_reason_fmt">停止原因：%1$s</string>
+    <string name="wf_stop_user">手动停止</string>
+    <string name="wf_stop_model">模型停止</string>
+    <string name="wf_stop_provider">供应商中断</string>
+    <string name="wf_stop_interrupted">已中断</string>
+    <string name="wf_stop_superseded">已被新运行替代</string>
+    <string name="wf_saved">已保存</string>
+    <string name="wf_saved_overwritten">已覆盖保存</string>
+    <string name="wf_rerun_launched">已发起再次运行</string>
+    <string name="wf_run_again">再次运行</string>
+    <string name="wf_save_as_workflow">保存为工作流</string>
+    <string name="wf_overwrite_title">同名工作流已存在</string>
+    <string name="wf_overwrite_message">覆盖目标档已有的同名定义？</string>
+    <string name="wf_overwrite_save">覆盖保存</string>
+
+    <!-- 工作流完成卡产物（种类词六态闭集 + 条目计数） -->
+    <string name="artifact_kind_document">文档</string>
+    <string name="artifact_kind_chart">图表</string>
+    <string name="artifact_kind_table">表格</string>
+    <string name="artifact_kind_metrics">指标</string>
+    <string name="artifact_kind_board">看板</string>
+    <string name="artifact_kind_file">文件</string>
+    <string name="wf_artifact_items_fmt">%1$d 条</string>
+    <plurals name="wf_artifact_items_fmt_pl">
+        <item quantity="other">%1$d 条</item>
+    </plurals>
+
+    <!-- G27 后台 bash 输出 sheet -->
+    <string name="works_output_read_failed">输出读取失败（连接中断或桌面端不支持）</string>
+    <string name="works_output_unsupported">当前桌面端不支持后台输出查看</string>
+    <string name="works_output_unavailable">（当前任务输出不可用）</string>
+    <string name="works_output_empty">（暂无输出）</string>
+    <string name="works_output_truncated">输出过长，仅显示末尾部分</string>
+
+    <!-- 时长档位（works 行 / 完成卡；zh 分/分钟两档与桌面口径一致） -->
+    <string name="wf_duration_s">%1$d 秒</string>
+    <string name="wf_duration_m">%1$d 分</string>
+    <string name="wf_duration_min">%1$d 分钟</string>
+    <string name="wf_duration_hm">%1$d 小时 %2$d 分</string>
+    <string name="wf_duration_hm_full">%1$d 小时 %2$d 分钟</string>
+
+    <!-- 会话页顶栏 / 横幅 -->
+    <string name="chat_mcp_pending_one">1 个服务器等待信任审核</string>
+    <string name="chat_mcp_pending_n">%1$d 个服务器等待信任审核</string>
+    <plurals name="chat_mcp_pending_n_pl">
+        <item quantity="other">%1$d 个服务器等待信任审核</item>
+    </plurals>
+    <string name="chat_scroll_bottom_cd">回到底部</string>
+    <string name="chat_compacting">压缩中…</string>
+    <string name="chat_todos_empty">暂无待办条目</string>
+
+    <!-- 压缩上下文确认弹窗 -->
+    <string name="chat_compact_confirm_title">压缩上下文？</string>
+    <string name="chat_compact_confirm_message">让桌面端把历史对话压缩为摘要，释放上下文空间。压缩可能持续数十秒。</string>
+    <string name="chat_compact_confirm_action">压缩</string>
+
+    <!-- 暂停队列拦下发确认弹窗 -->
+    <string name="chat_queue_blocked_title">发送被暂停的队列拦下</string>
+    <string name="chat_queue_blocked_message">队列已暂停。发送前需确认如何处理挂起的排队消息。</string>
+    <string name="chat_queue_clear_send">清空队列并发送</string>
+    <string name="chat_queue_keep_send">保留队列并发送</string>
+
+    <!-- 选中文本 → 新会话询问 sheet -->
+    <string name="chat_fork_ask_title">在新会话询问</string>
+    <string name="chat_fork_question_hint">要询问的问题</string>
+    <string name="chat_ask_action">询问</string>
+    <string name="chat_fork_create_failed">派生会话创建失败（桌面端版本或连接状态）</string>
+
+    <!-- G16 剪贴板粘贴 toast -->
+    <string name="chat_paste_read_fail">剪贴板图片读取失败</string>
+    <string name="chat_paste_empty">剪贴板无可粘贴的图片或文件</string>
+
+    <!-- 会话投影错误横幅（developer mode 关闭时的人话文案） -->
+    <string name="chat_err_conn_interrupted">与桌面端通信中断，请检查连接后重试</string>
+    <string name="chat_err_desktop_fault">桌面端处理异常，请稍后重试</string>
+    <string name="chat_err_desktop_folder">桌面目录</string>
+
+    <!-- 回合工时段位（秒表/完成工时；天/时/分/秒四段按需拼接） -->
+    <string name="dur_d">%1$d 天</string>
+    <string name="dur_h">%1$d 时</string>
+    <string name="dur_m">%1$d 分</string>
+    <string name="dur_s">%1$d 秒</string>
+
+    <!-- 排队条（暂停原因 / 继续发送 / /compact 展示词 / 他端编辑锁） -->
+    <string name="queue_paused_reason">自动发送已暂停</string>
+    <string name="queue_paused_error">自动发送已暂停（执行异常）</string>
+    <string name="queue_resume_send">继续发送</string>
+    <string name="queue_compact_label">压缩上下文</string>
+    <string name="composer_editing_elsewhere">其他端编辑中</string>
+    <string name="composer_release_lock">解除</string>
+
+    <!-- 执行输出轨迹（思考/工具/回复三类行标签 + 工具状态终词） -->
+    <string name="tool_label_thinking">思考</string>
+    <string name="tool_label_tool">工具</string>
+    <string name="tool_label_reply">回复</string>
+    <string name="tool_status_done">完成</string>
+
+    <!-- @ 提及面板（文件 scope 文案；插件 scope 复用主表 mention_scope_*） -->
+    <string name="mention_reference_file">引用文件</string>
+    <string name="mention_search_files_hint">搜索文件名或路径</string>
+    <string name="mention_no_match">没有匹配的文件</string>
+    <string name="mention_no_match_hint">换个关键词试试（匹配文件名或路径）</string>
+
+    <!-- 白板工具行（contentDescription；关闭/撤销复用主表 action_*） -->
+    <string name="whiteboard_brush_cd">画笔</string>
+    <string name="whiteboard_eraser_cd">橡皮</string>
+    <string name="action_redo">重做</string>
+
+    <!-- 附件全屏（复制态复用主表 chat_msg_copied/chat_error_copy；关闭复用 action_close） -->
+    <string name="attach_saved_photos">已保存到相册</string>
+    <string name="attach_save_fail">保存失败</string>
+    <string name="attach_save_photos">保存相册</string>
+
+    <!-- 待批收件箱（拒因兜底词；failureText 在场时原样透传不覆盖） -->
+    <string name="approval_desktop_rejected">桌面端拒绝</string>
+    <string name="task_output_tokens_in">输入 %1$s</string>
+    <string name="task_output_tokens_out">输出 %1$s</string>
+    <string name="task_output_tokens_total">合计 %1$s</string>
+</resources>

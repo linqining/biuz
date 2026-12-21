@@ -124,6 +124,32 @@ class RPCError(
      */
     val isHandshakeRequired: Boolean
         get() = message.contains("fault.connection.handshakeRequired")
+
+    /**
+     * 传输层失败 = 这条连接已不可信（客户端本地抛出：超时 / 连接关闭 / 通道不可用 /
+     * 未连接 / 未就绪 / 重连中断）。服务端明确回执的 fault（方法未实现、参数被拒、
+     * 权限…）**一律不算**——能收到 fault 回执就证明连接是活的。判据 = 本地抛出无
+     * `detail`（服务端 fault 恒携 detail 错误对象）且 name 属传输词表。
+     *
+     * 消费方：[cn.biuz.android.connection.AppSession.probeAndRecoverIfNeeded]。
+     * 2026-12-20 Android 模拟器走查实证：替身未实现 listSessions → 探测把 fault 当死
+     * 连接 → 切页即重连，两个重连互相 teardown → 健康连接被掐断落「连不上电脑」门页。
+     */
+    val isTransportFailure: Boolean
+        get() = detail == null && name in TRANSPORT_ERROR_NAMES
+
+    companion object {
+        private val TRANSPORT_ERROR_NAMES = setOf(
+            "TimeoutError",
+            "ConnectionClosed",
+            "ChannelUnavailable",
+            "TransportError",
+            "Reconnecting",
+            "StaleConnection",
+            "NotConnected",
+            "NotInitialized",
+        )
+    }
 }
 
 // MARK: - 传输抽象（iOS URLSessionWebSocketTask 的 Kotlin 对应物）

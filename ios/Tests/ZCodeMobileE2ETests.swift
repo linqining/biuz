@@ -113,7 +113,8 @@ final class ZCodeMobileE2ETests: XCTestCase {
         element(app, "12-tab-me").tap()
         XCTAssertTrue(element(app, "12-usercard").waitForExistence(timeout: 6), "设置页应有用户卡")
         XCTAssertTrue(element(app, "12-row-appearance").exists, "设置页应有外观行")
-        XCTAssertTrue(element(app, "12-row-model").exists, "设置页应有模型设置行")
+        XCTAssertFalse(element(app, "12-row-model").exists,
+                       "模型设置行已移除（2026-12-21 用户裁决：上游无「改桌面默认模型」的 RPC）")
 
         // 往返切回会话，验证切换可重复
         chatTab.tap()

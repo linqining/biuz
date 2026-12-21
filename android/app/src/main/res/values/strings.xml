@@ -7,7 +7,11 @@
      - 服务层**原样透传串**（sendRejectionText / CommandAck.failureText / loadFailure 等
        store 返回串、RPC fault 原文）仍是**数据**不是资源：原样上屏，禁在本表复刻
        （对齐 AGENTS §5-12 真实拒因原文纪律；:store 为 JVM 模块无法持有资源，
-       其返回串被 :store 单测锁定，UI 不改写只拼模板）。 -->
+       其返回串被 :store 单测锁定，UI 不改写只拼模板）；
+     - 域表（UI 走查修复轮 2026-12-20 新增，同受本纪律约束）：strings_walk_chat.xml（会话/
+       聊天域）/ strings_walk_list.xml（会话列表 / 设置 / 文件页域）/ strings_walk_nonui.xml
+       （无 Context 的非 UI 类：ChatViewModel / ConnectFailureCopy / CronHumanizer，经
+       AppStrings 解析口取词）；全目录 zh/en 键并集对账见 StringCatalogParityTest。 -->
 <resources>
     <!-- 顶栏 -->
     <string name="chat_title">任务会话</string>
@@ -18,6 +22,9 @@
     <!-- D21 顶栏检索 + ⋯ 全菜单（iOS ChatView :103-124 检索钮 / :570-615 菜单同位） -->
     <string name="chat_search_placeholder">搜索已加载消息…</string>
     <string name="chat_search_hits">%1$d 处命中</string>
+    <plurals name="chat_search_hits_pl">
+        <item quantity="other">%1$d 处命中</item>
+    </plurals>
     <string name="chat_search_no_hits">无命中</string>
     <string name="chat_menu_changes">更改</string>
     <string name="chat_menu_files">文件</string>
@@ -66,8 +73,14 @@
     <string name="chat_turn_worked_for">已工作 %1$s</string>
     <string name="chat_turn_stopped">已停止</string>
     <string name="chat_turn_summary_explore">探索 %1$d 项</string>
+    <plurals name="chat_turn_summary_explore_pl">
+        <item quantity="other">探索 %1$d 项</item>
+    </plurals>
     <string name="chat_turn_summary_command">运行 %1$d 条命令</string>
     <string name="chat_turn_summary_change">更改 %1$d 个文件</string>
+    <plurals name="chat_turn_summary_change_pl">
+        <item quantity="other">更改 %1$d 个文件</item>
+    </plurals>
     <string name="chat_turn_summary_reasoning">思考 %1$d 段</string>
     <string name="chat_thinking_header">思考中…</string>
     <string name="chat_thinking_done">已思考</string>
@@ -121,6 +134,8 @@
 
     <!-- 审批/交互卡（composer 上方常驻 · 限高 240dp 内部滚动，三卡统一） -->
     <string name="chat_card_permission_title">关键操作待批准</string>
+    <string name="chat_card_field_type">类型</string>
+    <string name="chat_card_field_path">路径</string>
     <string name="chat_card_scope_once">仅本次</string>
     <string name="chat_card_scope_always">始终允许（需谨慎）</string>
     <string name="chat_card_approve">批准执行</string>
@@ -131,15 +146,8 @@
     <string name="settings_row_font_size_sub">只缩放文字大小，不影响图标与间距</string>
     <string name="settings_row_behavior_sub">审批响应 / 提问自动继续 / 消息流呈现（桌面侧）</string>
     <string name="settings_row_stream_todos_sub">开启后 TodoWrite 工具卡在会话流内展开</string>
-    <!-- D18 基础设置补行（iOS SettingsView :433-469 行序对位；2026-11-25 一致性轮 R2） -->
-    <string name="settings_row_model">模型设置</string>
-    <string name="model_section_title">模型</string>
-    <string name="model_page_loading">正在读取模型清单…</string>
-    <string name="model_page_not_connected">未连接桌面端 · 连接后同步模型清单</string>
-    <string name="model_page_empty">桌面端未返回模型清单</string>
-    <string name="model_page_load_failed">模型清单读取失败 · 稍后重进本页重试</string>
-    <string name="model_page_readonly_hint">当前绑定由桌面端决定 · 在会话输入区切换模型</string>
-    <string name="model_page_tap_hint">连接态由桌面端绑定 · 请在会话输入区点模型胶囊切换</string>
+    <!-- D18 基础设置补行（iOS SettingsView :433-469 行序对位；2026-11-25 一致性轮 R2）
+         「模型设置」行与模型页文案已随页面移除（2026-12-21 用户裁决：上游无「改桌面默认模型」的 RPC） -->
     <string name="settings_row_diagnostics">诊断与日志</string>
     <string name="settings_row_diagnostics_sub">导出连接日志用于问题反馈</string>
     <string name="diagnostics_title">诊断</string>
@@ -314,8 +322,11 @@
     <string name="share_unsupported">另有 %1$d 行内容暂不支持预览</string>
 
     <!-- 协作模式 chips 与面板 -->
-    <string name="composer_mode_plan">计划</string>
-    <string name="composer_mode_build">构建</string>
+    <!-- 档位名对齐 web 词面（iOS ChatViewModel.ComposerModeStore 注释取证：build=Ask before changes /
+         edit=Edit automatically / plan=Plan mode / yolo=Full access；2026-12-20 走查 E16-A，
+         此前是短词「计划 / 构建 / 自动编辑」与 iOS 同屏不一致） -->
+    <string name="composer_mode_plan">计划模式</string>
+    <string name="composer_mode_build">变更前确认</string>
     <string name="composer_mode_edit">自动编辑</string>
     <string name="composer_mode_yolo">完全访问</string>
     <string name="composer_mode_guarded">自主模式</string>
@@ -332,7 +343,6 @@
     <string name="slash_plan_switched">已切换计划模式</string>
 
     <!-- 模型/思考 chips 与面板（05-chip-model/05-chip-thought 同位） -->
-    <string name="composer_thought_prefix">思考·%1$s</string>
     <string name="composer_thought_select">选择思考深度</string>
     <string name="change_summary_separate_edits">独立修改片段</string>
     <string name="composer_model_panel_title">模型</string>
@@ -407,7 +417,7 @@
     <!-- 品牌/跨屏共享（商标红线 branding/naming.md：应用内禁独立「ZCode」字样，
          仅以描述性 works with ZCode 表达社区版身份） -->
     <string name="app_tagline">朱批一落，代理照办。</string>
-    <string name="app_works_with">A mobile remote console that works with ZCode</string>
+    <string name="app_works_with">朱批 · 为 ZCode 社区版桌面端打造的移动遥控台</string>
     <string name="app_foot_data_source">朱批 · 指令经桌面端执行</string>
     <string name="app_foot_boundary">凭据只保存在本机 · 局域网直连请在可信网络下使用 · 手机端对电脑文件只读</string>
 
@@ -525,6 +535,7 @@
     <string name="connect_step_4">v4 握手</string>
     <string name="connect_step_5">工作区</string>
     <string name="connect_connecting_fmt">正在连接 %1$s</string>
+    <string name="connect_connecting_relay">云中继直连 · auth 握手与桥建立中</string>
     <string name="connect_progress_fmt">连接中 · %1$d/%2$d</string>
     <string name="connect_failed_fmt">连接失败 · %1$s</string>
     <string name="connect_retry">重试连接</string>
@@ -683,6 +694,9 @@
     <string name="wf_truncated">已截断</string>
     <string name="wf_actor_default">子代理</string>
     <string name="wf_actor_tasks">%1$d 个任务</string>
+    <plurals name="wf_actor_tasks_pl">
+        <item quantity="other">%1$d 个任务</item>
+    </plurals>
     <string name="wf_follow_main_model">跟随主模型</string>
     <string name="wf_concurrency_default">并发默认</string>
     <string name="wf_concurrency_n">并发 %1$d</string>
@@ -694,7 +708,9 @@
     <string name="works_act_resume">恢复</string>
     <string name="works_act_output">输出</string>
     <string name="composer_model_other_group">其他</string>
-    <string name="composer_model_group_count">%1$d 个模型</string>
+    <plurals name="composer_model_group_count_pl">
+        <item quantity="other">%1$d 个模型</item>
+    </plurals>
     <string name="composer_model_search">搜索模型</string>
     <string name="composer_model_recents">最近使用</string>
     <string name="composer_model_no_match">无匹配模型</string>
@@ -738,6 +754,9 @@
     <string name="files_tab_session">本次会话</string>
     <string name="files_tab_branch">分支对比</string>
     <string name="files_n_files">%1$d 个文件</string>
+    <plurals name="files_n_files_pl">
+        <item quantity="other">%1$d 个文件</item>
+    </plurals>
     <string name="files_more_notice">仅显示前 20 个文件，更多变更请在桌面端查看</string>
     <string name="files_card_approve">暂存</string>
     <string name="files_card_reject">取消暂存</string>
@@ -922,17 +941,23 @@
     <string name="automation_none">暂无定时任务</string>
     <string name="automation_none_hint">在桌面端创建自动化任务后，此处同步显示调度与历史</string>
     <string name="automation_error_hint">检查桌面端是否在线后重试</string>
+    <string name="automation_load_failed_fmt">自动化列表获取失败 · %1$s</string>
     <string name="automation_summary">共 %1$d 个定时任务 · 由桌面端调度</string>
+    <plurals name="automation_summary_pl">
+        <item quantity="other">共 %1$d 个定时任务 · 由桌面端调度</item>
+    </plurals>
     <string name="automation_enabled">已启用</string>
     <string name="automation_disabled">已停用</string>
     <string name="automation_runs_title">运行历史</string>
     <string name="automation_runs_count">已运行 %1$d 次</string>
+    <plurals name="automation_runs_count_pl">
+        <item quantity="other">已运行 %1$d 次</item>
+    </plurals>
     <string name="automation_runs_empty">暂无运行记录 · 收起后重新展开重试</string>
     <string name="automation_status_success">成功</string>
     <string name="automation_status_failed">失败</string>
     <string name="automation_status_running">运行中</string>
     <string name="settings_row_automation_sub">定时任务与触发器</string>
-    <string name="settings_row_personalization_sub">仅本地桌面端可设置</string>
     <string name="settings_row_subagents_sub">子智能体定义清单（只读）</string>
     <string name="settings_row_hooks_sub">任务生命周期钩子（只读）</string>
     <string name="settings_row_projects_sub">侧栏项目与已移除项目（只读）</string>
@@ -942,10 +967,6 @@
     <string name="whiteboard_added_to_chat">已添加到聊天附件</string>
     <string name="whiteboard_add_failed">添加失败 · 附件被拒收</string>
     <string name="whiteboard_clear">清空</string>
-    <!-- ============ 027 个性化（web LocalOnlyPersonalizationHint 同口径，零服务调用） ============ -->
-    <string name="personalization_title">个性化</string>
-    <string name="personalization_description">添加自定义指令来个性化 Agent 的回复，指令会应用到你本机 Agent 的后续会话；远程设备需单独配置。</string>
-    <string name="personalization_local_only">个性化指令仅支持在本地桌面端设置，请前往本地桌面端的「个性化」设置。</string>
     <!-- ============ 024 钩子（hooks.loadHooks 只读） ============ -->
     <string name="hooks_title">钩子</string>
     <string name="hooks_not_connected_hint">钩子由桌面端管理；连接后此处同步清单</string>
@@ -953,7 +974,13 @@
     <string name="hooks_none">暂无钩子</string>
     <string name="hooks_none_hint">在桌面端创建钩子后，此处同步显示事件与命令</string>
     <string name="hooks_summary_enabled">共 %1$d 个钩子 · 总开关已启用</string>
+    <plurals name="hooks_summary_enabled_pl">
+        <item quantity="other">共 %1$d 个钩子 · 总开关已启用</item>
+    </plurals>
     <string name="hooks_summary_disabled">共 %1$d 个钩子 · 总开关已关闭</string>
+    <plurals name="hooks_summary_disabled_pl">
+        <item quantity="other">共 %1$d 个钩子 · 总开关已关闭</item>
+    </plurals>
     <string name="hooks_group_installed">已安装（%1$d）</string>
     <string name="hooks_group_plugin">插件（%1$d）</string>
     <string name="hooks_group_legacy">旧版（%1$d）</string>
@@ -974,6 +1001,9 @@
     <string name="subagents_group_plugin">插件 profile（%1$d）</string>
     <string name="subagents_tools_all">全部工具</string>
     <string name="subagents_tools_count">%1$d 个工具</string>
+    <plurals name="subagents_tools_count_pl">
+        <item quantity="other">%1$d 个工具</item>
+    </plurals>
     <string name="subagents_new_title">新建子智能体</string>
     <string name="subagents_edit_title">编辑子智能体</string>
     <string name="subagents_field_name">名称</string>
@@ -997,6 +1027,9 @@
     <string name="projects_pinned">已置顶</string>
     <string name="projects_missing">目录缺失</string>
     <string name="projects_task_count">%1$d 个会话</string>
+    <plurals name="projects_task_count_pl">
+        <item quantity="other">%1$d 个会话</item>
+    </plurals>
     <string name="projects_removed_title">已移除的项目（%1$d）</string>
     <string name="projects_removed_badge">已移除</string>
     <string name="projects_restore">恢复</string>
@@ -1011,6 +1044,10 @@
     <string name="gate_connecting">正在连接桌面端…</string>
     <string name="gate_failed">连不上桌面端</string>
     <string name="gate_disconnected">已与桌面端断开</string>
+    <!-- F-1 掉线自动重连（iOS 门页同词面：「连接已断开 · 正在重连…」/ n/6 / 「自动重连失败 · %@」） -->
+    <string name="gate_auto_reconnecting">连接已断开 · 正在重连…</string>
+    <string name="gate_auto_reconnecting_progress_fmt">%1$d/%2$d · %3$s</string>
+    <string name="gate_auto_reconnect_failed_fmt">自动重连失败 · %1$s</string>
     <string name="gate_reconnect">立即重连</string>
     <string name="gate_login">登录 Z.ai 账号</string>
     <string name="gate_rescan">重新扫码配对</string>
@@ -1026,6 +1063,9 @@
     <string name="chat_api_retry_in_seconds">约 %1$d 秒后</string>
     <string name="chat_api_retry_soon">即将重试</string>
     <string name="changes_files_count_fmt">%1$d 个文件</string>
+    <plurals name="changes_files_count_fmt_pl">
+        <item quantity="other">%1$d 个文件</item>
+    </plurals>
     <string name="changes_reverted_badge">已撤销</string>
     <string name="subagent_stop">停止</string>
     <string name="goal_edit">编辑</string>
@@ -1079,11 +1119,20 @@
     <string name="code_wrap_on">自动换行 开</string>
     <string name="code_wrap_off">自动换行 关</string>
     <string name="wake_pending_approvals_banner">有 %1$d 项待朱批 · 立即处理 →</string>
+    <plurals name="wake_pending_approvals_banner_pl">
+        <item quantity="other">有 %1$d 项待朱批 · 立即处理 →</item>
+    </plurals>
     <string name="notif_channel_running_name">任务执行状态</string>
     <string name="notif_channel_running_desc">桌面端任务后台执行期间展示静默进度状态</string>
     <string name="notif_running_single_title">正在执行：%1$s</string>
     <string name="notif_running_multi_title">%1$d 个任务正在桌面端执行</string>
+    <plurals name="notif_running_multi_title_pl">
+        <item quantity="other">%1$d 个任务正在桌面端执行</item>
+    </plurals>
     <string name="notif_running_with_pending_body">其中有 %1$d 项待朱批，点击立即处理</string>
+    <plurals name="notif_running_with_pending_body_pl">
+        <item quantity="other">其中有 %1$d 项待朱批，点击立即处理</item>
+    </plurals>
     <string name="notif_running_clean_body">点击随时查看实时输出与变更</string>
     <string name="quick_seal_phrase_continue">继续</string>
     <string name="quick_seal_phrase_plan_only">先给方案别改代码</string>
@@ -1108,4 +1157,95 @@
     <string name="files_push_detail_with_ahead_fmt">远端：%1$s · 待推送提交：%2$d 个</string>
     <string name="files_push_detail_remote_fmt">远端：%1$s</string>
     <string name="cap_start_chat_cta">发起对话 →</string>
+    <string name="composer_delivery_now">立即发送</string>
+    <string name="composer_delivery_queue">排队</string>
+    <string name="composer_delivery_guide">引导</string>
+    <string name="composer_delivery_panel_title">投递模式</string>
+    <string name="composer_delivery_now_detail">本机默认 · 消息逐条直接投递</string>
+    <string name="composer_delivery_queue_detail">回合进行中发送将排队，回合结束后自动投递</string>
+    <string name="composer_delivery_guide_detail">作为引导补充注入当前回合</string>
+    <string name="scan_viewfinder_title">对准桌面端出示的连接二维码</string>
+    <string name="scan_title">扫描连接二维码</string>
+    <string name="connect_use_link">使用</string>
+    <string name="new_session_default_workspace">默认工作区</string>
+    <string name="new_session_default_model">默认模型</string>
+    <string name="new_session_default_thought">默认思考</string>
+    <string name="new_session_row_workspace">工作区</string>
+    <string name="new_session_attach_mention">@ 引用文件</string>
+    <string name="new_session_attach_photo">图片</string>
+    <string name="settings_appearance_light">朱批 · 浅色</string>
+    <string name="settings_appearance_dark">朱批 · 深色</string>
+    <string name="settings_row_offpeak">错峰任务</string>
+    <string name="settings_row_offpeak_sub">低峰期排队的后台任务</string>
+    <string name="settings_row_auto_archive">自动归档</string>
+    <string name="settings_row_auto_archive_sub">旧任务按保留时长自动归档（桌面侧设置）</string>
+    <string name="settings_need_connection">连接桌面端后可读写</string>
+    <string name="settings_load_failed">设置读取失败（连接中断或桌面端不支持）</string>
+    <string name="settings_load_failed_short">设置读取失败</string>
+    <string name="settings_write_failed_fmt">写入失败：%1$s</string>
+    <string name="settings_loading">读取中…</string>
+    <string name="behavior_title">行为设置</string>
+    <string name="behavior_group_interaction">交互</string>
+    <string name="behavior_approval_response">审批响应方式</string>
+    <string name="behavior_queue">排队等待确认</string>
+    <string name="behavior_guide">逐条引导确认</string>
+    <string name="behavior_ask_auto">提问自动继续</string>
+    <string name="behavior_ask_auto_sub">Agent 提问后按默认答案自动继续</string>
+    <string name="behavior_group_data">数据</string>
+    <string name="behavior_modelio">完整保留模型输入输出</string>
+    <string name="behavior_modelio_sub">关闭时只保留近期轮次，节省磁盘</string>
+    <string name="behavior_footer">这些设置写入桌面端并即时生效。</string>
+    <string name="autoarchive_title">自动归档</string>
+    <string name="autoarchive_switch_title">自动归档旧任务</string>
+    <string name="autoarchive_switch_sub">超过保留时长的旧任务自动移入归档</string>
+    <string name="autoarchive_retention">归档保留时长</string>
+    <string name="autoarchive_days_fmt">%1$d 天</string>
+    <string name="autoarchive_footer">该设置写入桌面端，桌面侧同步生效。</string>
+    <string name="appearance_ui_font_fmt">界面字号（%1$d px）</string>
+    <string name="appearance_code_preview">代码预览偏好</string>
+    <string name="appearance_code_font">代码字号</string>
+    <string name="appearance_line_numbers">显示行号</string>
+    <string name="appearance_wrap">长行自动换行</string>
+    <string name="cap_skill_create_fail">新建会话失败，请稍后重试</string>
+    <string name="cap_offpeak_empty">暂无错峰任务</string>
+    <string name="cap_offpeak_empty_hint">桌面端在低峰期排队的后台任务会出现在这里</string>
+    <string name="cap_mcp_trusted">已信任</string>
+    <string name="cap_mcp_trust">信任</string>
+    <string name="cap_mcp_trust_confirm_fmt">信任 MCP 服务「%1$s」？</string>
+    <string name="cap_mcp_untrust_confirm_fmt">撤销信任「%1$s」？</string>
+    <string name="cap_mcp_digest_fmt">工作区 MCP 声明摘要：%1$s…</string>
+    <string name="cap_mcp_trust_allow">信任并允许</string>
+    <string name="cap_mcp_untrust">撤销信任</string>
+    <string name="subagent_enabled_fmt">已启用 %1$s</string>
+    <string name="subagent_disabled_fmt">已停用 %1$s</string>
+    <string name="subagent_inherit_restored">已恢复继承默认</string>
+    <string name="subagent_follow_model">已设为跟随主模型</string>
+    <string name="subagent_model_set_fmt">已设置 %1$s</string>
+    <string name="subagent_model_thought_set_fmt">已设置 %1$s/%2$s</string>
+    <string name="subagent_created_fmt">已新建 %1$s</string>
+    <string name="subagent_saved_fmt">已保存 %1$s</string>
+    <string name="subagent_deleted_fmt">已删除 %1$s</string>
+    <string name="feedback_thumb_up">赞</string>
+    <string name="feedback_thumb_down">踩</string>
+    <string name="chat_msg_quote_composer">引用到输入框</string>
+    <string name="chat_msg_ask_new_chat">在新会话询问</string>
+    <string name="tool_cmd_collapse">收起命令</string>
+    <string name="tool_cmd_expand">展开完整命令</string>
+    <string name="userinput_progress_fmt">第 %1$d/%2$d 题</string>
+    <string name="userinput_sensitive_hint">请输入（敏感内容）</string>
+    <string name="change_summary_files_fmt">%1$d 个文件已更改</string>
+    <plurals name="change_summary_files_fmt_pl">
+        <item quantity="other">%1$d 个文件已更改</item>
+    </plurals>
+    <string name="change_detail_failed_fmt">文件明细拉取失败 · %1$s</string>
+    <string name="change_detail_missing">桌面端未返回文件明细</string>
+    <string name="row_badge_pending">待批</string>
+    <string name="row_badge_question">提问</string>
 </resources>
+
+
+
+
+
+
+

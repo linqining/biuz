@@ -33,7 +33,7 @@ class ConversationNotificationTrackerTest {
     fun coldStartFirstNonEmptySnapshotOnlySeedsBaselineWithoutBombingHistoricalNotifications() {
         val tracker = ConversationNotificationTracker(startedAtMs = 5_000L)
         // 快照未到前的空发射不应提前消耗基线机会
-        assertTrue(tracker.onSnapshot(emptyList(), nowMs = 5_010L).isEmpty())
+        assertTrue(tracker.onSnapshot(emptyList(), fallbackTaskTitle = "任务会话", nowMs = 5_010L).isEmpty())
         assertFalse(tracker.isSeeded)
 
         // 首帧非空快照含历史遗留待批与已完成会话：只建基线，通知数必须为 0
@@ -42,7 +42,7 @@ class ConversationNotificationTrackerTest {
             conv(id = "s-hist-done", isRunning = false),
             conv(id = "s-running", isRunning = true),
         )
-        assertTrue(tracker.onSnapshot(initial, nowMs = 5_100L).isEmpty())
+        assertTrue(tracker.onSnapshot(initial, fallbackTaskTitle = "任务会话", nowMs = 5_100L).isEmpty())
         assertTrue(tracker.isSeeded)
 
         // 随后历史跨工作区回填（updatedAt < startedAtMs）即使含待批也不误炸
@@ -52,7 +52,7 @@ class ConversationNotificationTrackerTest {
             pendingApprovalCount = 1,
             pendingInteractionId = "req-foreign-old",
         )
-        assertTrue(tracker.onSnapshot(withBackfill, nowMs = 5_500L).isEmpty())
+        assertTrue(tracker.onSnapshot(withBackfill, fallbackTaskTitle = "任务会话", nowMs = 5_500L).isEmpty())
     }
 
     @Test
@@ -63,6 +63,7 @@ class ConversationNotificationTrackerTest {
                 conv(id = "s1", title = "数据库迁移", isRunning = true, pendingApprovalCount = 0),
                 conv(id = "s2", title = "接口联调", isRunning = true, pendingApprovalCount = 0),
             ),
+            fallbackTaskTitle = "任务会话",
             nowMs = 10_000L,
         )
 
@@ -72,6 +73,7 @@ class ConversationNotificationTrackerTest {
                 conv(id = "s1", title = "数据库迁移", isRunning = true, pendingApprovalCount = 1, pendingInteractionId = "req-1"),
                 conv(id = "s2", title = "接口联调", isRunning = false, pendingApprovalCount = 0),
             ),
+            fallbackTaskTitle = "任务会话",
             nowMs = 11_000L,
         )
         assertEquals(2, batch1.size)
@@ -88,6 +90,7 @@ class ConversationNotificationTrackerTest {
                 conv(id = "s1", title = "数据库迁移", isRunning = true, pendingApprovalCount = 1, pendingInteractionId = "req-1"),
                 conv(id = "s2", title = "接口联调", isRunning = false, pendingApprovalCount = 0),
             ),
+            fallbackTaskTitle = "任务会话",
             nowMs = 11_500L,
         )
         assertTrue(duplicate.isEmpty())
@@ -97,6 +100,7 @@ class ConversationNotificationTrackerTest {
             listOf(
                 conv(id = "s1", title = "数据库迁移", isRunning = true, pendingApprovalCount = 1, pendingInteractionId = "req-2"),
             ),
+            fallbackTaskTitle = "任务会话",
             nowMs = 12_000L,
         )
         assertEquals(1, nextReq.size)
@@ -106,9 +110,14 @@ class ConversationNotificationTrackerTest {
     @Test
     fun runningToFailedEmitsFailureNotification() {
         val tracker = ConversationNotificationTracker(startedAtMs = 10_000L)
-        tracker.onSnapshot(listOf(conv(id = "s-err", title = "构建流水线", isRunning = true)), nowMs = 10_000L)
+        tracker.onSnapshot(
+            listOf(conv(id = "s-err", title = "构建流水线", isRunning = true)),
+            fallbackTaskTitle = "任务会话",
+            nowMs = 10_000L,
+        )
         val emitted = tracker.onSnapshot(
             listOf(conv(id = "s-err", title = "构建流水线", summary = "编译报错", isRunning = false, isFailed = true)),
+            fallbackTaskTitle = "任务会话",
             nowMs = 12_000L,
         )
         assertEquals(1, emitted.size)

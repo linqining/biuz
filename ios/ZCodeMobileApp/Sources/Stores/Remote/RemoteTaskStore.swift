@@ -43,21 +43,28 @@ actor RemoteTaskStore: @preconcurrency TaskStore {
         return cache
     }
 
-    func observeTasks() -> AsyncStream<[TaskRecord]> {
+    /// nonisolated + Task 跳回 actor：同步协议要求的 witness 不受 actor 执行器保护，
+    /// 构建闭包内不得直接改 actor 状态（RemoteConversationStore.observeConversations 处
+    /// 有完整根因说明）
+    nonisolated func observeTasks() -> AsyncStream<[TaskRecord]> {
         AsyncStream { continuation in
             let key = UUID()
-            continuations[key] = continuation
-            continuation.yield(cache)
-            // 订阅即建立服务端推送（断线随 Store 重建重订阅：Store 与连接同生命周期）
-            if taskEventsSubscription == nil {
-                taskEventsEnsureTask = Task { await self.ensureTaskEventsSubscribed() }
-            }
-            if workspaceEventsSubscription == nil {
-                Task { await self.ensureWorkspaceEventsSubscribed() }
-            }
             continuation.onTermination = { _ in
                 Task { await self.removeContinuation(key) }
             }
+            Task { await self.registerContinuation(key, continuation: continuation) }
+        }
+    }
+
+    func registerContinuation(_ key: UUID, continuation: AsyncStream<[TaskRecord]>.Continuation) {
+        continuations[key] = continuation
+        continuation.yield(cache)
+        // 订阅即建立服务端推送（断线随 Store 重建重订阅：Store 与连接同生命周期）
+        if taskEventsSubscription == nil {
+            taskEventsEnsureTask = Task { await self.ensureTaskEventsSubscribed() }
+        }
+        if workspaceEventsSubscription == nil {
+            Task { await self.ensureWorkspaceEventsSubscribed() }
         }
     }
 

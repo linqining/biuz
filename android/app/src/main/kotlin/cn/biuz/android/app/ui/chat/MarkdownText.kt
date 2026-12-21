@@ -6,39 +6,60 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.biuz.android.app.ui.common.horizontalEdgeFade
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAccentDim
-import cn.biuz.android.app.ui.theme.BiuZSpacing
+import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgCode
+import cn.biuz.android.app.ui.theme.BiuZBlue
 import cn.biuz.android.app.ui.theme.BiuZBorder
 import cn.biuz.android.app.ui.theme.BiuZCodeComment
 import cn.biuz.android.app.ui.theme.BiuZCodeKeyword
@@ -46,15 +67,17 @@ import cn.biuz.android.app.ui.theme.BiuZCodeNumber
 import cn.biuz.android.app.ui.theme.BiuZCodeString
 import cn.biuz.android.app.ui.theme.BiuZColors
 import cn.biuz.android.app.ui.theme.BiuZRadius
+import cn.biuz.android.app.ui.theme.BiuZSpacing
 import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 
 /**
- * Markdown 渲染（块级 + 行内 `**粗体**` / `` `行内代码` ``）——
- * iOS `Components/TinyMarkdown.swift` 的 Compose 同构：标题/段落/列表/代码块/管道表格。
- * 代码块与表格样式对齐 iOS `CodeBlockView` / `MarkdownTableView`（等宽 + 表头底色 +
- * 横向滚动，窄屏不挤压列）。
+ * Markdown 渲染——iOS `Components/TinyMarkdown.swift` 的 Compose 同构：标题/段落/有序·无序·
+ * 任务·嵌套列表/引用块/代码块/管道表格/分割线 + 行内粗体·斜体·删除线·代码·链接。
+ *
+ * 2026-12-21 重写（用户报障「表格没有竖线区分不开」+「主会话界面每个渲染组件都要检查和
+ * 优化」）。旧版每行各成一段、表格逐行各排各的（列不对齐且无竖线）、无有序/嵌套列表与引用块。
  */
 @Composable
 fun MarkdownText(
@@ -65,59 +88,287 @@ fun MarkdownText(
     highlightQuery: String = "",
 ) {
     val blocks = remember(text) { MarkdownParser.parse(text) }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny)) {
         blocks.forEach { block ->
-            when (block) {
-                is MdBlock.Heading -> {
-                    val headingSize = when (block.level) {
-                        1 -> 22.sp
-                        2 -> 17.sp
-                        else -> 15.sp
-                    }
-                    val headingLineHeight = when (block.level) {
-                        1 -> 28.sp
-                        2 -> 24.sp
-                        else -> 22.sp
-                    }
-                    Text(
-                        text = inlineAnnotated(block.text, highlightQuery),
-                        style = TextStyle(
-                            fontSize = headingSize,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = headingLineHeight,
-                        ),
-                        color = BiuZText,
-                    )
-                }
+            MdBlockView(block, fontSize, codeFontSize, highlightQuery, listDepth = 0)
+        }
+    }
+}
 
-                is MdBlock.Paragraph -> Text(
-                    text = inlineAnnotated(block.text, highlightQuery),
-                    style = TextStyle(fontSize = fontSize.sp, lineHeight = (fontSize + 8f).sp),
+/** 字阶只用 8 档（10/11/12/13/14/15/17/22） */
+private fun headingSize(level: Int): Int = when (level) {
+    1 -> 22
+    2 -> 17
+    3, 4 -> 15
+    else -> 13
+}
+
+private fun headingLineHeight(level: Int): Int = when (level) {
+    1 -> 28
+    2 -> 24
+    else -> 22
+}
+
+@Composable
+private fun MdBlockView(
+    block: MdBlock,
+    fontSize: Float,
+    codeFontSize: Float,
+    highlightQuery: String,
+    listDepth: Int,
+) {
+    when (block) {
+        is MdBlock.Heading -> Text(
+            text = inlineAnnotated(block.inlines, highlightQuery),
+            // 标题上方留白：连续多级标题 / 标题后接正文都与正文行距区分得开
+            modifier = Modifier.padding(top = if (block.level <= 2) BiuZSpacing.sm else BiuZSpacing.xs),
+            style = TextStyle(
+                fontSize = headingSize(block.level).sp,
+                fontWeight = if (block.level <= 3) FontWeight.Bold else FontWeight.SemiBold,
+                lineHeight = headingLineHeight(block.level).sp,
+            ),
+            color = BiuZText,
+        )
+
+        is MdBlock.Paragraph -> Text(
+            text = inlineAnnotated(block.inlines, highlightQuery),
+            style = TextStyle(fontSize = fontSize.sp, lineHeight = (fontSize + 8f).sp),
+            color = BiuZText,
+        )
+
+        is MdBlock.ListBlock -> Column(
+            modifier = Modifier.fillMaxWidth().testTag("05-md-list"),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xxs),
+        ) {
+            block.items.forEachIndexed { offset, item ->
+                MdListRow(
+                    item = item,
+                    marker = if (block.ordered) "${block.start + offset}." else null,
+                    fontSize = fontSize,
+                    codeFontSize = codeFontSize,
+                    highlightQuery = highlightQuery,
+                    depth = listDepth,
+                )
+            }
+        }
+
+        is MdBlock.Blockquote -> Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).testTag("05-md-quote"),
+        ) {
+            // 引用竖条：IntrinsicSize.Min 让竖条撑满本段高度
+            Box(
+                Modifier
+                    .width(2.dp)
+                    .fillMaxHeight()
+                    .background(BiuZAccent.copy(alpha = BiuZAlpha.half)),
+            )
+            Column(
+                Modifier.padding(start = BiuZSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
+            ) {
+                block.children.forEach { child ->
+                    MdBlockView(child, fontSize, codeFontSize, highlightQuery, listDepth)
+                }
+            }
+        }
+
+        is MdBlock.Code -> CodeBlock(block, codeFontSize)
+
+        is MdBlock.Table -> MarkdownTable(block, highlightQuery)
+
+        MdBlock.Rule -> HorizontalDivider(
+            modifier = Modifier.fillMaxWidth().padding(vertical = BiuZSpacing.sm),
+            thickness = 1.dp,
+            color = BiuZBorder,
+        )
+    }
+}
+
+/**
+ * 列表项：标记列 + 正文 + 缩进的子块（嵌套列表 / 项内段落）。标记与正文用同一行高 →
+ * 顶对齐即首行基线对齐。
+ */
+@Composable
+private fun MdListRow(
+    item: MdListItem,
+    marker: String?,
+    fontSize: Float,
+    codeFontSize: Float,
+    highlightQuery: String,
+    depth: Int,
+) {
+    val bodyLineHeight = (fontSize + 8f).sp
+    Row(modifier = Modifier.fillMaxWidth()) {
+        when {
+            item.checked != null -> Icon(
+                imageVector = if (item.checked) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                contentDescription = null,
+                tint = if (item.checked) BiuZAccent else BiuZText3,
+                // 与首行视觉居中：正文行高 22sp − 图标 16dp 的一半
+                modifier = Modifier.padding(top = BiuZSpacing.xs).width(16.dp).height(16.dp),
+            )
+            marker != null -> Text(
+                text = marker,
+                style = TextStyle(fontSize = 13.sp, lineHeight = bodyLineHeight, fontWeight = FontWeight.Medium),
+                color = BiuZText3,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(min = 22.dp),
+            )
+            // 项目符号按嵌套深度轮换字形（• ◦ ▪），实心/空心区分层级
+            else -> Text(
+                text = when (depth % 3) {
+                    0 -> "•"
+                    1 -> "◦"
+                    else -> "▪"
+                },
+                style = TextStyle(fontSize = 15.sp, lineHeight = bodyLineHeight),
+                color = if (depth % 3 == 0) BiuZAccent else BiuZText3,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(16.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f).padding(start = BiuZSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.tiny),
+        ) {
+            if (item.inlines.isNotEmpty()) {
+                Text(
+                    text = inlineAnnotated(item.inlines, highlightQuery),
+                    style = TextStyle(fontSize = fontSize.sp, lineHeight = bodyLineHeight),
                     color = BiuZText,
                 )
-
-                is MdBlock.ListItem -> Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = BiuZSpacing.sm)
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(BiuZText3),
-                    )
-                    Text(
-                        text = inlineAnnotated(block.text, highlightQuery),
-                        style = TextStyle(fontSize = fontSize.sp, lineHeight = (fontSize + 8f).sp),
-                        color = BiuZText,
-                        modifier = Modifier.weight(1f),
-                    )
+            }
+            item.children.forEach { child ->
+                Box(Modifier.padding(start = BiuZSpacing.xs)) {
+                    MdBlockView(child, fontSize, codeFontSize, highlightQuery, listDepth = depth + 1)
                 }
+            }
+        }
+    }
+}
 
-                is MdBlock.Code -> CodeBlock(block, codeFontSize)
+/**
+ * 管道表格：真正的网格——各列按内容定宽（表头与各行同列同宽，窄屏放不下时横向滚动），
+ * 列间竖线 + 行间横线分隔（用户报障「没有竖线区分不开」；web 端 HTML 表格靠列对齐分隔、
+ * 只有横线，手机窄屏上竖线是必要的第二重线索）。
+ */
+@Composable
+private fun MarkdownTable(block: MdBlock.Table, highlightQuery: String) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .clip(BiuZRadius.medium)
+            .background(BiuZBgCard)
+            .border(1.dp, BiuZBorder, BiuZRadius.medium)
+            .testTag("05-md-table"),
+    ) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        // 可用宽 = 容器宽 − 左右描边
+        val availablePx = with(density) { maxWidth.toPx() } - with(density) { 2.dp.toPx() }
+        val widths = remember(block, availablePx, density) {
+            computeColumnWidths(block, availablePx, measurer, density)
+        }
+        val totalWidth = widths.fold(0.dp) { acc, width -> acc + width } + ((widths.size - 1).coerceAtLeast(0)).dp
+        val scroll = rememberScrollState()
+        Column(
+            Modifier
+                // 渐隐必须排在 horizontalScroll 外侧（HorizontalEdgeFade 文档：内侧时渐隐落在视口之外）
+                .horizontalEdgeFade(scroll, BiuZBgCard)
+                .horizontalScroll(scroll),
+        ) {
+            TableRow(block.header, widths, block.aligns, header = true, highlightQuery = highlightQuery)
+            block.rows.forEach { cells ->
+                HorizontalDivider(modifier = Modifier.width(totalWidth), thickness = 1.dp, color = BiuZBorder)
+                TableRow(cells, widths, block.aligns, header = false, highlightQuery = highlightQuery)
+            }
+        }
+    }
+}
 
-                is MdBlock.Table -> MarkdownTable(block, codeFontSize, highlightQuery)
+/**
+ * 各列宽度：取该列（表头 + 各行）内容自然宽度的最大值，长单元格封顶后自动换行；
+ * 总宽不足可用宽度时余量均分（撑满，web `min-w-full` 同义），超出则保持自然宽横向滚动。
+ */
+private fun computeColumnWidths(
+    table: MdBlock.Table,
+    availablePx: Float,
+    measurer: TextMeasurer,
+    density: Density,
+): List<Dp> {
+    val count = table.columnCount
+    val headerStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+    val bodyStyle = TextStyle(fontSize = 13.sp, lineHeight = 18.sp)
+    val hPadPx = with(density) { TABLE_CELL_H_PADDING.toPx() }
+    val cap = maxOf(with(density) { 72.dp.toPx() }, availablePx * 0.6f)
+    fun measure(text: String, style: TextStyle): Float {
+        if (text.isEmpty()) return 0f
+        val layout = measurer.measure(
+            text = AnnotatedString(plainCell(text)),
+            style = style,
+            constraints = Constraints(maxWidth = (cap - 2 * hPadPx).toInt().coerceAtLeast(24)),
+        )
+        return layout.size.width + 1f
+    }
+    val widthsPx = (0 until count).map { column ->
+        var width = measure(table.header.getOrNull(column).orEmpty(), headerStyle)
+        table.rows.forEach { row ->
+            width = maxOf(width, measure(row.getOrNull(column).orEmpty(), bodyStyle))
+        }
+        minOf(width + 2 * hPadPx, cap)
+    }
+    val separatorPx = with(density) { 1.dp.toPx() }
+    val total = widthsPx.sum() + (count - 1) * separatorPx
+    val final = if (total >= availablePx) widthsPx else widthsPx.map { it + (availablePx - total) / count }
+    return final.map { with(density) { it.toDp() } }
+}
+
+/** 量宽用纯文本：行内标记符呈样式、不占这些字符 */
+internal fun plainCell(cell: String): String =
+    cell.replace("\\|", "|").replace("**", "").replace("~~", "").replace("`", "")
+
+private val TABLE_CELL_H_PADDING = 8.dp
+private val TABLE_CELL_V_PADDING = 6.dp
+private val TABLE_SEPARATOR = 1.dp
+
+@Composable
+private fun TableRow(
+    cells: List<String>,
+    widths: List<Dp>,
+    aligns: List<MdAlignment>,
+    header: Boolean,
+    highlightQuery: String,
+) {
+    Row(
+        Modifier
+            .height(IntrinsicSize.Min)
+            .then(if (header) Modifier.background(BiuZBgCode) else Modifier),
+    ) {
+        widths.forEachIndexed { column, width ->
+            val align = aligns.getOrNull(column) ?: MdAlignment.Leading
+            Text(
+                text = inlineAnnotated(
+                    MarkdownParser.parseInline(cells.getOrNull(column).orEmpty()),
+                    highlightQuery,
+                ),
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = when (align) {
+                        MdAlignment.Leading -> TextAlign.Start
+                        MdAlignment.Center -> TextAlign.Center
+                        MdAlignment.Trailing -> TextAlign.End
+                    },
+                ),
+                color = if (header) BiuZText else BiuZText2,
+                modifier = Modifier
+                    .width(width)
+                    .padding(horizontal = TABLE_CELL_H_PADDING, vertical = TABLE_CELL_V_PADDING),
+            )
+            if (column < widths.lastIndex) {
+                // 竖向分隔线撑满行高（IntrinsicSize.Min）
+                Box(Modifier.width(TABLE_SEPARATOR).fillMaxHeight().background(BiuZBorder))
             }
         }
     }
@@ -197,8 +448,12 @@ private fun CodeBlock(block: MdBlock.Code, codeFontSize: Float) {
                     if (preview.wrapLongLines) {
                         Modifier.padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm)
                     } else {
+                        // 不自动换行 = 横向滚动：溢出侧渐隐（长行硬切在卡缘看不出还能横滑；
+                        // iOS CodeBlockView 同批接入 EdgeFadedHorizontalStrip，r22 渲染走查清查）。
+                        // 渐隐排 horizontalScroll 外侧（HorizontalEdgeFade 顺序要求）
                         Modifier
                             .padding(horizontal = BiuZSpacing.lg)
+                            .horizontalEdgeFade(scroll, BiuZBgCode)
                             .horizontalScroll(scroll)
                             .padding(vertical = BiuZSpacing.sm)
                     },
@@ -288,55 +543,6 @@ private fun highlightCodeAnnotated(code: String, language: String?): AnnotatedSt
     }
 }
 
-/** 管道表格：表头强调底色 + 行分隔线 + 单列滚动容器（列对齐与 iOS MarkdownTableView 同构）。 */
-@Composable
-private fun MarkdownTable(block: MdBlock.Table, cellFontSize: Float, highlightQuery: String = "") {
-    val scroll = rememberScrollState()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(BiuZRadius.medium)
-            .background(BiuZBgCard)
-            .border(1.dp, BiuZBorder, BiuZRadius.medium),
-    ) {
-        Column(modifier = Modifier.horizontalScroll(scroll)) {
-            Row(
-                modifier = Modifier
-                    .background(BiuZBgCode)
-                    .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                block.header.forEach { cell ->
-                    Text(
-                        text = inlineAnnotated(cell, highlightQuery),
-                        style = TextStyle(
-                            fontSize = cellFontSize.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = BiuZText,
-                    )
-                }
-            }
-            block.rows.forEach { row ->
-                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BiuZBorder))
-                Row(
-                    modifier = Modifier.padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    row.forEach { cell ->
-                        Text(
-                            text = inlineAnnotated(cell, highlightQuery),
-                            style = TextStyle(fontSize = cellFontSize.sp, fontFamily = FontFamily.Monospace),
-                            color = BiuZText2,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 fun plainHighlightedAnnotated(
     text: String,
     highlightQuery: String,
@@ -375,73 +581,61 @@ private fun AnnotatedString.Builder.appendHighlightedSegment(
     }
 }
 
-/**
- * 行内标记 → AnnotatedString：`**粗体**` 与 `` `行内代码` ``（iOS `inline(_:)` 同口径扫描）。
- * 未闭合标记按字面量保留（流式半截文本不吞字符）。
- */
+/** 文本入口（兼容旧调用面）：解析 + 渲染 */
 fun inlineAnnotated(
     text: String,
     highlightQuery: String = "",
     highlightBackground: Color = BiuZAccentDim,
+): AnnotatedString = inlineAnnotated(MarkdownParser.parseInline(text), highlightQuery, highlightBackground)
+
+/**
+ * 行内节点 → AnnotatedString：粗体 / 斜体 / 删除线 / 行内代码 / 链接（LinkAnnotation.Url，
+ * Material3 Text 自动可点）+ 搜索关键词底色高亮（未闭合标记按字面量保留）。
+ */
+fun inlineAnnotated(
+    nodes: List<MdInline>,
+    highlightQuery: String = "",
+    highlightBackground: Color = BiuZAccentDim,
 ): AnnotatedString = buildAnnotatedString {
     val q = highlightQuery.trim()
-    var index = 0
-    val buffer = StringBuilder()
-    fun flush() {
-        if (buffer.isNotEmpty()) {
-            appendHighlightedSegment(buffer.toString(), q, highlightBackground)
-            buffer.clear()
-        }
-    }
-    while (index < text.length) {
-        when {
-            // **粗体**（先匹配双星，避免被单星规则拆开）
-            text.startsWith("**", index) -> {
-                val close = text.indexOf("**", index + 2)
-                if (close < 0 || close == index + 2) {
-                    buffer.append("*")
-                    index += 1
-                } else {
-                    flush()
+    fun render(list: List<MdInline>) {
+        for (node in list) {
+            when (node) {
+                is MdInline.Text -> appendHighlightedSegment(node.text, q, highlightBackground)
+                MdInline.LineBreak -> append('\n')
+                is MdInline.Code -> {
+                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = BiuZBgCode, color = BiuZAccent))
+                    appendHighlightedSegment(node.code, q, highlightBackground)
+                    pop()
+                }
+                is MdInline.Strong -> {
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                    appendHighlightedSegment(text.substring(index + 2, close), q, highlightBackground)
+                    render(node.children)
                     pop()
-                    index = close + 2
                 }
-            }
-            // *斜体*
-            text[index] == '*' -> {
-                val close = text.indexOf('*', index + 1)
-                if (close < 0 || close == index + 1) {
-                    buffer.append('*')
-                    index += 1
-                } else {
-                    flush()
-                    pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
-                    appendHighlightedSegment(text.substring(index + 1, close), q, highlightBackground)
+                is MdInline.Emphasis -> {
+                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                    render(node.children)
                     pop()
-                    index = close + 1
                 }
-            }
-            // `行内代码`
-            text[index] == '`' -> {
-                val close = text.indexOf('`', index + 1)
-                if (close < 0) {
-                    buffer.append('`')
-                    index += 1
-                } else {
-                    flush()
-                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = BiuZBgCode))
-                    appendHighlightedSegment(text.substring(index + 1, close), q, highlightBackground)
+                is MdInline.Strike -> {
+                    pushStyle(SpanStyle(textDecoration = TextDecoration.LineThrough))
+                    render(node.children)
                     pop()
-                    index = close + 1
                 }
-            }
-            else -> {
-                buffer.append(text[index])
-                index += 1
+                is MdInline.Link -> {
+                    pushStyle(SpanStyle(color = BiuZBlue))
+                    withLink(LinkAnnotation.Url(node.url)) {
+                        render(node.children)
+                    }
+                    pop()
+                }
+                is MdInline.Image -> {
+                    append("🖼 ")
+                    render(listOf(MdInline.Link(listOf(MdInline.Text(node.alt.ifEmpty { node.url })), node.url)))
+                }
             }
         }
     }
-    flush()
+    render(nodes)
 }

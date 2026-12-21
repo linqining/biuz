@@ -26,6 +26,7 @@
 - **场景**：App 图标/启动页/关于页恒为主印（批）；平台字口只出现在连接页、设备卡、会话行；审批卡盖章动效永不平台化。
 - **App 图标已定（2026-11-22 落地，2026-11-24 定底色）**：主印「批」，背景默认纸底（`app-icon-pi-light.svg`）；墨底版与 Z 印资产保留为备选。三端主题**默认浅色**（纸底墨字），深色为用户可选档——本资产包是视觉、主题令牌与启动图标的唯一依据（BiuZ 时代设计稿已删除）。
 - 主印「批」由 fontTools 从 Songti SC Black 提取轮廓（y 翻转 + 墨迹界内居中 + 描边 1.6 加重），重提取脚本逻辑备查：TTCollection 取 face → Bounds 定界 → TransformPen(scale,0,0,-scale,tx,ty) 输出 SVGPathPen path。
+- **启动页（iOS，2026-12-19 落地）**：`UILaunchScreen = {UIColorName: LaunchBackground, UIImageName: ZhupiSeal}`——纸底 `#F7F3EC`（`Assets.xcassets/LaunchBackground.colorset`，固定不分深浅，与 Android 冷启窗底 `themes.xml` 的 `biuz_bg`、App 图标纸底同源）+ 居中主印 96pt（复用 `ZhupiSeal.imageset`，即 `png/zhupi-seal-{96,192,288}.png`）。此前 `UIColorName` 为空串 = 系统默认白底空屏。注意 iOS 按 bundle id 持久缓存启动屏：**覆盖安装不刷新，须卸载重装才见新启动屏**（模拟器实证；配置源在 `ios/project.yml`，改后须 `xcodegen` 重生成 `Info.plist`）。
 
 ## 构造事实（改动前必读）
 

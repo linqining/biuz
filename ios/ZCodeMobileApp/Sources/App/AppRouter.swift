@@ -26,7 +26,9 @@ enum FileRoute: Hashable {
 }
 
 enum SettingsRoute: String, Hashable {
-    case model, appearance, language, devices, bots, usage, memory, skills, mcp, plugins, automation
+    // 「模型设置」页已移除（2026-12-21 用户裁决：上游无「改桌面默认模型」的 RPC，
+    // 模型切换唯一入口 = 会话输入区胶囊 switchModelConfig）
+    case appearance, language, devices, bots, usage, memory, skills, mcp, plugins, automation
     // 服务器与账户（配置区 / 服务器详情）
     case serverAccount, serverDetail
     // P2 批次只读页（G-022/G-024/G-025）
@@ -35,7 +37,8 @@ enum SettingsRoute: String, Hashable {
     case autoArchive // G43 自动归档（setting 频道 taskAutoArchiveEnabled/OlderThanDays）
     case behaviorSettings // G41 行为设置（setting 频道五键策展面）
     // 027/024/026/018 四页（上游取证 2026-11-10；RemoteSettingsExtrasViews.swift）
-    case personalization, hooks, subagents, projects
+    // 「个性化」页已移除（2026-12-21 用户裁决：零 RPC 的静态指引页，不留空壳入口）
+    case hooks, subagents, projects
     case diagnostics // G-061 导出诊断日志
 }
 

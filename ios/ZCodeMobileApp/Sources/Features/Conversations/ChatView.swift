@@ -47,9 +47,16 @@ struct ChatView: View {
     @State private var followingTail = true
     @State private var showBackToBottom = false
     @State private var isTailSentinelVisible = true
+    /// D33 贴底收口簿记（引用类型：距离/窗口随滚动帧高频变化，走 @State 会整页重算）
+    @State private var tailBox = TailSettleBox()
+    /// D33 上一次 count 变化时的首/尾消息 id（识别「只动头部」的尾部保持型插入）
+    @State private var trackedFirstMessageID: String?
+    @State private var trackedLastMessageID: String?
     /// U-01：内嵌审批/提问卡输入框焦点追踪（聚焦时自动隐藏底部 ComposerBar 与 QueueBar）
     @State private var focusedApprovalIds: Set<String> = []
     private var isApprovalInputFocused: Bool { !focusedApprovalIds.isEmpty }
+    /// 底部待批栈内容理想高度（ApprovalStackContentHeightKey 测得；0 = 首帧未测得）
+    @State private var approvalStackContentHeight: CGFloat = 0
     /// 搜索跳转定位游标（U-08 原位高亮与上下跳步导航）
     @State private var searchCursor: Int = 0
     @State private var searchScrollTargetId: String? = nil
@@ -78,6 +85,11 @@ struct ChatView: View {
     @State private var toastDismissTask: Task<Void, Never>?
     /// 二级模型选择器（2026-11-25 批4：替换扁平模型长列表；思考胶囊仍走 ComposerOptionSheet）
     @State private var showModelPicker = false
+    /// 触发候选面板（/ $ # @）高度上限（D24，小屏 375×667 + 键盘）：消息区余量不足时逐帧收紧，
+    /// 只收不放（菜单开合期间保持，防布局反馈振荡）；输入框失焦复位
+    @State private var triggerMenuMaxHeight: CGFloat = ComposerBar.defaultTriggerMenuMaxHeight
+    /// 候选面板打开时会话区至少保留的高度 = 会话内查找栏的最小可见高度（防其溢出到导航标题上）
+    static let triggerMenuMessageReserve: CGFloat = 48
 
     var body: some View {
         chatMenuOverlays(
@@ -114,6 +126,10 @@ struct ChatView: View {
                 if !focusedApprovalIds.isEmpty {
                     focusedApprovalIds.removeAll()
                 }
+            } else {
+                // D24：键盘收起后空间恢复，候选面板上限复位（菜单开合期间不复位——
+                // 每次键入触发符重算会有一帧挤压闪烁）
+                triggerMenuMaxHeight = ComposerBar.defaultTriggerMenuMaxHeight
             }
         }
         .toolbarBackground(T.bg, for: .navigationBar)
@@ -184,6 +200,9 @@ struct ChatView: View {
             followingTail = true
             isTailSentinelVisible = true
             showBackToBottom = false
+            trackedFirstMessageID = nil
+            trackedLastMessageID = nil
+            tailBox.deadline = nil
             await vm.load()
         }
         .onChange(of: appSettings.value.showThinkingProcess) { _, show in
@@ -318,6 +337,19 @@ struct ChatView: View {
                     showFilesSheet = false
                     insertMentionIntoComposer(mention)
                 })
+                // 根页左上「完成」：与会话页顶部「文件」入口的同一张 sheet 对齐（那里有
+                // 04-files-close）。此前本 sheet 无任何关闭控件，只能下拉手势收起
+                // （2026-12-19 UI 走查实证：Accessibility/Switch Control 用户无出口；
+                // 同级的「更改」sheet 也带「完成」）。进到预览/提交图谱后由系统返回键接手。
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(String(localized: "完成")) {
+                            showFilesSheet = false
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityIdentifier("05-files-close")
+                    }
+                }
                 .navigationDestination(for: FileRoute.self) { route in
                     switch route {
                     case .tree:
@@ -429,8 +461,13 @@ struct ChatView: View {
                             .font(T.mono(10, .semibold))
                     }
                 } else {
+                    // 单行不折：顶栏挤（长标题 + 本胶囊 + ⋯）时英文「Changes」会被压成
+                    // 「Chang / es」两行塞进胶囊（2026-12-20 走查第 3 轮英文轮实拍）——
+                    // 胶囊取足宽，标题列自行截断
                     Text(String(localized: "更改"))
                         .font(T.font(12, .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
             .foregroundColor(T.text2)
@@ -538,6 +575,23 @@ struct ChatView: View {
         }
     }
 
+    /// 候选面板让位守卫（2026-12-20 走查 D24/D25，小屏 375×667 + 键盘，根因与 2026-10-07
+    /// 「面板+键盘+composer 总高超屏」同类）：composer 竖向栈按内容定高，键盘占约四成屏高时
+    /// 「横杆 + 176pt 候选面板 + 采纳行 + 输入行」超出可用高度——SwiftUI 对溢出的 VStack
+    /// 居中排布，**输入行被挤到键盘之下**（打字看不见自己输入的内容）、待批折叠条顶到
+    /// 导航栏下、会话区被挤成 0 高后会话内查找栏溢出到导航标题上。
+    ///
+    /// 修法：候选面板打开期间，会话区（本视图 content 的 VStack）高度不足 48pt 时按差额
+    /// 收紧面板上限；只收不放（面板关闭/键盘收起才复位），布局反馈不振荡。面板本体在
+    /// ComposerBar 内带 layoutPriority(-1) + ViewThatFits，输入行等固定行先按 ideal 占位。
+    private func reconcileTriggerMenuReserve(availableHeight: CGFloat) {
+        guard composerFocused, let viewModel, viewModel.isReadOnly,
+              ChatViewModel.parseComposerTrigger(viewModel.draft) != nil else { return }
+        let deficit = Self.triggerMenuMessageReserve - availableHeight
+        guard deficit > 0.5 else { return }
+        triggerMenuMaxHeight = max(44, triggerMenuMaxHeight - deficit)
+    }
+
     private func updateApprovalInputFocus(id: String, focused: Bool) {
         if focused {
             composerFocused = false
@@ -570,7 +624,13 @@ struct ChatView: View {
             if viewModel.isSearchActive {
                 messageSearchBar(viewModel)
             }
+            // D24 余量数据源只量**消息区本体**（2026-12-20 SE 英文走查）：此前量的是整段 content，
+            // 查找栏打开时它约 56pt 的高度被算进「余量」——余量恒 ≥48 面板不收紧，消息区被挤成
+            // 0 高（查找栏 + 键盘 + 斜杠面板三重叠态会话区整片消失；SE 中/英文同现）。
             messageList(viewModel)
+                .modifier(TriggerMenuReserveMeasure { height in
+                    reconcileTriggerMenuReserve(availableHeight: height)
+                })
         }
         // APP-DIFF[D003] platform: web 用 dvh 视口高度（含地址栏收放）；原生无地址栏，
         // 改用 safeAreaInset 承接底部 composer/横幅栈，避让 Home 指示条与安全区
@@ -692,9 +752,36 @@ struct ChatView: View {
                             .animation(.easeIn(duration: 0.18), value: viewModel.pendingInteractions.map(\.id))
                             .padding(.horizontal, T.sp4)
                             .padding(.top, T.sp2)
+                            // 内容理想高度测量（ScrollView 对内容提案 nil 高，这里量到的即
+                            // 「所有决议卡自然高度之和」，与栈自身多高无关）
+                            .background(
+                                GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: ApprovalStackContentHeightKey.self,
+                                        value: geometry.size.height)
+                                })
                         }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxHeight: max(220, UIScreen.main.bounds.height * (isApprovalInputFocused ? 0.46 : 0.35)))
+                        // 栈高 = min(内容高, 限高)。此前写法 ScrollView.fixedSize + .frame(maxHeight: 限高)
+                        // **不贴内容**：内层 ScrollView 恒取内容高、外层 frame 恒取 min(提案, 限高)，
+                        // 内容在 frame 里居中——栈永远是限高值：短卡（≈264pt）上下各留一大片空白
+                        // （2026-12-19 GeometryReader 实测：限高 402pt 时消息区视口被压到 140~162pt，
+                        // LazyVStack 首帧落进估算空白区、历史行整片不渲染，手指一滚才出现）；
+                        // 内容高于 frame 时又从上下两边溢出被裁（「批准执行」下半被裁的一半根因，
+                        // 另一半是限高 0.35 装不下最高形态卡）。限高 = 屏高 46%：最高形态审批卡
+                        // （快捷朱批短语条 + 反馈输入行 + 双钮 ≈ 340pt，见 ApprovalInteractionCard）
+                        // 在 iPhone 17（874pt）上完整落在栈内；超限内部可滚（多卡/小屏场景）；
+                        // 键盘压小可用高度时栈仍随提案收缩（maxHeight 而非定高）。
+                        // 首帧未测得内容高（0）时按限高占位，测量回流后立即贴紧。
+                        .onPreferenceChange(ApprovalStackContentHeightKey.self) { height in
+                            approvalStackContentHeight = height
+                        }
+                        .frame(maxHeight: min(
+                            approvalStackContentHeight > 0 ? approvalStackContentHeight : .infinity,
+                            max(220, UIScreen.main.bounds.height * 0.46)))
+                        // 容器可定位：底部栈 frame 是「决议卡动作钮不得被栈限高裁切」的断言面
+                        // （LayoutAudit test10）；卡片各自保留 identifier
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("05-approval-stack")
                     }
                 }
                 if let snoozeFeedback = viewModel.snoozeFeedback {
@@ -793,7 +880,8 @@ struct ChatView: View {
                         viewModel: viewModel,
                         inputFocused: $composerFocused,
                         onMention: { showMentionPicker = true },
-                        onOpenWhiteboard: { whiteboardOpen = true })
+                        onOpenWhiteboard: { whiteboardOpen = true },
+                        triggerMenuMaxHeight: triggerMenuMaxHeight)
                 }
             }
             .onTapGesture {
@@ -982,7 +1070,10 @@ struct ChatView: View {
                         }
                         .accessibilityIdentifier("05-act-load-older")
                         .onAppear {
-                            guard viewModel.canLoadOlder, !viewModel.isLoadingOlder else { return }
+                            // D33：首屏行在 isLoading 期间到位，本行首帧即「出现」——此时
+                            // 自动补拉会把头部插入叠在估高帧上（见下方贴底收口）；首帧补页
+                            // 由 ChatViewModel.load 尾部的补拉承担，这里只管上翻到位后的触发
+                            guard viewModel.canLoadOlder, !viewModel.isLoadingOlder, !viewModel.isLoading else { return }
                             loadOlderAnchored(viewModel, proxy: proxy)
                         }
                     }
@@ -1108,12 +1199,18 @@ struct ChatView: View {
             .accessibilityIdentifier("05-message-scroll")
             .onTapGesture { composerFocused = false }
             .modifier(ChatScrollToTopLoadModifier {
-                guard viewModel.canLoadOlder, !viewModel.isLoadingOlder else { return }
+                // D33：初始布局瞬间偏移为 0，本回调在首屏加载期间就会触发一次——
+                // 与「加载更早消息」行同口径，加载中不自动补拉
+                guard viewModel.canLoadOlder, !viewModel.isLoadingOlder, !viewModel.isLoading else { return }
                 loadOlderAnchored(viewModel, proxy: proxy)
             })
             .modifier(BackToBottomVisibilityModifier(
                 isVisible: $showBackToBottom,
                 followingTail: $followingTail))
+            // D33 贴底收口：几何回传 + 用户接管滚动即作废收口窗
+            .modifier(TailSettleModifier(
+                onGeometryChange: { geometry in tailGeometryDidChange(geometry, proxy: proxy) },
+                onUserScroll: { cancelTailSettle() }))
             .overlay(alignment: .top) {
                 // U-10：进会话默认落底；若上次阅读停在历史位置，浮出 3.5s「回到上次位置 ↑」轻量胶囊（≥44pt 热区）
                 if let savedTarget = returnToSavedScrollId {
@@ -1176,7 +1273,16 @@ struct ChatView: View {
                     .transition(.opacity)
                 }
             }
-            .onChange(of: viewModel.messages.count) { _, _ in
+            .onChange(of: viewModel.messages.count) { oldCount, newCount in
+                // D33：只动头部的尾部保持型插入（ChatViewModel.load 尾部补页等不经
+                // loadOlderAnchored 的路径没有 prepend 守卫）——首/尾 id 对比要在 isLoading
+                // 守卫之前记账（首屏行正是在加载期间到位的）
+                let firstID = viewModel.messages.first?.id
+                let lastID = viewModel.messages.last?.id
+                let headOnlyInsert = oldCount > 0 && newCount > oldCount
+                    && firstID != trackedFirstMessageID && lastID == trackedLastMessageID
+                trackedFirstMessageID = firstID
+                trackedLastMessageID = lastID
                 guard !viewModel.isLoading else { return }
                 // U-10：首帧消息到位后默认落底；若存在非底部历史记忆位置则浮出 3.5s「回到上次位置 ↑」胶囊
                 if !didEvaluateInitialSavedScroll, !viewModel.messages.isEmpty {
@@ -1206,6 +1312,21 @@ struct ChatView: View {
                 if !followingTail || showBackToBottom || !isTailSentinelVisible {
                     return
                 }
+                if headOnlyInsert {
+                    // 头部插入：估高窗口内不发动画滚底——开启收口窗，几何静默后双向校验
+                    // （贴底补页后离底 ~107pt 靠这一步复位）
+                    armTailSettle()
+                    scheduleTailSettle(proxy, after: tailSettleDelay, mode: .restore)
+                    return
+                }
+                scrollToBottom(proxy)
+            }
+            .onChange(of: viewModel.isLoading) { _, loading in
+                // D33 首屏落底：首屏行在 isLoading 期间到位，onChange(count) 的落底被 isLoading
+                // 守卫拦下——此前首屏位置全靠加载期间误触发的自动补拉「顺带」滚底。加载完成
+                // 瞬间确定性地落底，并开启收口窗按几何校验纠偏。
+                guard !loading else { return }
+                guard !viewModel.messages.isEmpty, followingTail, !showBackToBottom, isTailSentinelVisible else { return }
                 scrollToBottom(proxy)
             }
             .onChange(of: scrollPositionId) { _, newValue in
@@ -1550,23 +1671,187 @@ struct ChatView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// 滚到底部（动画）。D33：动画滚底同样可能落在 LazyVStack 的估高帧上——每次调用都
+    /// 开启贴底收口窗：动画走完验一次自身请求是否落地（双向），其后窗内的几何变化只由
+    /// 看守纠过冲（见 TailSettleMode）。
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        armTailSettle()
+        tailBox.animatedUntil = Date().addingTimeInterval(0.25)
         withAnimation(.easeOut(duration: 0.2)) {
             proxy.scrollTo("bottom-anchor", anchor: .bottom)
         }
+        scheduleTailSettle(proxy, after: tailSettleDelay, mode: .restore)
     }
 
     /// 加载更早 + 锚定原顶部消息（保持阅读位置）；点击按钮与下拉到顶共用。
     /// 完成后直接 scrollTo 复位（无动画）——onChange 滚底已被守卫拦下，不再有
-    /// 「先跳底再锚回」的跳变
+    /// 「先跳底再锚回」的跳变。
+    ///
+    /// 贴底翻页不锚顶（2026-12-20 走查 D33，Android `prependWasAtTail` 同语义）：决策依据 =
+    /// 发起瞬间是否贴底。史区 → 锚旧行顶复位；贴底 → **不在估高窗口内发滚底**：头部插入后
+    /// 的头两帧行高是估值，此刻任何 scrollTo 的目标偏移都按估值算，行高实测后内容收敛、
+    /// 偏移却停在真实底部之下（SE 英文实测过冲 154pt，消息行整片移出视口只剩审批卡，且
+    /// 哨兵仍卡在视口顶沿之内不触发 onDisappear，列表不会自愈）。贴底分支只开启收口窗，
+    /// 150ms 静默后按几何校验（已贴底则零滚动）；守卫保留到收口为止——onChange(count) 的
+    /// 动画滚底同样会落在估高帧上。
     private func loadOlderAnchored(_ viewModel: ChatViewModel, proxy: ScrollViewProxy) {
         let anchor = viewModel.messages.first?.id
         prependGuardFirstID = anchor ?? "prepend-empty"
+        let wasAtTail = followingTail && isTailSentinelVisible
         Task {
             await viewModel.loadOlder()
-            prependGuardFirstID = nil
-            if let anchor {
+            guard let anchor else {
+                prependGuardFirstID = nil
+                return
+            }
+            if wasAtTail {
+                armTailSettle()
+                try? await Task.sleep(nanoseconds: UInt64(tailSettleDelay * 1_000_000_000))
+                prependGuardFirstID = nil
+                settleTail(proxy, mode: .restore)
+            } else {
+                prependGuardFirstID = nil
                 proxy.scrollTo(anchor, anchor: .top)
+            }
+        }
+    }
+
+    // MARK: - D33 贴底收口（程序滚动不得落在懒加载估高帧上）
+
+    /// 开启收口窗（4s；窗内每次滚动几何变化都重排一次校验，几何不再变化即自然到期）。
+    /// 窗长须盖过 composer 一次性提示行 3s 后消失的 inset 变化——估高帧上发出的滚底目标
+    /// 正是在这类 inset 变化时被系统重放（回归实测跳变落在 +1.3s / +3.1s 两处，各 +151pt）。
+    private func armTailSettle() {
+        tailBox.deadline = Date().addingTimeInterval(4.0)
+        tailBox.attempts = 0
+    }
+
+    /// 用户接管滚动 / 不再贴底：收口窗作废（不与手势、与用户选定的阅读位置抢滚动）
+    private func cancelTailSettle() {
+        tailBox.deadline = nil
+        tailBox.task?.cancel()
+        tailBox.restoreTask?.cancel()
+    }
+
+    private func tailGeometryDidChange(_ geometry: TailGeometry, proxy: ScrollViewProxy) {
+        tailBox.geometry = geometry
+        tailBox.geometryAvailable = true
+        guard let deadline = tailBox.deadline, Date() < deadline else { return }
+        scheduleTailSettle(proxy, after: tailSettleDelay, mode: .watchdog)
+    }
+
+    /// 收口校验的等待时长：动画滚底进行中不打断（等它走完）；其余等 150ms 静默——
+    /// 键盘 / inset 过渡期几何连续变化，校验自然顺延到过渡结束后（届时系统已自行
+    /// 贴底，不会与过渡动画互打）
+    private var tailSettleDelay: TimeInterval {
+        let now = Date()
+        return tailBox.animatedUntil > now
+            ? tailBox.animatedUntil.timeIntervalSince(now) + 0.05
+            : 0.15
+    }
+
+    /// 两类校验各占一个任务槽：几何变化触发的看守重排不得顶掉尚未执行的自身落地校验
+    /// （贴底补页后离底 ~107pt 正是靠后者复位，SE 实测）。
+    private func scheduleTailSettle(_ proxy: ScrollViewProxy, after delay: TimeInterval, mode: TailSettleMode) {
+        let task = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            settleTail(proxy, mode: mode)
+        }
+        switch mode {
+        case .restore:
+            tailBox.restoreTask?.cancel()
+            tailBox.restoreTask = task
+        case .watchdog:
+            tailBox.task?.cancel()
+            tailBox.task = task
+        }
+    }
+
+    /// 贴底校验：已贴底（|距离| ≤ 6pt）零滚动；否则瞬滚回底（此刻行高已实测，目标准确）。
+    /// 返回当前是否无需再纠偏。
+    ///
+    /// 模式语义（FeatureCompletion test06 实证）：`.restore` 双向——过冲与离底都纠，因为它
+    /// 校验的是我们自己发出的滚底 / 贴底补拉请求；`.watchdog` **只纠过冲**——离底是内容
+    /// 增长后的自然结果（用户展开思考块 / 工具卡），双向看守会在用户点开的一瞬间把列表
+    /// 拽回底部、把刚展开的内容顶出视口。
+    @discardableResult
+    private func settleTail(_ proxy: ScrollViewProxy, mode: TailSettleMode) -> Bool {
+        guard let deadline = tailBox.deadline, Date() < deadline else { return false }
+        guard let viewModel, !viewModel.isLoading, followingTail, !showBackToBottom,
+              isTailSentinelVisible else {
+            cancelTailSettle()
+            return false
+        }
+        if tailBox.geometryAvailable {
+            // 内容装得下可见区（新会话、短对话）：系统底对齐摆放，距离口径不归零，
+            // 且 scrollTo(bottom) 会把内容整片顶出视口——一律按已贴底处理
+            guard let geometry = tailBox.geometry, geometry.isScrollable else { return true }
+            guard abs(geometry.distance) > 6 else { return true }
+            if geometry.distance < 0, mode == .watchdog { return true }
+            guard tailBox.attempts < 8 else {
+                tailBox.deadline = nil
+                return false
+            }
+        } else if tailBox.attempts >= 1 {
+            // iOS 17 无 ScrollGeometry：盲滚一次即止
+            return true
+        }
+        tailBox.attempts += 1
+        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+        return !tailBox.geometryAvailable
+    }
+}
+
+/// 收口校验模式：`.restore` = 自身滚底请求 / 贴底补拉的落地校验（双向）；
+/// `.watchdog` = 收口窗内几何变化触发的看守（只纠过冲）。
+private enum TailSettleMode {
+    case restore
+    case watchdog
+}
+
+/// D33 贴底收口的滚动侧簿记。引用类型：距离 / 收口窗随滚动帧高频变化，走 @State 会把
+/// 整个 ChatView body 逐帧重算。
+private final class TailSettleBox {
+    /// 最近一次回传的滚动几何快照（距离：0 = 正好贴底；> 0 = 被滚过底部）
+    var geometry: TailGeometry?
+    var geometryAvailable = false
+    var deadline: Date?
+    var attempts = 0
+    /// 动画滚底生效期（此间到达的几何变化不触发校验）
+    var animatedUntil = Date.distantPast
+    /// 看守校验任务（几何变化触发）
+    var task: Task<Void, Never>?
+    /// 自身落地校验任务（scrollToBottom / 头部插入收口）
+    var restoreTask: Task<Void, Never>?
+}
+
+/// 底部待批栈内容理想高度（ChatView 审批栈内测量 → maxHeight 收敛到 min(内容, 限高)）
+private struct ApprovalStackContentHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 会话区高度测量（ChatView.reconcileTriggerMenuReserve 的数据源，D24）：iOS 18+ 用
+/// onGeometryChange；iOS 17 退回背景层 GeometryReader（背景视图不参与布局，零副作用）。
+private struct TriggerMenuReserveMeasure: ViewModifier {
+    let onHeight: (CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _, height in
+                onHeight(height)
+            }
+        } else {
+            content.background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onChange(of: proxy.size.height, initial: true) { _, height in
+                            onHeight(height)
+                        }
+                }
             }
         }
     }

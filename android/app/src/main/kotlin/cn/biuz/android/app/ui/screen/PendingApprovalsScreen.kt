@@ -30,7 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +63,7 @@ import cn.biuz.android.app.ui.chat.permissionAnswerWithFeedback
 import cn.biuz.android.app.ui.chat.planAnswer
 import cn.biuz.android.app.ui.components.BiuzCenteredState
 import cn.biuz.android.app.ui.components.BiuzEmptyState
+import cn.biuz.android.app.ui.components.BiuzPullRefreshBox
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
@@ -264,6 +264,8 @@ fun PendingApprovalsScreen(
     val holders = remember { mutableStateMapOf<String, ApprovalSessionHolder>() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    // 展示期解析（ensureHolderStarted 是普通局部函数不能调 stringResource，闭包捕获）
+    val rejectedFallbackText = stringResource(R.string.approval_desktop_rejected)
 
     fun ensureHolderStarted(id: String) {
         val existing = holders[id]
@@ -275,6 +277,7 @@ fun PendingApprovalsScreen(
             scope = scope,
             store = surface.conversation,
             conversationId = id,
+            rejectedFallbackText = rejectedFallbackText,
             onAllResolved = { resolvedSessionId ->
                 val currentInlineIds = rows.take(APPROVALS_INLINE_LIMIT).map { it.id }
                 val nextId = resolveNextPendingSessionId(currentInlineIds, resolvedSessionId)
@@ -402,7 +405,7 @@ fun PendingApprovalsScreen(
                 }
             }
 
-            else -> PullToRefreshBox(
+            else -> BiuzPullRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
                     scope.launch {
@@ -533,6 +536,27 @@ private fun ApprovalAccordionSection(
                     color = BiuZText3,
                 )
             }
+            // 「在会话中查看」出口**展开态恒显**（用户裁决 2026-11-26「没有入口跳到具体会话」）。
+            // 放头行尾侧而不单占一行——与 iOS 2026-12-19 走查修复同构：独占一行时按 44dp
+            // 热区撑高，卡少时头行与决议卡之间空出一大截；多卡时要滚到卡底才看得到出口。
+            if (isExpanded) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(BiuZRadius.small)
+                        .clickable { onOpenChat(conversation.id) }
+                        .testTag("09-approvals-open-chat-${conversation.id}"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.pending_open_in_chat),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZSeal,
+                        maxLines = 1,
+                    )
+                }
+            }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
@@ -550,7 +574,6 @@ private fun ApprovalAccordionSection(
             ExpandedCards(
                 holder = holder,
                 conversationId = conversation.id,
-                onOpenChat = onOpenChat,
             )
         }
     }
@@ -561,7 +584,6 @@ private fun ApprovalAccordionSection(
 private fun ExpandedCards(
     holder: ApprovalSessionHolder,
     conversationId: String,
-    onOpenChat: (String) -> Unit,
 ) {
     // 决议卡应答（会话页 ChatScreen 同一套 InteractionActions 形状；决议经 holder
     // 下发 store 唯一出口，失败/未知态由卡内错误行如实呈现不撤卡）
@@ -638,10 +660,13 @@ private fun ExpandedCards(
                 val hold = holder.stampHolds[interaction.id]
                 // V-09 & V-12：待批收件箱内嵌去二重外框（embedded=true）、拒绝态标题划除、右侧落款印区（CenterEnd）
                 Box(modifier = Modifier.fillMaxWidth()) {
+                    // 不套定高（2026-12-20 双端同步，iOS 同日根修）：此前 heightIn(max = 320.dp)
+                    // 把卡面 Column 压到 320dp——提问卡 / 带快捷短语条与反馈输入行的权限卡更高，
+                    // 超出部分被外层会话卡圆角裁掉，底部「拒绝 / 批准执行」只剩一条边。
+                    // 收件箱本身是滚动列表，卡片按自然高度展开。
                     InteractionCard(
                         interaction = interaction,
                         actions = actions,
-                        modifier = Modifier.heightIn(max = 320.dp),
                         embedded = true,
                         isRejected = hold?.approved == false,
                     )
@@ -684,28 +709,6 @@ private fun ExpandedCards(
                     .padding(start = BiuZSpacing.xs)
                     .testTag("09-approval-snooze-hint-$conversationId"),
             )
-        }
-        // 「在会话中查看」出口**展开态恒显**（用户裁决 2026-11-26「没有入口跳到具体会话」；
-        // 此前只在 6s 慢加载行里才有——加载完成即消失。iOS PendingApprovalsView :384-407
-        // 出口常显同语义）：安静的文字动作行，13sp medium + 行尾「›」，44dp 热区
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .clip(BiuZRadius.medium)
-                .clickable { onOpenChat(holder.conversationId) }
-                .padding(horizontal = BiuZSpacing.xs)
-                .testTag("09-approvals-open-chat-${holder.conversationId}"),
-        ) {
-            Text(
-                text = stringResource(R.string.pending_open_in_chat),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = BiuZText2,
-                modifier = Modifier.weight(1f),
-            )
-            Text(text = "›", fontSize = 16.sp, color = BiuZText3)
         }
     }
 }
@@ -773,6 +776,8 @@ internal class ApprovalSessionHolder(
     private val store: ConversationStore,
     val conversationId: String,
     private val onAllResolved: ((String) -> Unit)? = null,
+    /** 拒因兜底文案（调用方 Composable 经 stringResource 预解析传入——suspend 方法不能调 stringResource） */
+    private val rejectedFallbackText: String,
 ) {
     var isLoading by mutableStateOf(true)
         private set
@@ -879,7 +884,7 @@ internal class ApprovalSessionHolder(
         val failure = when {
             ack == null -> ChatViewModel.InteractionFailure.Undelivered
             commandAck.isFailure -> ChatViewModel.InteractionFailure.Rejected(
-                commandAck.failureText ?: "桌面端拒绝",
+                commandAck.failureText ?: rejectedFallbackText,
             )
             commandAck.isAuthoritativeSuccess -> {
                 resolvedLocally.add(interaction.id)
@@ -904,7 +909,7 @@ internal class ApprovalSessionHolder(
         val failure = when {
             ack == null -> ChatViewModel.InteractionFailure.Undelivered
             commandAck.isFailure -> ChatViewModel.InteractionFailure.Rejected(
-                commandAck.failureText ?: "桌面端拒绝",
+                commandAck.failureText ?: rejectedFallbackText,
             )
             commandAck.isAuthoritativeSuccess -> {
                 resolvedLocally.add(interaction.id)
@@ -955,7 +960,7 @@ internal class ApprovalSessionHolder(
             commandAck.isFailure -> {
                 val reason = (commandAck.reasonCode ?: "") + " " + (commandAck.failureText ?: "")
                 if (reason.lowercase().contains("unknown")) snoozeUnsupported = true
-                ChatViewModel.InteractionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+                ChatViewModel.InteractionFailure.Rejected(commandAck.failureText ?: rejectedFallbackText)
             }
             commandAck.isAuthoritativeSuccess -> null
             else -> ChatViewModel.InteractionFailure.UnknownState

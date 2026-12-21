@@ -54,10 +54,10 @@ struct ConversationListView: View {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .projects: return "按项目"
-            case .grouped: return "按分组"
-            case .timeline: return "最近更新"
-            case .unread: return "按未读"
+            case .projects: return String(localized: "按项目")
+            case .grouped: return String(localized: "按分组")
+            case .timeline: return String(localized: "最近更新")
+            case .unread: return String(localized: "按未读")
             }
         }
         var icon: String {
@@ -99,9 +99,9 @@ struct ConversationListView: View {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .all: return "全部"
-            case .mac: return "我的 Mac"
-            case .cloud: return "云端沙盒"
+            case .all: return String(localized: "全部")
+            case .mac: return String(localized: "我的 Mac")
+            case .cloud: return String(localized: "云端沙盒")
             }
         }
         var icon: String? {
@@ -297,17 +297,17 @@ struct ConversationListView: View {
                         : translated.userSummary
                     EmptyStateView(
                         icon: "exclamationmark.arrow.triangle.2.circlepath",
-                        title: "同步会话失败",
+                        title: String(localized: "同步会话失败"),
                         detail: detail,
-                        cta: "重试", ctaAction: { Task { await reload(showSpinner: true) } },
+                        cta: String(localized: "重试"), ctaAction: { Task { await reload(showSpinner: true) } },
                         ctaIdentifier: "04-act-resync")
                     .accessibilityIdentifier("04-sync-failure")
                 } else if !session.isConnected {
                     EmptyStateView(
                         icon: "wifi.slash",
-                        title: "尚未连接桌面端",
-                        detail: "连接桌面端后将自动同步你的会话列表",
-                        cta: "连接桌面端",
+                        title: String(localized: "尚未连接桌面端"),
+                        detail: String(localized: "连接桌面端后将自动同步你的会话列表"),
+                        cta: String(localized: "连接桌面端"),
                         ctaAction: {
                             session.requestConnectFlow(editTokenOnly: false, initialScan: false)
                         },
@@ -316,9 +316,9 @@ struct ConversationListView: View {
                 } else {
                     EmptyStateView(
                         icon: "bubble.left.and.text.bubble.right",
-                        title: "还没有会话",
-                        detail: "新建一个会话开始与桌面端协作",
-                        cta: "新建会话", ctaAction: { showNewSheet = true },
+                        title: String(localized: "还没有会话"),
+                        detail: String(localized: "新建一个会话开始与桌面端协作"),
+                        cta: String(localized: "新建会话"), ctaAction: { showNewSheet = true },
                         ctaIdentifier: "04-act-new-empty")
                     .accessibilityIdentifier("04-empty")
                 }
@@ -1086,7 +1086,7 @@ struct ConversationListView: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(T.text3)
                                 .frame(width: 16)
-                            Text(showArchived ? "收起已归档" : "已归档会话")
+                            Text(showArchived ? String(localized: "收起已归档") : String(localized: "已归档会话"))
                                 .font(T.font(13, .medium))
                                 .foregroundColor(T.text2)
                             Spacer()
@@ -1097,7 +1097,7 @@ struct ConversationListView: View {
                     .listRowSeparator(.hidden)
                     .accessibilityIdentifier("04-act-archived")
                 } header: {
-                    sectionHeader("归档")
+                    sectionHeader(String(localized: "归档"))
                 }
             }
             Color.clear.frame(height: T.sp4)
@@ -1174,7 +1174,7 @@ struct ConversationListView: View {
                 // 选中态暴露为 selected trait（视觉深色实底的可访问性等价物；
                 // 屏幕阅读器可播报，XCUITest 以 isSelected 断言持久化选中态）
                 .accessibilityAddTraits(sourceFilter == filter && !unavailable ? [.isSelected] : [])
-                .accessibilityHint(unavailable ? "云端沙盒执行端尚未接入会话" : "")
+                .accessibilityHint(unavailable ? String(localized: "云端沙盒执行端尚未接入会话") : "")
             }
             Spacer(minLength: 0)
         }
@@ -1676,7 +1676,7 @@ struct ConversationListView: View {
             Button {
                 Task { await store.setPinned(!conversation.isPinned, conversationID: conversation.id) }
             } label: {
-                Label(conversation.isPinned ? "取消置顶" : "置顶",
+                Label(conversation.isPinned ? String(localized: "取消置顶") : String(localized: "置顶"),
                       systemImage: conversation.isPinned ? "pin.slash" : "pin")
             }
             .tint(T.orange)
@@ -1862,9 +1862,9 @@ struct ConversationListView: View {
     }
 
     static func groupName(of date: Date) -> String {
-        if Calendar.current.isDateInToday(date) { return "今天" }
-        if Calendar.current.isDateInYesterday(date) { return "昨天" }
-        return "更早"
+        if Calendar.current.isDateInToday(date) { return String(localized: "今天") }
+        if Calendar.current.isDateInYesterday(date) { return String(localized: "昨天") }
+        return String(localized: "更早")
     }
 }
 
@@ -1969,6 +1969,14 @@ struct ConversationRowView: View {
                         ProgressView()
                             .scaleEffect(0.7)
                             .frame(width: 16, height: 16)
+                    } else {
+                        // 无状态也占 16pt 对齐槽（web 恒占位：上游仓 v4.2.0
+                        // packages/ui/src/TaskListItem.tsx:652-671「无状态只保留对齐槽」；
+                        // Android SessionRowLeadingIndicator 同构）。此前 iOS 只在有状态时
+                        // 才画槽——无状态行标题贴左，起状态（转圈/未读）后右跳 18pt，
+                        // 同一分区内标题左缘参差（2026-12-20 走查 I-D）。
+                        Color.clear
+                            .frame(width: 16, height: 16)
                     }
                     titleText
                     // G33 行内待批徽标（web TaskInteractionBadge 移动端同构；D007 行
@@ -2056,9 +2064,9 @@ struct ConversationRowView: View {
         if conversation.updatedAt.timeIntervalSinceNow < -15 * 365 * 86_400 { return "" }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale.current   // 跟随 App 生效语言——写死 zh_CN 英文态出「2小时前」
         let delta = conversation.updatedAt.timeIntervalSinceNow
-        if abs(delta) < 60 { return "刚刚" }
+        if abs(delta) < 60 { return String(localized: "刚刚") }
         if Calendar.current.isDateInToday(conversation.updatedAt) {
             return conversation.updatedAt.formatted(date: .omitted, time: .shortened)
         }

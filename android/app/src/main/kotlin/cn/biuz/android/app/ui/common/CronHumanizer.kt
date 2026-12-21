@@ -1,20 +1,31 @@
 package cn.biuz.android.app.ui.common
 
+import cn.biuz.android.app.R
+
 /**
  * P-14：标准 5 段（及 6 段秒前缀/常见别名）Cron 表达式自然语言翻译器。
  * 无法识别的复杂表达式原样返回，绝不误译。
+ *
+ * 文案单一真相源 = `strings_walk_nonui.xml` / `values-en`（UI 走查修复轮 2026-12-20
+ * 收口：原 Kotlin 内嵌 zh 字面量在英文 locale 直出中文；英文用词沿用 iOS 同句词条）。
+ * [strings] 缺省取 [AppStringsHolder.current]——生产由 MainActivity.attachBaseContext
+ * 装机（已包 locale 的 base context），JVM 单测用测试解析器注入。
  */
 object CronHumanizer {
 
-    fun describe(expr: String?): String {
+    fun describe(expr: String?, strings: AppStrings = AppStringsHolder.current): String {
         val trimmed = expr?.trim().orEmpty()
         if (trimmed.isEmpty()) return "--"
 
         when (trimmed.lowercase()) {
-            "@hourly" -> return "每小时整点"
-            "@daily", "@midnight" -> return "每天 00:00"
-            "@weekly" -> return "每周日 00:00"
-            "@monthly" -> return "每月 1 日 00:00"
+            "@hourly" -> return strings.get(R.string.cron_hourly)
+            "@daily", "@midnight" -> return strings.get(R.string.cron_daily_at, "00:00")
+            "@weekly" -> return strings.get(
+                R.string.cron_weekday_at,
+                strings.get(R.string.cron_weekday_sun),
+                "00:00",
+            )
+            "@monthly" -> return strings.get(R.string.cron_monthly_at, 1, "00:00")
         }
 
         val rawParts = trimmed.split(Regex("\\s+"))
@@ -33,12 +44,12 @@ object CronHumanizer {
         if (monthField != "*") return trimmed
 
         if (minuteField == "*" && hourField == "*" && domField == "*" && dowField == "*") {
-            return "每分钟"
+            return strings.get(R.string.cron_every_minute)
         }
 
         parseStep(minuteField)?.let { step ->
             if (hourField == "*" && domField == "*" && dowField == "*") {
-                return "每 $step 分钟"
+                return strings.get(R.string.cron_every_n_minutes, step)
             }
         }
 
@@ -46,11 +57,19 @@ object CronHumanizer {
         if (minVal != null) {
             parseStep(hourField)?.let { hourStep ->
                 if (domField == "*" && dowField == "*") {
-                    return if (minVal == 0) "每 $hourStep 小时" else "每 $hourStep 小时 $minVal 分"
+                    return if (minVal == 0) {
+                        strings.get(R.string.cron_every_n_hours, hourStep)
+                    } else {
+                        strings.get(R.string.cron_every_n_hours_at_min, hourStep, minVal)
+                    }
                 }
             }
             if (hourField == "*" && domField == "*" && dowField == "*") {
-                return if (minVal == 0) "每小时整点" else "每小时 $minVal 分"
+                return if (minVal == 0) {
+                    strings.get(R.string.cron_hourly)
+                } else {
+                    strings.get(R.string.cron_hourly_at_min, minVal)
+                }
             }
         }
 
@@ -59,32 +78,33 @@ object CronHumanizer {
         val timeText = "%02d:%02d".format(hourVal, minVal)
 
         if (domField == "*" && dowField == "*") {
-            return "每天 $timeText"
+            return strings.get(R.string.cron_daily_at, timeText)
         }
 
         if (domField == "*" && dowField != "*") {
             val normalizedDow = dowField.uppercase()
             if (normalizedDow == "1-5" || normalizedDow == "MON-FRI") {
-                return "工作日 $timeText"
+                return strings.get(R.string.cron_workday_at, timeText)
             }
             if (normalizedDow in setOf("0,6", "6,0", "6-7", "SAT,SUN", "SUN,SAT")) {
-                return "周末 $timeText"
+                return strings.get(R.string.cron_weekend_at, timeText)
             }
-            weekdayText(normalizedDow)?.let { dayLabel ->
-                return "每$dayLabel $timeText"
+            weekdayText(normalizedDow, strings)?.let { dayLabel ->
+                return strings.get(R.string.cron_weekday_at, dayLabel, timeText)
             }
             val multi = normalizedDow.split(",")
             if (multi.size > 1) {
-                val labels = multi.mapNotNull(::weekdayText)
+                val labels = multi.mapNotNull { weekdayText(it, strings) }
                 if (labels.size == multi.size) {
-                    return "${labels.joinToString("、")} $timeText"
+                    val joined = labels.joinToString(strings.get(R.string.cron_list_separator))
+                    return strings.get(R.string.cron_multi_weekday_at, joined, timeText)
                 }
             }
         }
 
         val dayVal = domField.toIntOrNull()?.takeIf { it in 1..31 }
         if (dowField == "*" && dayVal != null) {
-            return "每月 $dayVal 日 $timeText"
+            return strings.get(R.string.cron_monthly_at, dayVal, timeText)
         }
 
         return trimmed
@@ -93,14 +113,14 @@ object CronHumanizer {
     private fun parseStep(raw: String): Int? =
         if (raw.startsWith("*/")) raw.removePrefix("*/").toIntOrNull()?.takeIf { it > 0 } else null
 
-    private fun weekdayText(token: String): String? = when (token) {
-        "0", "7", "SUN" -> "周日"
-        "1", "MON" -> "周一"
-        "2", "TUE" -> "周二"
-        "3", "WED" -> "周三"
-        "4", "THU" -> "周四"
-        "5", "FRI" -> "周五"
-        "6", "SAT" -> "周六"
+    private fun weekdayText(token: String, strings: AppStrings): String? = when (token) {
+        "0", "7", "SUN" -> strings.get(R.string.cron_weekday_sun)
+        "1", "MON" -> strings.get(R.string.cron_weekday_mon)
+        "2", "TUE" -> strings.get(R.string.cron_weekday_tue)
+        "3", "WED" -> strings.get(R.string.cron_weekday_wed)
+        "4", "THU" -> strings.get(R.string.cron_weekday_thu)
+        "5", "FRI" -> strings.get(R.string.cron_weekday_fri)
+        "6", "SAT" -> strings.get(R.string.cron_weekday_sat)
         else -> null
     }
 }

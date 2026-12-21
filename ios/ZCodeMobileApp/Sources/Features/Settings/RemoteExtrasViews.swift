@@ -106,7 +106,7 @@ final class SharePreviewStore {
             self.rows = rows
             self.unsupportedRowCount = unsupported
         } catch {
-            errorText = String(localized: "分享预览获取失败 · \(error.localizedDescription)")
+            errorText = String(localized: "分享预览获取失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -292,7 +292,7 @@ final class AutomationStore {
                 ?? result.jsonValue?.arrayValue ?? []
             records = items.compactMap(Self.parseAutomation)
         } catch {
-            lastError = String(localized: "自动化列表获取失败 · \(error.localizedDescription)")
+            lastError = String(localized: "自动化列表获取失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -378,6 +378,10 @@ struct AutomationsView: View {
                 list
             }
         }
+        // Group 不是布局容器——背景画在各子视图自身 bounds 上，空态/失败态只有中间一条
+        // 是纸色、上下露出系统白（2026-12-20 走查第 3 轮实拍；能力页 ZStack 铺底同根因）。
+        // 先撑满再铺底。
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(T.bg)
         .navigationTitle(String(localized: "自动化"))
         .navigationBarTitleDisplayMode(.inline)
@@ -534,7 +538,9 @@ struct AutomationsView: View {
     static let relative: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .abbreviated
-        f.locale = Locale(identifier: "zh_CN")
+        // 跟随 App 生效语言（AppleLanguages 覆盖即 Locale.current）——写死 zh_CN 会让
+        // 英文 locale 的行时间出中文「2小时前」（2026-12-20 走查第 3 轮英文轮实拍）
+        f.locale = Locale.current
         return f
     }()
 

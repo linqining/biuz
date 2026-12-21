@@ -394,7 +394,11 @@ fun AttachmentThumbView(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = if (copiedText) "已复制" else "复制",
+                                    text = if (copiedText) {
+                                        stringResource(R.string.chat_msg_copied)
+                                    } else {
+                                        stringResource(R.string.chat_error_copy)
+                                    },
                                     style = TextStyle(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
                                     color = cn.biuz.android.app.ui.theme.BiuZAccent,
                                     modifier = Modifier
@@ -714,6 +718,9 @@ private fun AttachmentImageFullscreen(preview: AttachmentPreview, onClose: () ->
             .background(Color.Black)
             .testTag("05-attachment-full"),
     ) {
+        // 展示期解析（clickable 回调不能调 stringResource）
+        val savedPhotosText = stringResource(R.string.attach_saved_photos)
+        val saveFailedText = stringResource(R.string.attach_save_fail)
         val image = bitmap
         if (image != null) {
             Image(
@@ -758,7 +765,7 @@ private fun AttachmentImageFullscreen(preview: AttachmentPreview, onClose: () ->
                                 }
                             } != null
                         }.getOrDefault(false)
-                        saveNotice = if (saved) "已保存到相册" else "保存失败"
+                        saveNotice = if (saved) savedPhotosText else saveFailedText
                     }
                     .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
             ) {
@@ -769,7 +776,7 @@ private fun AttachmentImageFullscreen(preview: AttachmentPreview, onClose: () ->
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = saveNotice ?: "保存相册",
+                    text = saveNotice ?: stringResource(R.string.attach_save_photos),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
@@ -784,7 +791,7 @@ private fun AttachmentImageFullscreen(preview: AttachmentPreview, onClose: () ->
                     .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.sm),
             ) {
                 Text(
-                    text = "关闭",
+                    text = stringResource(R.string.action_close),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White,

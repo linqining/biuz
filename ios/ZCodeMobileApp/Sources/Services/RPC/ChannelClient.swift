@@ -87,6 +87,33 @@ struct RPCError: Error, CustomStringConvertible {
     var isHandshakeRequired: Bool {
         message.contains("fault.connection.handshakeRequired")
     }
+
+    /// 传输层失败 = 这条连接已不可信（客户端本地抛出：超时 / 连接关闭 / 通道不可用 /
+    /// 未连接 / 未就绪 / 重连中断 / 发送失败）。服务端明确回执的 fault（方法未实现、
+    /// 参数被拒、权限…）**一律不算**——能收到 fault 回执就证明连接是活的。判据 = 本地
+    /// 抛出无 `detail`（服务端 fault 恒携 detail 错误对象）且 name 属传输词表。
+    /// Android `RPCError.isTransportFailure` 同口径（双端同修）。
+    var isTransportFailure: Bool {
+        detail == nil && RPCError.transportErrorNames.contains(name)
+    }
+
+    private static let transportErrorNames: Set<String> = [
+        "TimeoutError", "ConnectionClosed", "ChannelUnavailable", "TransportError",
+        "Reconnecting", "StaleConnection", "NotConnected", "NotInitialized", "SendFailed",
+    ]
+}
+
+/// 失败原因上屏原文（AGENTS §5-12）。RPCError 未实现 LocalizedError——
+/// `error.localizedDescription` 只得到系统通用串「未能完成操作。（ZCodeMobile.RPCError
+/// 错误1。）」：Swift 类型名泄漏到用户眼前，而服务端 fault message 全丢（2026-12-20 UI
+/// 走查第 3 轮实证：自动化 / IM Bot 失败态）。RPC 错误取 `message` 原文（空则退
+/// `name`）；非 RPC 错误（URLError / OAuthError 等）保持系统本地化描述。各页此前散写的
+/// `(error as? RPCError)?.message ?? …` 同义，统一收口到此。
+func rpcFailureReason(_ error: Error) -> String {
+    if let rpc = error as? RPCError {
+        return rpc.message.isEmpty ? rpc.name : rpc.message
+    }
+    return error.localizedDescription
 }
 
 // MARK: - 事件订阅句柄

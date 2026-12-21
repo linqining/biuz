@@ -286,6 +286,10 @@ final class ZCodeServerConnection {
     /// Store 注册 workspace-config handler 前到达的帧（快照/增量整体替换语义，重放安全）
     private var workspaceConfigReplay: [V4TopicFrame] = []
     private var manuallyCancelled = false
+    /// 连接代次：每次 connect 递增。旧连接的关闭回调可能在新连接重置 manuallyCancelled
+    /// **之后**才到达，只看 manuallyCancelled 会把健康的新连接一并 teardown（两次重连
+    /// 重叠 → 假「连不上电脑」门页；Android 2026-12-20 模拟器走查实证，双端同修）。
+    private var connectionGeneration = 0
     /// 连接握手注册的 clientId（命令信封 envelope.clientId 必须与之一致，
     /// 否则桌面端拒收 fault.command.clientMismatch）。init 后不变 → nonisolated let 跨 actor 读
     nonisolated private let clientId = "zcode-mobile-" + UUID().uuidString.prefix(8)
@@ -329,6 +333,8 @@ final class ZCodeServerConnection {
     func connect(to server: ServerConfig, preferredWorkspace: String? = nil) async -> Result<ServerRemoteInfo, ConnectError> {
         disconnect()
         manuallyCancelled = false
+        connectionGeneration &+= 1
+        let generation = connectionGeneration
         serverConfig = server
         logs.removeAll()
         var progress = ConnectProgress()
@@ -400,6 +406,9 @@ final class ZCodeServerConnection {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if self.manuallyCancelled { return }
+                    // 迟到的关闭回调：连接已换代（新 connect 已接管）——旧 socket 关闭
+                    // 不代表当前连接断开，不得 teardown 新连接
+                    if self.connectionGeneration != generation { return }
                     let connectError = ConnectError.transport(error.map { $0.localizedDescription } ?? String(localized: "连接中断"))
                     self.notifyDroppedIfConnected(connectError.headline)
                     self.state = .disconnected(connectError)
@@ -582,10 +591,14 @@ final class ZCodeServerConnection {
         self.relayTransport = transport
         self.client = client
         self.relayClient = client
+        connectionGeneration &+= 1
+        let relayGeneration = connectionGeneration
         do {
             let summary = try await client.connectRelay(timeout: 15) { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, !self.manuallyCancelled else { return }
+                    // 同上：旧连接的迟到关闭回调不得 teardown 已换代的新连接
+                    if self.connectionGeneration != relayGeneration { return }
                     let connectError = ConnectError.transport(
                         error.map { $0.localizedDescription } ?? String(localized: "中继连接中断"))
                     self.notifyDroppedIfConnected(connectError.headline)
@@ -1194,7 +1207,7 @@ final class ZCodeServerConnection {
         let taskErrorSub = await client.listen("zcode-task", "onError", .undefined) { [weak self] payload in
             let message = payload.jsonValue?["message"]?.stringValue
                 ?? payload.stringValue
-                ?? "未知错误"
+                ?? String(localized: "未知错误")
             Task { @MainActor [weak self] in
                 self?.log(.error, "zcode-task.onError · \(message)")
             }

@@ -58,6 +58,8 @@ class ConversationNotificationTracker(
 
     fun onSnapshot(
         conversations: List<Conversation>,
+        /** 空标题兜底（UI 层传本地化文案，context.getString；纯状态机不持 Android 依赖） */
+        fallbackTaskTitle: String,
         nowMs: Long = System.currentTimeMillis(),
     ): List<TaskNotificationContent> {
         if (!seeded) {
@@ -84,7 +86,7 @@ class ConversationNotificationTracker(
                 isFailed = conv.isFailed,
             )
 
-            val title = conv.displayTitle.ifBlank { "任务会话" }
+            val title = conv.displayTitle.ifBlank { fallbackTaskTitle }
             val candidate: TaskNotificationContent? = when {
                 prev != null && (
                     (prev.pendingApprovalCount == 0 && conv.pendingApprovalCount > 0) ||
@@ -211,12 +213,15 @@ object LocalNotificationNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val title = if (runningList.size == 1) {
-            context.getString(R.string.notif_running_single_title, primary.displayTitle.ifBlank { "会话" })
+            context.getString(
+                R.string.notif_running_single_title,
+                primary.displayTitle.ifBlank { context.getString(R.string.notif_fallback_session_title) },
+            )
         } else {
-            context.getString(R.string.notif_running_multi_title, runningList.size)
+            context.resources.getQuantityString(R.plurals.notif_running_multi_title_pl, runningList.size, runningList.size)
         }
         val body = if (pendingTotal > 0) {
-            context.getString(R.string.notif_running_with_pending_body, pendingTotal)
+            context.resources.getQuantityString(R.plurals.notif_running_with_pending_body_pl, pendingTotal, pendingTotal)
         } else {
             context.getString(R.string.notif_running_clean_body)
         }

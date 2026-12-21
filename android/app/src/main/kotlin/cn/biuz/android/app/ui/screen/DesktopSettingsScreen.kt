@@ -246,7 +246,14 @@ fun DesktopSettingsScreen(
 
     // 编辑弹层：枚举型设置呈现离散选项（避免手敲被桌面 zod 拒收）；其余标量 string/number 走文本框
     editing?.let { entry ->
-        val enumOptions = desktopSettingEnumChoices(entry.key)
+        // 资源键在 Composable 作用域解析成显示标签（enum 校验错误文案模板同理先解析，
+        // 提交回调内不可调 stringResource）
+        val invalidIntTemplate = stringResource(R.string.desktop_invalid_int_fmt)
+        val invalidDoubleTemplate = stringResource(R.string.desktop_invalid_double_fmt)
+        val invalidParseText = stringResource(R.string.desktop_invalid_parse)
+        val enumOptions = desktopSettingEnumChoices(entry.key)?.map { (choiceValue, labelRes) ->
+            choiceValue to stringResource(labelRes)
+        }
         if (enumOptions != null) {
             AlertDialog(
                 onDismissRequest = { editing = null },
@@ -333,7 +340,14 @@ fun DesktopSettingsScreen(
                             if (commit != null) {
                                 pendingChange = commit
                             } else {
-                                notice = commitInvalidMessage(keyDisplayNames[entry.key] ?: entry.key, entry, trimmed)
+                                notice = commitInvalidMessage(
+                                    keyDisplayNames[entry.key] ?: entry.key,
+                                    entry,
+                                    trimmed,
+                                    invalidIntTemplate,
+                                    invalidDoubleTemplate,
+                                    invalidParseText,
+                                )
                                 noticeIsError = true
                             }
                         },
@@ -465,45 +479,48 @@ internal fun filterVisibleDesktopSettings(
 /**
  * 已知枚举型桌面设置候选值【实证·上游仓 validationAppSettings.ts + protocol.ts +
  * app-runtime-preferences.ts + dynamic-workflow-feature.ts + settingsPageHelpers.tsx】。
+ * 标签返回 @StringRes（UI 走查本地化：显示在 Composable 作用域 stringResource 解析；
+ * 语言自身名（endonym）两表同词不翻译）。
  */
-internal fun desktopSettingEnumChoices(key: String): List<Pair<JSONValue, String>>? {
+internal fun desktopSettingEnumChoices(key: String): List<Pair<JSONValue, Int>>? {
     val locales = listOf(
-        "zh-CN" to "中文简体",
-        "en-US" to "English",
-        "ja-JP" to "日本語",
-        "ko-KR" to "한국어",
-        "es-ES" to "Español",
-        "pt-BR" to "Português (BR)",
-        "ru-RU" to "Русский",
-        "id-ID" to "Bahasa Indonesia",
-        "hi-IN" to "हिन्दी",
-        "tr-TR" to "Türkçe",
+        "zh-CN" to R.string.desktop_lang_zh_cn,
+        "en-US" to R.string.desktop_lang_en_us,
+        "ja-JP" to R.string.desktop_lang_ja_jp,
+        "ko-KR" to R.string.desktop_lang_ko_kr,
+        "es-ES" to R.string.desktop_lang_es_es,
+        "pt-BR" to R.string.desktop_lang_pt_br,
+        "ru-RU" to R.string.desktop_lang_ru_ru,
+        "id-ID" to R.string.desktop_lang_id_id,
+        "hi-IN" to R.string.desktop_lang_hi_in,
+        "tr-TR" to R.string.desktop_lang_tr_tr,
     )
     return when (key) {
         "zcodeInteractionBehavior" -> listOf(
-            JSONValue.Str("queue") to "排队等待确认",
-            JSONValue.Str("guide") to "逐条引导确认",
+            JSONValue.Str("queue") to R.string.desktop_value_queue,
+            JSONValue.Str("guide") to R.string.desktop_value_guide,
         )
         "toolSearchMode" -> listOf(
-            JSONValue.Str("auto") to "自动",
-            JSONValue.Str("local") to "本地",
-            JSONValue.Str("off") to "关闭",
+            JSONValue.Str("auto") to R.string.desktop_value_auto,
+            JSONValue.Str("local") to R.string.desktop_value_local,
+            JSONValue.Str("off") to R.string.desktop_value_off_choice,
         )
         "dynamicWorkflowMode" -> listOf(
-            JSONValue.Str("") to "跟随默认",
-            JSONValue.Str("disabled") to "关闭",
-            JSONValue.Str("onDemand") to "按需",
-            JSONValue.Str("alwaysOn") to "始终开启",
+            JSONValue.Str("") to R.string.desktop_value_follow_default,
+            JSONValue.Str("disabled") to R.string.desktop_value_off_choice,
+            JSONValue.Str("onDemand") to R.string.desktop_value_on_demand,
+            JSONValue.Str("alwaysOn") to R.string.desktop_value_always_on,
         )
         "providerFamilyDomain" -> listOf(
-            JSONValue.Str("") to "自动",
-            JSONValue.Str("zai") to "Z.ai（全球）",
-            JSONValue.Str("bigmodel") to "BigModel（中国）",
+            JSONValue.Str("") to R.string.desktop_value_auto,
+            JSONValue.Str("zai") to R.string.desktop_value_zai,
+            JSONValue.Str("bigmodel") to R.string.desktop_value_bigmodel,
         )
         "locale" -> locales.map { (code, label) -> JSONValue.Str(code) to label }
-        "localePreference" -> listOf(JSONValue.Str("system") to "跟随系统") +
+        "localePreference" -> listOf(JSONValue.Str("system") to R.string.desktop_value_system) +
             locales.map { (code, label) -> JSONValue.Str(code) to label }
-        "taskAutoArchiveOlderThanDays" -> listOf(3, 7, 14, 30).map { d -> JSONValue.Int(d) to "$d 天" }
+        "taskAutoArchiveOlderThanDays" ->
+            listOf(3, 7, 14, 30).map { d -> JSONValue.Int(d) to R.string.desktop_value_days_fmt }
         else -> null
     }
 }
@@ -659,9 +676,17 @@ private fun commitEdit(entry: DesktopSettingsRow, text: String): PendingChange? 
     else -> null // 复合形态不进编辑链（防御；入口已 gate）
 }
 
-/** int/double 校验失败的错误文案（commitEdit 返回 null 且非空输入时；名字传中文名）。 */
-private fun commitInvalidMessage(displayName: String, entry: DesktopSettingsRow, text: String): String = when (entry.value) {
-    is JSONValue.Int -> "「$displayName」需要整数（输入：$text）"
-    is JSONValue.Double -> "「$displayName」需要数字（输入：$text）"
-    else -> "修改失败 · 无法解析输入"
+/** int/double 校验失败的错误文案（commitEdit 返回 null 且非空输入时；名字传显示名）。
+ *  模板由调用方在 Composable 作用域 stringResource 解析后传入（本地化，UI 走查轮）。 */
+private fun commitInvalidMessage(
+    displayName: String,
+    entry: DesktopSettingsRow,
+    text: String,
+    intTemplate: String,
+    doubleTemplate: String,
+    parseFailText: String,
+): String = when (entry.value) {
+    is JSONValue.Int -> String.format(java.util.Locale.ROOT, intTemplate, displayName, text)
+    is JSONValue.Double -> String.format(java.util.Locale.ROOT, doubleTemplate, displayName, text)
+    else -> parseFailText
 }

@@ -161,14 +161,16 @@ struct ServerConfig: Codable, Equatable, Identifiable {
 
     var displayAddress: String {
         if let relay {
-            return relay.endpointHost ?? "云中继"
+            return relay.endpointHost ?? String(localized: "云中继")
         }
         return "\(host):\(port)"
     }
 
-    /// 展示名（中继优先机器名；连接卡片/横幅共用）
+    /// 展示名（中继优先机器名；连接卡片/横幅共用）。兜底名与中继占位必须本地化——
+    /// 裸字面量在英文 locale 直出中文（2026-12-20 英文走查实证「Connecting to 我的桌面端」）；
+    /// Android 同口径走 `ServerConfig.displayTitle()` 资源映射。
     var displayName: String {
-        name ?? relay?.machineName ?? "我的桌面端"
+        name ?? relay?.machineName ?? String(localized: "我的桌面端")
     }
 }
 

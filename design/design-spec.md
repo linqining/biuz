@@ -38,7 +38,7 @@ App 根
       ├─ 偏好（外观 / 语言 / 通知 / 显示思考过程）
       ├─ 审批行为（投递模式 · 开发者模式可见技术说明）
       ├─ 用量 / 项目 / 归档
-      ├─ 桌面能力（个性化/技能/MCP/子代理/插件/自动化/钩子/桌面设置 —— 现状八项一页收拢）
+      ├─ 桌面能力（个性化/技能/MCP/子代理/插件/自动化/钩子/桌面设置 —— 现状八项一页收拢；**个性化页 2026-12-21 已移除**：纯静态文案、无任何 RPC，AGENTS §5-43）
       └─ 关于 +（开发者模式分组：诊断与日志 / 开发者开关 / 访问令牌 / 服务器详情）
 
 会话页（push，全高）
@@ -97,7 +97,7 @@ App 根
 优先级互斥：**待批（朱点+胶囊）> 失败红点 > 未读蓝点 > 运行中转圈**；无状态留空槽不画占位。排序列层用 `isActive`（活性 ∪ 后台工作），转圈只认 `isRunning`（协议文档 §10.3 既有口径，Android 已落，iOS 对齐）。
 
 ### 3.3 模型选择器（二级 sheet，替换 ComposerOptionSheet 的 model/thought 两档）
-- **一级**：搜索框（本地过滤）+ 最近使用（≤3，UserDefaults 按连接存行键）+ 分组列表：套餐分组（getView planGroups 序）+ **其他**（非套餐 provider 一律归「其他」，组名取 `providerName ?? providerId`——Android 已修的同构缺陷，iOS 现状自定义 provider 模型会整组消失，必修）+ 页脚「管理模型」→ 设置.模型。
+- **一级**：搜索框（本地过滤）+ 最近使用（≤3，UserDefaults 按连接存行键）+ 分组列表：套餐分组（getView planGroups 序）+ **其他**（非套餐 provider 一律归「其他」，组名取 `providerName ?? providerId`——Android 已修的同构缺陷，iOS 现状自定义 provider 模型会整组消失，必修）+ ~~页脚「管理模型」→ 设置.模型~~（入口已移除，2026-12-21：上游无「改桌面默认模型」的 RPC，只读清单页造成「选了不生效」——模型切换唯一入口即本面板，AGENTS §5-43）。
 - **二级**：该组模型单选行（含徽标/视觉标记，web 同位）+ 底部「思考强度」分段控件（当前模型 thoughtLevels；单档时静态标签）。
 - 选择即发：会话内走既有 `switchModel`（乐观落 chip + 3s 护栏 + 常驻错误行，v1.37 口径不变）；新建 sheet 内走既有 handoff（`NewSessionHandoff` 模型选择随首条 sendText 下发）。
 - a11y：一级 `05-model-sheet` / 行 `05-model-row-<组|模型>` / 搜索 `05-model-search`；二级 `05-model-group-sheet` / 思考 `05-thought-seg-<level>`。旧 `05-chip-model/05-chip-thought` 触发 chip 保留。

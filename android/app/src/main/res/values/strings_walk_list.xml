@@ -1,0 +1,180 @@
+<resources>
+    <!-- UI 走查修复轮（2026-12-20）：会话列表 / 文件 / 桌面设置 / 用量 / 登录 / 统一搜索 /
+         连接横幅 / 项目 / 设备 / 分享 / 钩子 / 归档 / 本地通知的硬编码上屏中文收口。
+         本文件只承载本轮新增键；主表 values/strings.xml 不动（Phase1UxParityTest 只读主表）。 -->
+
+    <!-- 会话列表 SessionsScreen -->
+    <string name="sess_watchdog_retry">桌面端暂未返回会话列表（会话初始化未完成）· 点按重试</string>
+    <string name="sess_switching">切换中…</string>
+    <string name="sess_ws_switch_title">切换工作区</string>
+    <string name="sess_ws_switch_empty">桌面端未上报工作区清单（当前区即全部）</string>
+    <string name="sess_group_create">＋ 新建分组</string>
+    <string name="sess_group_create_title">新建分组</string>
+    <string name="sess_group_menu_color">切换配色</string>
+    <string name="sess_group_rename">重命名分组</string>
+    <string name="sess_group_pin_top">置顶到顶部</string>
+    <string name="sess_group_move_up">上移一位</string>
+    <string name="sess_group_ungroup">解散分组</string>
+    <string name="sess_group_no_chats">暂无会话</string>
+    <string name="sess_pinned_collapse">收起置顶</string>
+    <string name="sess_pinned_more_fmt">显示更多置顶（%1$d）</string>
+    <string name="sess_move_group_title">移入分组</string>
+    <string name="sess_move_group_menu">移入分组…</string>
+    <string name="sess_move_group_hint">输入分组名称（不存在则新建）</string>
+    <string name="sess_act_move">移入</string>
+    <string name="sess_group_name">分组名称</string>
+    <string name="sess_act_create">创建</string>
+    <string name="sess_ungroup_title_fmt">解散分组「%1$s」？</string>
+    <string name="sess_ungroup_message">组内会话将移出分组并保留在会话列表中</string>
+    <string name="sess_pick_workspace">选择项目工作区</string>
+    <string name="sess_fork">派生会话</string>
+    <string name="sess_attach_max">最多附带 10 个附件</string>
+    <string name="sess_attach_too_large">单个附件不能超过 20 MB</string>
+
+    <!-- 文件 FilesScreen -->
+    <string name="files_push_fail_fmt">推送失败：%1$s</string>
+    <string name="files_pushed">已推送</string>
+    <string name="files_push_confirm">确认推送</string>
+    <string name="files_cd_graph">图谱</string>
+    <string name="files_cd_commit">提交</string>
+    <string name="files_cd_changes_only">仅变更</string>
+    <string name="files_copied_mention_paste_fmt">已复制引用 %1$s，可粘贴到会话</string>
+    <string name="files_copied_mention_fmt">已复制引用 %1$s</string>
+    <string name="files_copied_path_fmt">已复制路径 %1$s</string>
+    <string name="files_copy_path">复制路径</string>
+    <string name="files_git_commit_title">Git 提交</string>
+    <string name="files_git_identity_checking">正在检查桌面端 Git 身份…</string>
+    <string name="files_git_identity_missing">桌面端未配置 Git 用户名或邮箱，提交不可用</string>
+    <string name="files_commit_msg_hint">输入提交说明</string>
+    <string name="files_commit_gen_busy">正在生成提交说明…</string>
+    <string name="files_commit_gen">自动生成提交说明</string>
+    <string name="files_commit_gen_fail">未能生成提交说明，请手动填写</string>
+    <string name="files_commit_stage_empty">暂存区为空，请先在变更列表中批准/暂存文件后再提交</string>
+    <string name="files_committing">提交中…</string>
+    <string name="files_commit_act_fmt">提交变更（%1$d 个暂存文件）</string>
+    <string name="files_commit_confirm_title">确认提交变更？</string>
+    <string name="files_commit_confirm_msg_fmt">将提交 %1$d 个已暂存文件：&#10;%2$s</string>
+    <plurals name="files_commit_confirm_msg_fmt_pl">
+        <item quantity="other">将提交 %1$d 个已暂存文件：&#10;%2$s</item>
+    </plurals>
+    <string name="files_commit_fail_fmt">提交失败：%1$s</string>
+    <string name="files_commit_confirm">确认提交</string>
+    <string name="files_graph_title">提交图谱</string>
+    <string name="files_graph_empty">暂无提交记录</string>
+    <string name="files_cd_share">分享</string>
+    <string name="files_preview_pdf">暂不支持移动端直接预览 PDF</string>
+    <string name="files_preview_binary">二进制文件暂不支持文本预览</string>
+    <string name="files_preview_desktop_fmt">请在桌面端打开查看完整内容（%1$s）</string>
+    <string name="files_linenums_on">行号 开</string>
+    <string name="files_linenums_off">行号 关</string>
+    <string name="files_wrap_on">换行 开</string>
+    <string name="files_wrap_off">换行 关</string>
+
+    <!-- 桌面设置 DesktopSettingsScreen（枚举档位标签 / 编辑校验错误） -->
+    <string name="desktop_value_follow_default">跟随默认</string>
+    <string name="desktop_value_days_fmt">%1$d 天</string>
+    <string name="desktop_invalid_int_fmt">「%1$s」需要整数（输入：%2$s）</string>
+    <string name="desktop_invalid_double_fmt">「%1$s」需要数字（输入：%2$s）</string>
+    <string name="desktop_invalid_parse">修改失败 · 无法解析输入</string>
+    <!-- 桌面界面语言选项：语言自身名（endonym），两表同词不做本地化 -->
+    <string name="desktop_lang_zh_cn">中文简体</string>
+    <string name="desktop_lang_en_us">English</string>
+    <string name="desktop_lang_ja_jp">日本語</string>
+    <string name="desktop_lang_ko_kr">한국어</string>
+    <string name="desktop_lang_es_es">Español</string>
+    <string name="desktop_lang_pt_br">Português (BR)</string>
+    <string name="desktop_lang_ru_ru">Русский</string>
+    <string name="desktop_lang_id_id">Bahasa Indonesia</string>
+    <string name="desktop_lang_hi_in">हिन्दी</string>
+    <string name="desktop_lang_tr_tr">Türkçe</string>
+
+    <!-- 用量统计 UsageStatsScreen（App 用量区） -->
+    <string name="usage_app_dist_title">应用用量分布</string>
+    <string name="usage_m_total_tokens">累计 Token</string>
+    <string name="usage_m_peak_tokens">峰值日 Token</string>
+    <string name="usage_m_total_sessions">总会话数</string>
+    <string name="usage_m_total_turns">总轮次</string>
+    <string name="usage_m_active_days">活跃天数</string>
+    <string name="usage_m_days_value_fmt">%1$d天</string>
+    <string name="usage_m_cache_hit">缓存命中率</string>
+    <string name="usage_m_longest_session">最长会话</string>
+    <string name="usage_m_streak">连续活跃</string>
+    <string name="usage_m_favorite_model">常用模型</string>
+    <string name="usage_model_share_title">模型用量占比</string>
+    <string name="usage_tool_rank_title">工具调用排行</string>
+    <string name="usage_calls_fmt">%1$d 次</string>
+
+    <!-- 登录 LoginScreen -->
+    <string name="login_failed_generic">登录失败</string>
+    <string name="login_title">登录朱批</string>
+    <string name="login_dev_paste_entry">开发者：手动填入 ZCode JWT</string>
+    <string name="login_dev_paste_title">开发者：填入 ZCode JWT</string>
+    <string name="login_dev_paste_hint">从已登录网页的 localStorage[\'zcodejwttoken\'] 复制。仅用于联调验证设备目录 / Relay V2。</string>
+    <string name="login_dev_save_continue">保存并继续</string>
+    <string name="login_debug_account">调试账号</string>
+    <string name="login_err_open_page_fmt">无法打开授权页（%1$s）</string>
+    <string name="login_err_network">网络错误</string>
+    <string name="login_err_http_fmt">授权页返回 HTTP %1$s</string>
+    <string name="login_err_render_fmt">授权页渲染进程异常退出（%1$s），请点击重载</string>
+
+    <!-- 统一搜索 CommandCenterScreen -->
+    <string name="cmd_recent_sessions">最近会话</string>
+    <string name="cmd_no_sessions">无匹配会话</string>
+    <string name="cmd_no_files">无匹配文件</string>
+
+    <!-- 连接横幅 BiuZApp -->
+    <string name="conn_banner_connecting">正在连接桌面端…</string>
+    <string name="conn_banner_failed">桌面端连接失败</string>
+    <string name="conn_banner_disconnected">已断开 · 显示断线前的数据</string>
+    <string name="conn_banner_reconnect">重连</string>
+
+    <!-- 项目 ProjectsScreen -->
+    <string name="proj_restored_fmt">已恢复 %1$s</string>
+    <string name="proj_removed_fmt">已移除 %1$s</string>
+    <string name="proj_deleted_fmt">已删除 %1$s 及其数据</string>
+
+    <!-- 设备 DevicesScreen -->
+    <string name="dev_online">在线</string>
+    <string name="dev_offline">离线</string>
+    <string name="dev_relay_suffix">" · 云中继"</string>
+    <string name="dev_suffix_offline">" · 离线"</string>
+
+    <!-- 分享预览 SharePreviewScreen -->
+    <string name="share_load_fail">分享预览获取失败</string>
+    <string name="share_role_you">你</string>
+
+    <!-- 钩子 HooksScreen -->
+    <string name="hooks_enabled_fmt">已启用 %1$s</string>
+    <string name="hooks_disabled_fmt">已停用 %1$s</string>
+    <string name="hooks_deleted_fmt">已删除 %1$s</string>
+
+    <!-- 归档 ArchivesScreen -->
+    <string name="archives_unarchive_fail_fmt">取消归档失败 %1$d 项 · %2$s</string>
+    <plurals name="archives_unarchive_fail_fmt_pl">
+        <item quantity="other">取消归档失败 %1$d 项 · %2$s</item>
+    </plurals>
+
+    <!-- 本地通知 LocalNotificationCoordinator -->
+    <string name="notif_fallback_task_title">任务会话</string>
+    <string name="notif_fallback_session_title">会话</string>
+    <!-- 连接层文案资源映射（ConnectErrorCopy.kt；:connection 为 JVM 模块无法持有资源） -->
+    <string name="connect_err_headline_http_401">无法验证访问令牌</string>
+    <string name="connect_err_headline_http">服务返回错误</string>
+    <string name="connect_err_headline_protocol">协议版本不匹配</string>
+    <string name="connect_err_headline_empty_workspaces">工作区列表为空</string>
+    <string name="connect_err_headline_handshake">协议握手失败</string>
+    <string name="connect_err_headline_transport">无法建立 WebSocket</string>
+    <string name="connect_err_friendly_http_401">电脑端连接凭证已更新，请重新扫码配对</string>
+    <string name="connect_err_friendly_http">电脑端服务返回异常，请稍后重试</string>
+    <string name="connect_err_friendly_timeout">电脑没有响应——请确认桌面端已打开、与手机连同一网络</string>
+    <string name="connect_err_friendly_protocol">电脑端版本过旧，请升级电脑端后重试</string>
+    <string name="connect_err_friendly_empty_workspaces">电脑上还没有打开任何项目，请先在电脑端打开一个项目</string>
+    <string name="connect_err_friendly_handshake">与电脑端连接协商未通过，请确认电脑端已升级到最新版本</string>
+    <string name="connect_err_friendly_transport">连不上电脑——请确认电脑端正在运行，且手机与电脑在同一网络</string>
+    <string name="connect_parse_err_unrecognizable">无法识别的地址：请粘贴完整链接或输入 host:port（缺 scheme/端口）</string>
+    <string name="connect_parse_err_missing_port">无法识别的地址：缺少端口（桌面端默认 3030）</string>
+    <string name="connect_err_friendly_relay_auth">远程连接需要登录与电脑端相同的 Z.ai 账号</string>
+    <string name="connect_err_code_protocol">PROTOCOL %1$s · 期望 remote v1 · v4 v3</string>
+    <string name="connect_err_code_relay_auth">relay-auth-required · 缺少登录凭据（JWT）</string>
+    <string name="server_default_display_name">我的桌面端</string>
+</resources>

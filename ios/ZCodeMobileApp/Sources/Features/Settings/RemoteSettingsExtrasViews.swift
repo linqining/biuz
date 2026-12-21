@@ -2,43 +2,12 @@ import SwiftUI
 
 // MARK: - 屏 027/024/026/018 设置四页（上游取证 2026-11-10，web 权威源 file:line 见各段头注）
 //
-// 四页与 Android 同轮同口径（android/connection/Remote{Hooks,Subagents,Projects}.kt +
+// 三页与 Android 同轮同口径（android/connection/Remote{Hooks,Subagents,Projects}.kt +
 // DesktopSettingsScreen 前轮）：
-// - 027 个性化 = web 同口径「仅本地桌面端」指引页（零服务调用）
+// - 027 个性化指引页已移除（2026-12-21 用户裁决：零 RPC 的静态页不移留；web 同口径
+//   PersonalizationSection.tsx:147-150 远程壳只给一段「仅本地桌面端」提示）
 // - 024 钩子 / 026 子智能体 / 018 项目 = 只读清单第一波；写面（saveHooks/createAgent/
 //   deleteProject 等）gate 拦截或暂不接，恢复条件登记 PARITY_BACKLOG。
-
-// MARK: 屏 027 · 个性化（指引页）
-
-/// web 权威口径：PersonalizationSection.tsx:147-150 `if (!isDesktop) return
-/// <LocalOnlyPersonalizationHint />`——手机远控壳只渲染指引、不发起任何读写
-/// （SettingsPage.tsx:2099-2102：编辑会写错机器）。原生同口径，不提供编辑器。
-struct PersonalizationGuidePage: View {
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: T.sp3) {
-                VStack(alignment: .leading, spacing: T.sp2) {
-                    Text(String(localized: "添加自定义指令来个性化 Agent 的回复，指令会应用到你本机 Agent 的后续会话；远程设备需单独配置。"))
-                        .font(T.font(13))
-                        .foregroundColor(T.text2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(String(localized: "个性化指令仅支持在本地桌面端设置，请前往本地桌面端的「个性化」设置。"))
-                        .font(T.font(13, .medium))
-                        .foregroundColor(T.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(T.sp4)
-                .background(T.bgCard)
-                .clipShape(RoundedRectangle(cornerRadius: T.rM))
-            }
-            .padding(T.sp4)
-        }
-        .background(T.bg)
-        .navigationTitle(String(localized: "个性化"))
-        .navigationBarTitleDisplayMode(.inline)
-        .accessibilityIdentifier("27-local-only")
-    }
-}
 
 // MARK: 写面波次②（gate 已放行 2026-11-10，web 同参同面裁决）
 
@@ -60,7 +29,7 @@ extension ZCodeServerConnection {
             _ = try await call("hooks", "saveHooks", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "保存失败 · \(error.localizedDescription)")
+            return String(localized: "保存失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -75,7 +44,7 @@ extension ZCodeServerConnection {
             _ = try await call("subagents", "setEnabled", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "操作失败 · \(error.localizedDescription)")
+            return String(localized: "操作失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -121,7 +90,7 @@ extension ZCodeServerConnection {
             _ = try await call("subagents", "createAgent", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "新建失败 · \(error.localizedDescription)")
+            return String(localized: "新建失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -146,7 +115,7 @@ extension ZCodeServerConnection {
             _ = try await call("subagents", "updateAgent", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "保存失败 · \(error.localizedDescription)")
+            return String(localized: "保存失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -160,7 +129,7 @@ extension ZCodeServerConnection {
             _ = try await call("subagents", "deleteAgent", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "删除失败 · \(error.localizedDescription)")
+            return String(localized: "删除失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -197,7 +166,7 @@ extension ZCodeServerConnection {
             _ = try await call("subagents", "setBuiltInModelOverride", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "设置失败 · \(error.localizedDescription)")
+            return String(localized: "设置失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -213,7 +182,7 @@ extension ZCodeServerConnection {
             _ = try await call("subagents", "setPluginAgentModelOverride", .json(.object(builder.fields)))
             return nil
         } catch {
-            return String(localized: "设置失败 · \(error.localizedDescription)")
+            return String(localized: "设置失败 · \(rpcFailureReason(error))")
         }
     }
 }
@@ -1279,7 +1248,7 @@ extension ZCodeServerConnection {
                 .json(.array([.string(id), .string(hostId)])))
             return nil
         } catch {
-            return String(localized: "移除失败 · \(error.localizedDescription)")
+            return String(localized: "移除失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -1292,7 +1261,7 @@ extension ZCodeServerConnection {
                 .json(.array([.string(id), .string(hostId)])))
             return nil
         } catch {
-            return String(localized: "恢复失败 · \(error.localizedDescription)")
+            return String(localized: "恢复失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -1346,7 +1315,7 @@ extension ZCodeServerConnection {
             }
             return nil
         } catch {
-            return String(localized: "删除失败 · \(error.localizedDescription)")
+            return String(localized: "删除失败 · \(rpcFailureReason(error))")
         }
     }
 }

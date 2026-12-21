@@ -11,6 +11,8 @@ import cn.biuz.android.app.ui.screen.failureReasonForConnectError
 import cn.biuz.android.app.ui.screen.recoveryForConnectFailure
 import cn.biuz.android.app.ui.screen.resolveGatePrimaryAction
 import cn.biuz.android.app.ui.screen.shouldShowOfflineCacheButton
+import cn.biuz.android.app.testing.ResourceStrings
+import cn.biuz.android.app.ui.common.AppStringsHolder
 import cn.biuz.android.connection.ConnectError
 import cn.biuz.android.connection.ServerConfig
 import cn.biuz.android.protocol.relay.RelayLinkConfig
@@ -28,6 +30,12 @@ import kotlin.test.assertTrue
  * 对照行只出 RelayAuth（不混入 WS/超时族检查项）。
  */
 class ConnectFailureCopyTest {
+
+    init {
+        // 连接失败全量文案已收口资源（strings_walk_nonui.xml 单一真相源）：装 zh 解析器使
+        // badge/title/action 中文词面断言继续成立（断言本身未改）。
+        AppStringsHolder.install(ResourceStrings.zh())
+    }
 
     @Test
     fun relayAuthRequiredMapsToDedicatedReasonAndCopy() {

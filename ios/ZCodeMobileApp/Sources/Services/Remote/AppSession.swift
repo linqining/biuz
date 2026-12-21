@@ -1,5 +1,6 @@
 import SwiftUI
 import os
+import Network
 
 // MARK: - 桌面端只读信息模型（oauth / usage-stats 投影）
 
@@ -388,6 +389,7 @@ final class AppSession {
     }
 
     init() {
+        LaunchProbe.mark("session.init.start")
         // 断线回落（13-③ 黄色横幅）：连接成功后 WS/中继通道意外中断 → mode 切
         // .disconnected（不 teardown——remote Store 与缓存快照保留，RootView 展示
         // 「已断开 · 显示断线前的数据 · 重连」）；重连动作走 reconnect()（横幅重试
@@ -434,6 +436,7 @@ final class AppSession {
         Self.performE2EStateResetIfNeeded()
         // 三分读取（web loadSessionSnapshot 同构）：没有 → 登录页；不可用 → 保留数据 + 可观测；
         // 确坏 → 唯一允许清理的分支（CredentialReadPolicy.canPurge）
+        LaunchProbe.mark("session.keychain.start")
         switch OAuthCredentialStore.readCredentials() {
         case let .value(readResult):
             oauthTokenSet = readResult.tokenSet
@@ -447,6 +450,10 @@ final class AppSession {
             // unavailable/authFailed 一律保留 Keychain 数据（不静默丢登录）
             OAuthCredentialStore.purgeIfRecoverable(reason)
         }
+        LaunchProbe.mark("session.keychain.end")
+        // F-1②：网络恢复触发掉线自动重连（Android ConnectivityManager onAvailable →
+        // onNetworkRestored 同构）。监视器启动即上报一次当前路径——那时 mode 尚未掉线，无副作用。
+        startNetworkPathMonitor()
     }
 
     /// E2E 专用：仅在启动参数携带 `-ZCodeE2EResetState` 时清空本机凭据态
@@ -511,6 +518,7 @@ final class AppSession {
                 if server != nil { break }
             }
         }
+        LaunchProbe.mark(server != nil ? "bootstrap: server found" : "bootstrap: no server → demo")
         if let server {
             UserDefaults.standard.set("bootstrap: relay=\(server.relay != nil) count=\(ServerRegistry.servers.count) host=\(server.host):\(server.port)", forKey: "diag.lastConnect")
             mode = .connecting(server)
@@ -607,6 +615,7 @@ final class AppSession {
                 }
             }
         case .failure(let error):
+            LaunchProbe.mark("connectFailed: \(error.headline)")
             UserDefaults.standard.set("failed: relay=\(server.relay != nil) host=\(server.host):\(server.port) error=\(String(describing: error))", forKey: "diag.lastConnect")
             // 断线重连失败保留最后快照：曾连接过 → 回断线态；
             // 从未连上 → 连接失败空数据态（旧行为）。
@@ -625,7 +634,15 @@ final class AppSession {
         cancelAutoReconnect()
         // 先装配 Store 再切 mode（装配完成后 UI 才切换数据源）
         await assembleRemoteStores(info: info, workspace: connection.workspace)
-        mode = .connected(server)
+        LaunchProbe.mark("stores.assembled")
+        // 落点服务器（与下面写进注册表的是同一份）由 mode 持有：重连门页的「上次连接」
+        // （RootView.lastConnectedLine）只读 mode 里的服务器——此前 mode 拿的是连接前的旧对象，
+        // 活体掉线后门页显示的是上上次的连接时间、首次连接后掉线则整行缺失（冷启连接失败路径
+        // 从注册表重读，所以走查 W05 一直测不到；2026-12-21 Android 终版包掉线实证发现，
+        // Android applyConnectSuccess 同修）。
+        let updated = Self.connectedLandingServer(server, desktopName: info.name)
+        mode = .connected(updated)
+        LaunchProbe.mark("connected")
         Task { await NotificationService.shared.requestAuthorizationIfNeeded() }
         // 008 版本守卫：链接声明 vs 实际桌面版本（web webRemoteControlVersion 同口径）
         versionMismatch = VersionGuard.mismatch(
@@ -635,14 +652,22 @@ final class AppSession {
         if presentedFlow != nil {
             dismissFlow()
         }
-        var updated = server
-        updated.lastConnectedAt = Date()
-        if updated.name == nil { updated.name = info.name }
         ServerRegistry.upsert(updated)
         ServerRegistry.selectedServerID = updated.id
         UserDefaults.standard.set("connected: relay=\(server.relay != nil)", forKey: "diag.lastConnect")
         // 桌面端只读信息（oauth 登录展示态 + Coding Plan 用量）后台拉取；失败各字段保持 nil
         Task { await refreshDesktopReadonlyInfo() }
+    }
+
+    /// 连接成功的落点服务器：记本次连接时间，名称缺省时回填桌面端自报名（与 `ServerRegistry.upsert`
+    /// 写入的是同一份；其余字段原样）。
+    static func connectedLandingServer(
+        _ server: ServerConfig, desktopName: String?, now: Date = Date()
+    ) -> ServerConfig {
+        var updated = server
+        updated.lastConnectedAt = now
+        if updated.name == nil { updated.name = desktopName }
+        return updated
     }
 
     /// 连接态拉取桌面只读信息（oauth 三读 + usage-stats 两读 + 多 workspace 枚举探测）；
@@ -1276,7 +1301,15 @@ final class AppSession {
 
     private static let shortFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "M 月 d 日 HH:mm"
+        // 日期 pattern 跟随 App 生效语言：中文保留「M 月 d 日 HH:mm」原貌，其余语言走模板
+        // （英文「Dec 25, 00:40」）——写死中文 pattern 在英文 locale 直出「12 月 25 日 00:40」
+        //（2026-12-20 走查第 3 轮英文轮实拍：用量额度重置时间）
+        formatter.locale = Locale.current
+        if Locale.current.language.languageCode?.identifier == "zh" {
+            formatter.dateFormat = "M 月 d 日 HH:mm"
+        } else {
+            formatter.setLocalizedDateFormatFromTemplate("MMMdHm")
+        }
         return formatter
     }()
 
@@ -1324,7 +1357,7 @@ final class AppSession {
         do {
             _ = try await Self.usageStatsCall(connection, "useCodingPlanReset", use.fields)
         } catch {
-            return String(localized: "领取失败 · \(error.localizedDescription)")
+            return String(localized: "领取失败 · \(rpcFailureReason(error))")
         }
         // ③ 清历史未读角标（web fire-and-forget 同构：失败仅记日志，不影响用卡结果）
         var mark = JSONObjectBuilder()
@@ -1353,13 +1386,25 @@ final class AppSession {
 
     func cancelConnecting() {
         cancelAutoReconnect()
-        connection.cancelConnecting()
         // 取消落态按场景分流（防快照丢失）：从未连上（remote Store 无
         // 实例）→ .demo（回连接引导页——无数据可保留）；断线重连中取消 →
         // .disconnected（快照保留 + 橙横幅 detail「已取消重连」，可随时再点重连）
-        if remoteConversationStore != nil, case .connecting(let server) = mode {
+        switch mode {
+        case .connected:
+            // 已连接态从设置进入「添加服务器 / 更新令牌」流程页后点 ✕：此前落 else →
+            // .demo，cover 收起即退回未配对连接引导根页，当前连接被 UI 层丢弃
+            // （2026-12-19 UI 走查实证：设置页「添加服务器」「访问令牌」之后的行全部
+            // 不可达）。已连接没有在途连接可取消，保持现状。
+            // 连接层同样不得动：connection.cancelConnecting() 会 teardown 传输并置
+            // state=.idle——只保 mode 不保连接 = 「假连接」（mode 仍报 .connected 而
+            // socket 已断：其后技能/MCP/插件/记忆页全部落「未连接桌面端」、读写面齐报
+            // RPCError，2026-12-20 走查第 3 轮实证——首修只分流了 mode，漏了这一句）。
+            break
+        case .connecting(let server) where remoteConversationStore != nil:
+            connection.cancelConnecting()
             mode = .disconnected(server, String(localized: "已取消重连"))
-        } else {
+        default:
+            connection.cancelConnecting()
             mode = .demo
         }
     }
@@ -1430,8 +1475,13 @@ final class AppSession {
             }
             return true
         } catch {
+            // 服务端明确回执的 fault（方法未实现 / 参数被拒 / 权限）= 连接是活的，不重连
+            // （Android 2026-12-20 模拟器走查实证同构：fault 当死连接 → 重连互相 teardown
+            // → 假「连不上电脑」门页；上方注释「缺参会被桌面拒收导致每次切前台误重连」
+            // 是同一类病）。只有传输层失败（超时 / 连接关闭 / 未连接）才视为死连接。
+            if let rpc = error as? RPCError, !rpc.isTransportFailure { return true }
             // 超时/传输错误 = 死连接（也可能是桌面真的慢）：一律重连，因为
-            // 重连是幂等的，而「以为连着其实没连」是用户可见的卡死
+            // 「以为连着其实没连」是用户可见的卡死
             if UserDefaults.standard.string(forKey: "diag.wf.mode") != nil {
                 UserDefaults.standard.set(
                     "probe failed → reconnect: \(String(describing: error).prefix(160))",
@@ -1442,12 +1492,19 @@ final class AppSession {
         }
     }
 
-    /// 断线重连（横幅「重试」/自动重连失败后的手动入口）
+    /// 重连单飞标记（见 [reconnect]）
+    private var reconnectInFlight = false
+
+    /// 断线重连（横幅「重试」/存活探测/自动重连失败后的手动入口）。**单飞**：已有重连
+    /// 在途时本次直接合并返回（在途的那次会交付一条全新连接）——两次重连重叠会互相
+    /// disconnect/teardown，健康连接被掐断后落「连不上电脑」门页（Android 2026-12-20
+    /// 模拟器走查实证：连续切页两次探测各触发一次重连；双端同修）。
     func reconnect() async {
         cancelAutoReconnect()
-        if let server = savedServer {
-            await connect(server: server)
-        }
+        guard let server = savedServer, !reconnectInFlight else { return }
+        reconnectInFlight = true
+        defer { reconnectInFlight = false }
+        await connect(server: server)
     }
 
     /// LAN 掉线后的自动重连：6 次退避（0/2/4/8/10/10s），期间 mode=.connecting
@@ -1455,6 +1512,7 @@ final class AppSession {
     /// 全部失败落 .disconnected（保留快照，可手动重连）。
     private func startAutoReconnect(server: ServerConfig, detail: String) {
         cancelAutoReconnect()
+        lastAutoReconnectStartedAt = Date()
         lastRelayReconnectAt = nil
         isAutoReconnecting = true
         autoReconnectMax = 6
@@ -1498,6 +1556,62 @@ final class AppSession {
         isAutoReconnecting = false
         autoReconnectAttempt = 0
         autoReconnectMax = 0
+    }
+
+    // MARK: - F-1② 网络恢复触发（Android AppSession.onNetworkRestored 同构）
+
+    /// 最近一轮自动重连的启动时刻（网络恢复触发的节流基准）
+    private var lastAutoReconnectStartedAt: Date?
+    /// 网络恢复触发的最小间隔（两轮自动重连之间；网络抖动 / 路径回调突发只算一次）
+    static let autoReconnectMinInterval: TimeInterval = 10
+    private let networkPathMonitor = NWPathMonitor()
+    private var networkPathMonitorStarted = false
+
+    /// 启动网络路径监视：`.satisfied` 边沿 → [reconnectAfterNetworkRestored] 判定。
+    /// NWPathMonitor 回调在后台队列到达，统一跳回 MainActor 再碰会话状态。
+    private func startNetworkPathMonitor() {
+        guard !networkPathMonitorStarted else { return }
+        networkPathMonitorStarted = true
+        networkPathMonitor.pathUpdateHandler = { [weak self] path in
+            guard path.status == .satisfied else { return }
+            Task { @MainActor [weak self] in
+                _ = await self?.reconnectAfterNetworkRestored()
+            }
+        }
+        networkPathMonitor.start(queue: DispatchQueue(label: "cn.zhupi.mobile.network-path"))
+    }
+
+    /// 网络恢复触发判定（纯函数，单测直测 [networkRestoredTriggersReconnect]）：
+    /// 只在「曾连接后掉线、自动重连窗口已耗尽」的 `.disconnected` 态触发——网络断得比 34s
+    /// 窗口更久时，此前两端都只能手动重连或切后台回来（2026-12-21 模拟器走查 r15：断网
+    /// 40s 后恢复，门页不动）。`.connectFailed`（从未连上）不在此面：那条路走手动重连的
+    /// 失败计数与换路 sheet；自动重连进行中不重复起循环。
+    static func networkRestoredTriggersReconnect(
+        mode: Mode,
+        isAutoReconnecting: Bool,
+        lastStartedAt: Date?,
+        now: Date
+    ) -> Bool {
+        guard case .disconnected = mode else { return false }
+        guard !isAutoReconnecting else { return false }
+        if let lastStartedAt, now.timeIntervalSince(lastStartedAt) < autoReconnectMinInterval {
+            return false
+        }
+        return true
+    }
+
+    /// @return true = 已启动一轮自动重连
+    @discardableResult
+    func reconnectAfterNetworkRestored(now: Date = Date()) async -> Bool {
+        guard Self.networkRestoredTriggersReconnect(
+            mode: mode,
+            isAutoReconnecting: isAutoReconnecting,
+            lastStartedAt: lastAutoReconnectStartedAt,
+            now: now
+        ) else { return false }
+        guard case .disconnected(let server, let detail) = mode else { return false }
+        startAutoReconnect(server: server, detail: detail)
+        return true
     }
 
     /// Relay 传输层内部重连进度（Attempt n/max）：横幅提示；成功后恢复 connected。

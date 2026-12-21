@@ -195,7 +195,7 @@ extension RemoteConversationStore {
                 "sub ERR \(detail)",
                 forKey: "diag.conv.\(conversationID.prefix(14))")
             // 失败透出（read 面协议 conversationLoadFailure）：UI 错误态+重试的数据源
-            loadFailures[conversationID] = Self.loadFailureText(verb: "订阅会话", error: error)
+            loadFailures[conversationID] = Self.loadFailureText(verb: String(localized: "订阅会话"), error: error)
             // 订阅失败兜底第二步（调研 plan）：readSession（只读恢复）对账展示态，
             // 修正 pendingInteractionSummary 等角标；消息仍以可用流/分页为准。
             await reconcileViaReadSession(conversationID)
@@ -413,7 +413,7 @@ extension RemoteConversationStore {
             UserDefaults.standard.set(
                 "rowsRange ERR \(detail)",
                 forKey: "diag.rowsrange.\(conversationID.prefix(14))")
-            loadFailures[conversationID] = Self.loadFailureText(verb: "拉取历史", error: error)
+            loadFailures[conversationID] = Self.loadFailureText(verb: String(localized: "拉取历史"), error: error)
             return (false, true)
         }
     }
@@ -1238,16 +1238,16 @@ extension RemoteConversationStore {
             case "subagent":
                 result.append(ChatMessage(
                     id: "row-\(rowId)", role: .agent,
-                    text: "🤖 子智能体 · \(row["subagentType"]?.stringValue ?? "")：\(row["summaryText"]?.stringValue ?? "")",
+                    text: String(localized: "🤖 子智能体 · \(row["subagentType"]?.stringValue ?? "")：\(row["summaryText"]?.stringValue ?? "")"),
                     timestamp: Date()))
             case "artifact":
                 let name = row["displayName"]?.stringValue
-                    ?? row["name"]?.stringValue ?? "产物"
+                    ?? row["name"]?.stringValue ?? String(localized: "产物")
                 let type = row["artifactType"]?.stringValue
                     ?? row["type"]?.stringValue ?? "file"
                 result.append(ChatMessage(
                     id: "row-\(rowId)", role: .agent,
-                    text: "📦 产物 · \(name)（\(type)）",
+                    text: String(localized: "📦 产物 · \(name)（\(type)）"),
                     timestamp: Date(),
                     attachments: Self.extractAttachmentRefs(row)))
             case "unreadable":
@@ -1265,7 +1265,7 @@ extension RemoteConversationStore {
                 let name = row["name"]?.stringValue ?? row["worktreeName"]?.stringValue ?? ""
                 result.append(ChatMessage(
                     id: "row-\(rowId)", role: .agent,
-                    text: "🌿 新建工作树\(name.isEmpty ? "" : " · \(name)")",
+                    text: String(localized: "🌿 新建工作树\(name.isEmpty ? "" : " · \(name)")"),
                     timestamp: Date(), rowKind: "unreadable"))
             case "turnHeader":
                 // 轮边界：记录本轮的权威工时与文件变更投影（含"当前没有消息"的轮——它的工时

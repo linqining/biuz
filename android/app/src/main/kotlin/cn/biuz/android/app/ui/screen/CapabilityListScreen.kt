@@ -80,6 +80,9 @@ fun CapabilityListScreen(
     var mcpTrustTarget by remember(kind) { mutableStateOf<CapabilityRow?>(null) }
     var trustFailure by remember(kind) { mutableStateOf<String?>(null) }
     var detailTarget by remember(kind) { mutableStateOf<CapabilityRow?>(null) }
+    // 回调内（协程 lambda）用到的文案在组合期解析
+    val createFailText = stringResource(R.string.cap_skill_create_fail)
+    val actionFailedText = stringResource(R.string.row_action_failed)
     var launchingSkillId by remember(kind) { mutableStateOf<String?>(null) }
 
     fun launchChatWithSkill(skillName: String) {
@@ -101,7 +104,7 @@ fun CapabilityListScreen(
                 detailTarget = null
                 onOpenChat(created.id)
             } else {
-                trustFailure = "新建会话失败，请稍后重试"
+                trustFailure = createFailText
             }
         }
     }
@@ -131,7 +134,7 @@ fun CapabilityListScreen(
         CapabilityKind.skills -> stringResource(R.string.cap_skills_title)
         CapabilityKind.mcp -> stringResource(R.string.cap_mcp_title)
         CapabilityKind.plugins -> stringResource(R.string.cap_plugins_title)
-        CapabilityKind.offPeak -> "错峰任务"
+        CapabilityKind.offPeak -> stringResource(R.string.settings_row_offpeak)
     }
     val tagPrefix = when (kind) {
         CapabilityKind.memory -> "20"
@@ -180,14 +183,14 @@ fun CapabilityListScreen(
                         CapabilityKind.skills -> stringResource(R.string.cap_skills_empty)
                         CapabilityKind.mcp -> stringResource(R.string.cap_mcp_empty)
                         CapabilityKind.plugins -> stringResource(R.string.cap_plugins_empty)
-                        CapabilityKind.offPeak -> "暂无错峰任务"
+                        CapabilityKind.offPeak -> stringResource(R.string.cap_offpeak_empty)
                     },
                     hint = when (kind) {
                         CapabilityKind.memory -> stringResource(R.string.cap_memory_empty_hint)
                         CapabilityKind.skills -> stringResource(R.string.cap_empty_hint)
                         CapabilityKind.mcp -> stringResource(R.string.cap_mcp_empty_hint)
                         CapabilityKind.plugins -> stringResource(R.string.cap_plugins_empty_hint)
-                        CapabilityKind.offPeak -> "桌面端在低峰期排队的后台任务会出现在这里"
+                        CapabilityKind.offPeak -> stringResource(R.string.cap_offpeak_empty_hint)
                     },
                     modifier = Modifier.testTag("$tagPrefix-empty"),
                 )
@@ -253,7 +256,7 @@ fun CapabilityListScreen(
                             }
                             if (kind == CapabilityKind.mcp && row.mcpTrustDigest != null) {
                                 Text(
-                                    text = if (row.mcpTrusted == true) "已信任" else "信任",
+                                    text = if (row.mcpTrusted == true) stringResource(R.string.cap_mcp_trusted) else stringResource(R.string.cap_mcp_trust),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (row.mcpTrusted == true) BiuZText3 else BiuZOnSeal,
@@ -349,10 +352,15 @@ fun CapabilityListScreen(
                 AlertDialog(
                     onDismissRequest = { mcpTrustTarget = null },
                     title = {
-                        Text(if (nextTrusted) "信任 MCP 服务「${target.title}」？" else "撤销信任「${target.title}」？")
+                        Text(
+                            stringResource(
+                                if (nextTrusted) R.string.cap_mcp_trust_confirm_fmt else R.string.cap_mcp_untrust_confirm_fmt,
+                                target.title,
+                            ),
+                        )
                     },
                     text = {
-                        Text("工作区 MCP 声明摘要：${digest.take(16)}…")
+                        Text(stringResource(R.string.cap_mcp_digest_fmt, digest.take(16)))
                     },
                     confirmButton = {
                         TextButton(onClick = {
@@ -367,14 +375,18 @@ fun CapabilityListScreen(
                                     )
                                 }
                                 if (res.isFailure) {
-                                    trustFailure = res.exceptionOrNull()?.message ?: "操作失败"
+                                    trustFailure = res.exceptionOrNull()?.message ?: actionFailedText
                                 } else {
                                     reload()
                                 }
                             }
                         }) {
                             Text(
-                                text = if (nextTrusted) "信任并允许" else "撤销信任",
+                                text = if (nextTrusted) {
+                                    stringResource(R.string.cap_mcp_trust_allow)
+                                } else {
+                                    stringResource(R.string.cap_mcp_untrust)
+                                },
                                 color = if (nextTrusted) BiuZSeal else BiuZRed,
                             )
                         }

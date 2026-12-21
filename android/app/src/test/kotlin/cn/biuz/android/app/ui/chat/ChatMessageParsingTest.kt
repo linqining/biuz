@@ -189,6 +189,17 @@ class ChatMessageParsingTest {
     }
 
     @Test
+    fun planBodyDropsLeadingH1Only() {
+        // 全文正文从首个 H1 之后起（标题已上 sheet 标题，不重复）
+        assertEquals("## 背景\n\n正文", PlanToolCallSupport.planBody("# E2E 计划标题\n\n## 背景\n\n正文"))
+        assertEquals("## 二级", PlanToolCallSupport.planBody("前言\n\n# 真标题\n## 二级"))
+        // 无 H1（标题走首行回退）→ 原样返回：首行是正文的一部分
+        assertEquals("### 三级标题开头\n正文", PlanToolCallSupport.planBody("### 三级标题开头\n正文"))
+        assertEquals("", PlanToolCallSupport.planBody(""))
+        assertEquals("", PlanToolCallSupport.planBody("# 只有标题"))
+    }
+
+    @Test
     fun planFileLabelTakesPathLeaf() {
         assertEquals("plan.md", PlanToolCallSupport.planFileLabel("/tmp/zcode/plans/plan.md"))
         assertEquals("plan.md", PlanToolCallSupport.planFileLabel("C:\\tmp\\plan.md"))

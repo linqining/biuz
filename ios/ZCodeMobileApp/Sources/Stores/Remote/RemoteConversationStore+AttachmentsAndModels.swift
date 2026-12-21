@@ -239,7 +239,7 @@ extension RemoteConversationStore {
             path: "attachmentBeginV4")
         guard paramCheck.isValid else {
             return .failure(AttachmentRPCError(
-                text: "参数校验失败：" + paramCheck.errors.joined(separator: "; ")))
+                text: String(localized: "参数校验失败：") + paramCheck.errors.joined(separator: "; ")))
         }
         do {
             let ack = try await connection.call(
@@ -266,21 +266,21 @@ extension RemoteConversationStore {
     /// 形状不识别如实报错——本方法形状【移植·bundle 逆向】，首击待真机探针）
     nonisolated private static func parseBegin(_ json: JSONValue?) -> Result<AttachmentBeginOutcome, AttachmentRPCError> {
         guard let dict = json?.objectValue else {
-            return .failure(AttachmentRPCError(text: "回执形状未识别：\(String(describing: json).prefix(160))"))
+            return .failure(AttachmentRPCError(text: String(localized: "回执形状未识别：\(String(describing: json).prefix(160))")))
         }
         switch dict["state"]?.stringValue {
         case "committed":
             guard let ref = dict["ref"]?.stringValue, !ref.isEmpty else {
-                return .failure(AttachmentRPCError(text: "committed 回执缺 ref：\(String(describing: dict).prefix(160))"))
+                return .failure(AttachmentRPCError(text: String(localized: "committed 回执缺 ref：\(String(describing: dict).prefix(160))")))
             }
             return .success(.committed(ref: ref))
         case "staging":
             guard let next = dict["nextChunkIndex"]?.intValue else {
-                return .failure(AttachmentRPCError(text: "staging 回执缺 nextChunkIndex：\(String(describing: dict).prefix(160))"))
+                return .failure(AttachmentRPCError(text: String(localized: "staging 回执缺 nextChunkIndex：\(String(describing: dict).prefix(160))")))
             }
             return .success(.staging(nextChunkIndex: next))
         default:
-            return .failure(AttachmentRPCError(text: "回执 state 未识别：\(String(describing: dict).prefix(160))"))
+            return .failure(AttachmentRPCError(text: String(localized: "回执 state 未识别：\(String(describing: dict).prefix(160))")))
         }
     }
 
@@ -303,7 +303,7 @@ extension RemoteConversationStore {
             path: "attachmentChunkV4")
         guard paramCheck.isValid else {
             return .failure(AttachmentRPCError(
-                text: "参数校验失败：" + paramCheck.errors.joined(separator: "; ")))
+                text: String(localized: "参数校验失败：") + paramCheck.errors.joined(separator: "; ")))
         }
         do {
             let ack = try await connection.call(
@@ -324,7 +324,7 @@ extension RemoteConversationStore {
     /// Chunk 回执解析：`{uploadId, nextChunkIndex}`（strict）——仅取进度游标
     nonisolated private static func parseNextChunkIndex(_ json: JSONValue?) -> Result<Int, AttachmentRPCError> {
         guard let next = json?.objectValue?["nextChunkIndex"]?.intValue else {
-            return .failure(AttachmentRPCError(text: "回执缺 nextChunkIndex：\(String(describing: json).prefix(160))"))
+            return .failure(AttachmentRPCError(text: String(localized: "回执缺 nextChunkIndex：\(String(describing: json).prefix(160))")))
         }
         return .success(next)
     }
@@ -342,7 +342,7 @@ extension RemoteConversationStore {
             path: "attachmentCommitV4")
         guard paramCheck.isValid else {
             return .failure(AttachmentRPCError(
-                text: "参数校验失败：" + paramCheck.errors.joined(separator: "; ")))
+                text: String(localized: "参数校验失败：") + paramCheck.errors.joined(separator: "; ")))
         }
         do {
             let ack = try await connection.call(
@@ -350,7 +350,7 @@ extension RemoteConversationStore {
             Self.attachmentDiag(
                 method: "commit", detail: String(describing: ack.jsonValue).prefix(400).description)
             guard let ref = ack.jsonValue?.objectValue?["ref"]?.stringValue, !ref.isEmpty else {
-                return .failure(AttachmentRPCError(text: "回执缺 ref：\(String(describing: ack.jsonValue).prefix(160))"))
+                return .failure(AttachmentRPCError(text: String(localized: "回执缺 ref：\(String(describing: ack.jsonValue).prefix(160))")))
             }
             return .success(ref)
         } catch {
@@ -359,7 +359,7 @@ extension RemoteConversationStore {
                 let ack = try await connection.call(
                     "zcode-agent", "attachmentCommitV4", .json(.object(builder.fields)))
                 guard let ref = ack.jsonValue?.objectValue?["ref"]?.stringValue, !ref.isEmpty else {
-                    return .failure(AttachmentRPCError(text: "回执缺 ref：\(String(describing: ack.jsonValue).prefix(160))"))
+                    return .failure(AttachmentRPCError(text: String(localized: "回执缺 ref：\(String(describing: ack.jsonValue).prefix(160))")))
                 }
                 return .success(ref)
             } catch {
@@ -495,7 +495,7 @@ extension RemoteConversationStore {
             let current: String
             switch dict["currentValue"] {
             case .string(let value): current = value
-            case .bool(let value): current = value ? "开" : "关"
+            case .bool(let value): current = value ? String(localized: "开") : String(localized: "关")
             default: current = "--"
             }
             info.options.append(WorkspaceConfigInfo.Option(
@@ -585,18 +585,28 @@ extension RemoteConversationStore {
         }
     }
 
-    func observeModelSelection() -> AsyncStream<ModelSelectionInfo?> {
+    /// nonisolated + Task 跳回 actor：同步协议要求的 witness 不受 actor 执行器保护，
+    /// 构建闭包内不得直接改 actor 状态（observeConversations 处有完整根因说明）
+    nonisolated func observeModelSelection() -> AsyncStream<ModelSelectionInfo?> {
         AsyncStream { continuation in
             let key = UUID()
-            modelSelectionContinuations[key] = continuation
-            continuation.yield(modelSelectionCache)
-            if !modelSelectionSubscribed {
-                modelSelectionSubscribed = true
-                Task { await ensureModelSelectionSubscribed() }
-            }
             continuation.onTermination = { _ in
                 Task { await self.removeModelSelectionContinuation(key) }
             }
+            Task {
+                await self.registerModelSelectionContinuation(key, continuation: continuation)
+            }
+        }
+    }
+
+    func registerModelSelectionContinuation(
+        _ key: UUID, continuation: AsyncStream<ModelSelectionInfo?>.Continuation
+    ) {
+        modelSelectionContinuations[key] = continuation
+        continuation.yield(modelSelectionCache)
+        if !modelSelectionSubscribed {
+            modelSelectionSubscribed = true
+            Task { await ensureModelSelectionSubscribed() }
         }
     }
 

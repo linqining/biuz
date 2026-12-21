@@ -308,7 +308,9 @@ struct ConnectHomeView: View {
                          : String(localized: "查看电脑端开启远程控制与配对步骤"))
                         .font(developerMode ? T.mono(11) : T.font(11))
                         .foregroundColor(T.text3)
-                        .lineLimit(1)
+                        // UI 走查 E6：说明句允许两行（英文长句不再截断）；mono 命令保持单行
+                        .lineLimit(developerMode ? 1 : 2)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -540,18 +542,33 @@ struct ManualConnectView: View {
     @State private var connecting = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                hostField
-                tokenField
-                connectButton
-                if let notice = parseNotice { parseNoticeRow(notice) }
-                Spacer(minLength: 24)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    hostField
+                        .id(Self.topAnchor)
+                    tokenField
+                    connectButton
+                        .id(Self.submitAnchor)
+                    if let notice = parseNotice { parseNoticeRow(notice) }
+                    Spacer(minLength: 24)
+                }
+                .padding(.horizontal, T.sp4)
+                .padding(.top, T.sp1)
             }
-            .padding(.horizontal, T.sp4)
-            .padding(.top, T.sp1)
+            .scrollIndicators(.hidden)
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIResponder.keyboardWillChangeFrameNotification)
+            ) { note in
+                revealFocusedInput(proxy, keyboardNote: note)
+            }
+            .onChange(of: tokenFocused) { _, focused in
+                if focused { revealFocusedInput(proxy, keyboardNote: nil) }
+            }
+            .onChange(of: hostFocused) { _, focused in
+                if focused { revealFocusedInput(proxy, keyboardNote: nil) }
+            }
         }
-        .scrollIndicators(.hidden)
         .navigationTitle(String(localized: "手动连接"))
         .navigationBarTitleDisplayMode(.inline)
         .background(T.bg)
@@ -581,9 +598,43 @@ struct ManualConnectView: View {
         }
     }
 
+    private static let topAnchor = "l1-scroll-top"
+    private static let submitAnchor = "l1-scroll-submit"
+
+    /// 小屏键盘态（2026-12-20 SE 级 667pt 走查 D20）：表单高度 ~353pt，键盘 + 工具条
+    /// 顶到 359pt，键盘工具条（`.keyboard` 工具栏是独立键盘窗口）浮在「连接」主按钮
+    /// 之上——半透明条压住按钮下半、悬浮「连接」胶囊叠在按钮右端。ScrollView 的键盘
+    /// 避让只把内容变成可滚，不会自动把非输入控件滚到键盘上方，这里补上：令牌栏聚焦
+    /// 时把主按钮滚到可见区底（键盘之上），地址栏聚焦时回顶（聚焦栏自身必须留在屏内）。
+    /// 大屏内容本就高于键盘，`scrollTo` 无位移。
+    private func revealFocusedInput(_ proxy: ScrollViewProxy, keyboardNote: Notification?) {
+        if let note = keyboardNote {
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?
+                .cgRectValue ?? .zero
+            // 键盘收起帧（屏幕外）：回到表单顶部——键盘态滚上来的内容不留在原处
+            // （否则「服务器地址」标签贴着导航栏），提交后视图整体切走时无副作用
+            guard end.minY < UIScreen.main.bounds.height - 1 else {
+                proxy.scrollTo(Self.topAnchor, anchor: .top)
+                return
+            }
+            guard hostFocused || tokenFocused else { return }
+            let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+            withAnimation(.easeOut(duration: duration)) {
+                proxy.scrollTo(tokenFocused ? Self.submitAnchor : Self.topAnchor,
+                               anchor: tokenFocused ? .bottom : .top)
+            }
+        } else {
+            guard hostFocused || tokenFocused else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                proxy.scrollTo(tokenFocused ? Self.submitAnchor : Self.topAnchor,
+                               anchor: tokenFocused ? .bottom : .top)
+            }
+        }
+    }
+
     private var hostField: some View {
         VStack(alignment: .leading, spacing: 0) {
-            fieldLabel("服务器地址", pill: "URL 键盘", pillId: "l1-field-kbd-host")
+            fieldLabel(String(localized: "服务器地址"), pill: String(localized: "URL 键盘"), pillId: "l1-field-kbd-host")
             HStack {
                 TextField("http://192.168.1.24:3030", text: $hostText)
                     .font(T.mono(16))
@@ -613,7 +664,7 @@ struct ManualConnectView: View {
 
     private var tokenField: some View {
         VStack(alignment: .leading, spacing: 0) {
-            fieldLabel("访问令牌", pill: "安全输入 · 可选", pillId: "l1-field-kbd-token")
+            fieldLabel(String(localized: "访问令牌"), pill: String(localized: "安全输入 · 可选"), pillId: "l1-field-kbd-token")
             HStack {
                 if showToken {
                     TextField(String(localized: "留空即可（--no-token 部署）"), text: $tokenText)
@@ -630,7 +681,9 @@ struct ManualConnectView: View {
                         .focused($tokenFocused)
                         .accessibilityIdentifier("l1-field-token")
                 }
-                if !tokenText.isEmpty {
+                // 末 4 位尾缀只服务掩码态（圆点后看不出尾号）；明文态全文可见，再挂一段
+                // 尾缀就是重复——窄屏上还紧贴光标（2026-12-20 小屏走查 D19）
+                if !tokenText.isEmpty && !showToken {
                     Text("…\(tokenText.suffix(4))")
                         .font(T.mono(11))
                         .foregroundColor(T.text3)

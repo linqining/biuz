@@ -40,9 +40,6 @@ object Routes {
     /** 015 外观设置 */
     const val APPEARANCE = "appearance"
 
-    /** D18 模型设置（连接态 model-selection.getView 只读清单；H12 绑定由桌面端决定） */
-    const val MODEL = "settings/model"
-
     /** D18 诊断与日志（connect.log 导出；R2 裁决 dev-gate 入口） */
     const val DIAGNOSTICS = "settings/diagnostics"
 
@@ -57,9 +54,6 @@ object Routes {
 
     /** 023 自动化（定时任务 + 运行历史；zcode-agent.listAutomations 只读） */
     const val AUTOMATIONS = "settings/automations"
-
-    /** 027 个性化（web LocalOnlyPersonalizationHint 同口径，零服务调用指引页） */
-    const val PERSONALIZATION = "settings/personalization"
 
     /** 024 钩子（hooks.loadHooks 只读清单） */
     const val HOOKS = "settings/hooks"

@@ -1370,16 +1370,16 @@ extension RemoteConversationStore {
             case "subagent":
                 messages.append(ChatMessage(
                     id: id, role: .agent,
-                    text: "🤖 子智能体 · \(d["subagentType"]?.stringValue ?? "")：\(d["summaryText"]?.stringValue ?? "")",
+                    text: String(localized: "🤖 子智能体 · \(d["subagentType"]?.stringValue ?? "")：\(d["summaryText"]?.stringValue ?? "")"),
                     timestamp: Date()))
             case "artifact":
                 let name = d["displayName"]?.stringValue
-                    ?? d["name"]?.stringValue ?? "产物"
+                    ?? d["name"]?.stringValue ?? String(localized: "产物")
                 let type = d["artifactType"]?.stringValue
                     ?? d["type"]?.stringValue ?? "file"
                 messages.append(ChatMessage(
                     id: id, role: .agent,
-                    text: "📦 产物 · \(name)（\(type)）",
+                    text: String(localized: "📦 产物 · \(name)（\(type)）"),
                     timestamp: Date(),
                     attachments: Self.extractAttachmentRefs(d)))
             default:

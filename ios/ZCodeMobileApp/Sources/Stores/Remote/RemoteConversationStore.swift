@@ -211,6 +211,8 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     var conversationWatermarks: [String: (logEpoch: String?, seq: Int)] = [:]
     var sessionsIndexSubscription: EventSubscription?
     var sessionsIndexSubscriptionId: String?
+    /// sessions-index 订阅在途句柄（actor 重入防线——见 ensureSessionsIndexSubscribed）
+    var sessionsIndexSubscribeTask: Task<Void, Never>?
     var sessionsIndexWatermark: (logEpoch: String?, seq: Int) = (nil, 0)
     var localPinnedOverrides: [String: Bool] = [:]
     var localArchivedOverrides: [String: Bool] = [:]
@@ -613,6 +615,8 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     /// 桌面按 workspacePath 分 emitter 派发——连接区单订阅收不到其它项目的置顶变更，
     /// 逐区订阅是 web useProjectTree 的同款形态（新工作区随下次 conversations() 补订）。
     var workspaceEventSubscriptions: [String: EventSubscription] = [:]
+    /// 在途工作区事件订阅（actor 重入防线：`await listen` 悬挂点前落占位）
+    var workspaceEventSubscribing: Set<String> = []
     /// 最近一次事件触发的立即刷新时刻（10s 合并窗——running 会话高频
     /// task_status_changed 事件不逐条重拉，下一事件到达自然续期）。
     var workspaceEventRefreshedAt: Date?
@@ -625,7 +629,13 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         guard connection != nil else { return }
         for (path, identity, _) in Self.membershipScopes(
             all: allWorkspaces, bootstrap: bootstrapWorkspaces, current: workspace) {
-            guard workspaceEventSubscriptions[path] == nil else { continue }
+            // 在途占位：簿记此前写在 `await listen` 之后，并发 `conversations()` 两次进入
+            // 时同一路事件各挂一次（2026-12-19 替身 E2E 实证：onDynamicWorkspaceEvent
+            // 监听 ×2/scope）
+            guard workspaceEventSubscriptions[path] == nil,
+                  !workspaceEventSubscribing.contains(path) else { continue }
+            workspaceEventSubscribing.insert(path)
+            defer { workspaceEventSubscribing.remove(path) }
             var builder = JSONObjectBuilder()
             builder.set("workspacePath", path)
             if let identity, !identity.isEmpty {
@@ -710,6 +720,17 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             if topicKey == currentKey { continue } // 连接区建行面由自有订阅承载（快照整行替换）
             guard foreignSessionsIndexSubscriptions[topicKey] == nil else { continue }
             let topic = "sessions-index/\(topicKey)"
+            // 簿记先于**首个悬挂点**建立（actor 重入防线）：此前占位写在三段 await 之后，
+            // 并发 `conversations()` 两次进入时都看到「未订」而各挂一路帧流、各订一次
+            // （2026-12-19 替身 E2E 实证：每个 scope「帧流已挂」×2、订阅 ×2——桌面多
+            // 工作区时订阅突发翻倍）。占位先行即互斥；失败路径撤 handler + 撤簿记，下轮
+            // conversations() 幂等重试。中继快照帧可先于回执到达（§5-3 同动因），
+            // 回执只补 subscriptionId。
+            foreignSessionsIndexSubscriptions[topicKey] = ForeignSessionsIndexSubscription(
+                topic: topic,
+                workspacePath: path,
+                workspaceIdentity: identity,
+                subscriptionId: nil)
             // §5-3：帧 handler 先于订阅注册（M7：FIFO 队列保序进入 actor）
             await connection?.setFrameHandler(topic: topic) { [weak self] frame in
                 self?.enqueueFrame(.foreignSessionsIndex(topicKey, frame))
@@ -721,14 +742,6 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             }
             await connection?.ensureForeignSessionsIndexStream(
                 workspacePath: path, workspaceIdentity: identity, topic: topic)
-            // 簿记先于 subscribe 建立（中继快照帧可先于回执到达——§5-3 同动因；
-            // guard-on-entry 会让首帧快照静默丢弃），回执只补 subscriptionId；
-            // 失败路径撤 handler + 撤簿记（下轮 conversations() 幂等重试）
-            foreignSessionsIndexSubscriptions[topicKey] = ForeignSessionsIndexSubscription(
-                topic: topic,
-                workspacePath: path,
-                workspaceIdentity: identity,
-                subscriptionId: nil)
             var builder = JSONObjectBuilder()
             builder.set("topic", topic)
             builder.set("workspacePath", path)
@@ -1283,15 +1296,30 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
         return (merged, backfilled)
     }
 
-    func observeConversations() -> AsyncStream<ConversationEvent> {
+    /// `nonisolated` 是数据竞争防线（2026-12-20 走查 dk 轮启动即崩根因）：
+    /// `ConversationStore.observeConversations()` 是**同步**协议要求，actor 以
+    /// `@preconcurrency` 实现时该 witness 不经 actor 执行器、直接在调用方线程跑——
+    /// 调用方全是 MainActor 视图，等于在主线程改 actor 状态 `continuations`；与此同时
+    /// actor 执行器上的 `yieldConversationsReplaced()` 正在迭代 `continuations.values`
+    /// （`doesNotRecognizeSelector` on `__CocoaDictionary.Iterator`，IPS 实证）。构建闭包
+    /// 内只做与隔离无关的事，登记与首帧快照一律经 Task 跳回 actor（AsyncStream 缓冲，
+    /// 消费方开始迭代时首帧不丢）。同型四处：本方法 / observeModelSelection /
+    /// RemoteTaskStore.observeTasks / RemoteFileStore.observeFileTreeChanges。
+    nonisolated func observeConversations() -> AsyncStream<ConversationEvent> {
         AsyncStream { continuation in
             let key = UUID()
-            continuations[key] = continuation
-            continuation.yield(.conversationsReplaced(sortedConversations()))
             continuation.onTermination = { _ in
                 Task { await self.removeContinuation(key) }
             }
+            Task { await self.registerContinuation(key, continuation: continuation) }
         }
+    }
+
+    func registerContinuation(
+        _ key: UUID, continuation: AsyncStream<ConversationEvent>.Continuation
+    ) {
+        continuations[key] = continuation
+        continuation.yield(.conversationsReplaced(sortedConversations()))
     }
 
     func removeContinuation(_ key: UUID) {
@@ -1367,7 +1395,7 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
                     ? max(pending, 1) : pending
                 if summary.pendingPermissionCount > 0 {
                     conversation.taskProgress = nil
-                    conversation.todoSummary = "\(summary.pendingPermissionCount) 项待审批"
+                    conversation.todoSummary = String(localized: "\(summary.pendingPermissionCount) 项待审批")
                 }
                 return conversation
             }
@@ -1409,7 +1437,28 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
     }
 
     func ensureSessionsIndexSubscribed() async {
+        // actor 重入防线（2026-12-19 根修「待批收件箱恒空 / 会话列表只剩回填行」）：
+        // `conversations()` 是会话列表、待批收件箱等多个挂载面的并发入口——两次调用
+        // 在下方 `await connection.call` 悬挂点交错时，双方都看到
+        // `sessionsIndexSubscription == nil` 而各订一次：后到者覆写簿记，先到者的
+        // EventSubscription 被释放 → deinit → disposeSessionsIndex()，把共享 topic 的
+        // 帧 handler 摘掉并发退订，随后到达的快照/增量帧全部静默丢弃。替身 E2E 实证：
+        // 订阅→订阅→退订 6ms 内发生，首帧快照 267ms 后到达即丢，列表只剩 task-index/
+        // membership 回填行。并发调用方等在途订阅落定后返回：不重复订阅，也不在快照
+        // 落地前空手而归。
+        if let ongoing = sessionsIndexSubscribeTask {
+            await ongoing.value
+            return
+        }
         guard sessionsIndexSubscription == nil, let connection else { return }
+        let task = Task { await self.subscribeSessionsIndexOnce(connection: connection) }
+        sessionsIndexSubscribeTask = task
+        await task.value
+        sessionsIndexSubscribeTask = nil
+    }
+
+    /// sessions-index 订阅单飞实体（仅经 ensureSessionsIndexSubscribed 进入）
+    private func subscribeSessionsIndexOnce(connection: ZCodeServerConnection) async {
         let topic = "sessions-index/\(sessionsIndexTopicKey)"
         do {
             // 服务端签名要求 topic + workspacePath（zcodeAgentPluginParams.ts:8-11）；
@@ -1456,7 +1505,7 @@ actor RemoteConversationStore: @preconcurrency ConversationStore {
             // 订阅失败兜底（named gap「订阅失败列表恒空」）：listSessions 只读拉一次列表。
             // 快照覆盖语义：订阅成功后帧仍以快照为准。拒因走 loadFailureText
             // （RPCError.name+message——localizedDescription 对 RPCError 丢真实拒因，§5-12）
-            let failureText = Self.loadFailureText(verb: "订阅会话列表", error: error)
+            let failureText = Self.loadFailureText(verb: String(localized: "订阅会话列表"), error: error)
             await connection.log(.info, "subscribeSessionsIndexV4 失败，回退 listSessions：\(failureText)")
             listLoadFailure = failureText
             await fallbackListSessions()

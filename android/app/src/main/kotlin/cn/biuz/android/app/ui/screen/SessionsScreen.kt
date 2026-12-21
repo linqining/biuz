@@ -66,7 +66,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,6 +105,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzInlineNotice
+import cn.biuz.android.app.ui.components.BiuzPullRefreshBox
 import cn.biuz.android.app.ui.components.BiuzSearchField
 import cn.biuz.android.app.ui.chat.ChatViewModel
 import cn.biuz.android.app.ui.chat.ModelOptionSection
@@ -336,6 +336,8 @@ fun SessionsScreen(
         }
     }
     // 看门狗：连接态且一直没有首屏、也没有既有失败文案 → 超时上屏（可重试）
+    // 文案在 Composable 作用域先解析（LaunchedEffect 协程内不可调 stringResource）
+    val watchdogMessage = stringResource(R.string.sess_watchdog_retry)
     LaunchedEffect(surface.epoch, conversations.size, loadFailure, mode) {
         if (mode !is AppSession.Mode.Connected) return@LaunchedEffect
         if (conversations.isNotEmpty() || loadFailure != null) {
@@ -344,7 +346,7 @@ fun SessionsScreen(
         }
         delay(15_000)
         if (conversations.isEmpty() && loadFailure == null) {
-            subscribeWatchdog = "桌面端暂未返回会话列表（会话初始化未完成）· 点按重试"
+            subscribeWatchdog = watchdogMessage
         }
     }
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -755,7 +757,7 @@ fun SessionsScreen(
                             Spacer(Modifier.size(BiuZSpacing.xxs))
                             if (workspaceSwitching) {
                                 Text(
-                                    text = "切换中…",
+                                    text = stringResource(R.string.sess_switching),
                                     fontSize = 10.sp,
                                     color = BiuZText3,
                                 )
@@ -793,7 +795,7 @@ fun SessionsScreen(
             if (workspaceSwitchOpen) {
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { workspaceSwitchOpen = false },
-                    title = { Text("切换工作区") },
+                    title = { Text(stringResource(R.string.sess_ws_switch_title)) },
                     text = {
                         Column(
                             modifier = Modifier
@@ -804,7 +806,7 @@ fun SessionsScreen(
                         ) {
                             if (allWorkspaces.isEmpty()) {
                                 Text(
-                                    text = "桌面端未上报工作区清单（当前区即全部）",
+                                    text = stringResource(R.string.sess_ws_switch_empty),
                                     fontSize = 12.sp,
                                     color = BiuZText3,
                                 )
@@ -854,7 +856,7 @@ fun SessionsScreen(
                     dismissButton = {
                         androidx.compose.material3.TextButton(
                             onClick = { workspaceSwitchOpen = false },
-                        ) { Text("关闭") }
+                        ) { Text(stringResource(R.string.action_close)) }
                     },
                 )
             }
@@ -1025,6 +1027,18 @@ fun SessionsScreen(
                         ).forEach { (target, labelRes) ->
                             DropdownMenuItem(
                                 text = { Text(stringResource(labelRes)) },
+                                // 当前视图打勾（iOS 同位「✓ By project」）；未选项留等宽空位保持标签对齐
+                                // （2026-12-20 Android 小屏走查：四项无一有选中标记，当前排序不可见）
+                                leadingIcon = {
+                                    if (viewMode == target) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = BiuZText,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                },
                                 onClick = {
                                     viewMode = target
                                     appContext
@@ -1108,7 +1122,7 @@ fun SessionsScreen(
                 is AppSession.Mode.ConnectFailed -> {
                     // 红横幅：失败态空数据如实（重连入口同页；详细对照见连接页失败卡）
                     Text(
-                        text = stringResource(R.string.sessions_connect_failed_fmt, m.error.headline),
+                        text = stringResource(R.string.sessions_connect_failed_fmt, stringResource(m.error.headlineRes())),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -1279,7 +1293,7 @@ fun SessionsScreen(
                         sections.isEmpty() -> {
                             Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 Text(
-                                    text = "＋ 新建分组",
+                                    text = stringResource(R.string.sess_group_create),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = BiuZSeal,
@@ -1301,7 +1315,7 @@ fun SessionsScreen(
                                 )
                             }
                         }
-                        else -> PullToRefreshBox(
+                        else -> BiuzPullRefreshBox(
                             // A4 下拉刷新（iOS .refreshable :334 同位；conversation() 重放
                             // 订阅/兜底由 Store 内部保证）
                             isRefreshing = listRefreshing,
@@ -1311,7 +1325,7 @@ fun SessionsScreen(
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
                                 item(key = "group-create-row") {
                                     Text(
-                                        text = "＋ 新建分组",
+                                        text = stringResource(R.string.sess_group_create),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = BiuZSeal,
@@ -1395,7 +1409,7 @@ fun SessionsScreen(
                                                         onDismissRequest = { groupMenuOpenForId = null },
                                                     ) {
                                                         DropdownMenuItem(
-                                                            text = { Text("切换配色") },
+                                                            text = { Text(stringResource(R.string.sess_group_menu_color)) },
                                                             onClick = {
                                                                 groupMenuOpenForId = null
                                                                 scope.launch {
@@ -1418,7 +1432,7 @@ fun SessionsScreen(
                                                             },
                                                         )
                                                         DropdownMenuItem(
-                                                            text = { Text("重命名分组") },
+                                                            text = { Text(stringResource(R.string.sess_group_rename)) },
                                                             onClick = {
                                                                 groupMenuOpenForId = null
                                                                 renameGroupTitle = groupEntry.title
@@ -1426,7 +1440,7 @@ fun SessionsScreen(
                                                             },
                                                         )
                                                         DropdownMenuItem(
-                                                            text = { Text("置顶到顶部") },
+                                                            text = { Text(stringResource(R.string.sess_group_pin_top)) },
                                                             onClick = {
                                                                 groupMenuOpenForId = null
                                                                 scope.launch {
@@ -1449,7 +1463,7 @@ fun SessionsScreen(
                                                         )
                                                         if (predecessorKey != null) {
                                                             DropdownMenuItem(
-                                                                text = { Text("上移一位") },
+                                                                text = { Text(stringResource(R.string.sess_group_move_up)) },
                                                                 onClick = {
                                                                     groupMenuOpenForId = null
                                                                     scope.launch {
@@ -1474,7 +1488,7 @@ fun SessionsScreen(
                                                             )
                                                         }
                                                         DropdownMenuItem(
-                                                            text = { Text("解散分组", color = BiuZRed) },
+                                                            text = { Text(stringResource(R.string.sess_group_ungroup), color = BiuZRed) },
                                                             onClick = {
                                                                 groupMenuOpenForId = null
                                                                 ungroupTarget = entryId to groupEntry.title
@@ -1489,7 +1503,7 @@ fun SessionsScreen(
                                         if (section.rows.isEmpty()) {
                                             item(key = "empty-group-${section.groupId ?: section.title}") {
                                                 Text(
-                                                    text = "暂无会话",
+                                                    text = stringResource(R.string.sess_group_no_chats),
                                                     fontSize = 12.sp,
                                                     color = BiuZText3,
                                                     modifier = Modifier.padding(
@@ -1551,7 +1565,7 @@ fun SessionsScreen(
                 else -> {
                     if (viewMode == ListViewMode.PROJECTS) {
                         // 两级看板（web Projects / Tasks 同构）：置顶 → 项目节点（可折叠）→ 任务
-                        PullToRefreshBox(
+                        BiuzPullRefreshBox(
                             isRefreshing = listRefreshing,
                             onRefresh = { refreshSessionList() },
                             modifier = Modifier.weight(1f),
@@ -1566,8 +1580,8 @@ fun SessionsScreen(
                                 if (pinnedTotalCount > PINNED_PAGE_SIZE) {
                                     item(key = "pinned-more-projects") {
                                         Text(
-                                            text = if (showAllPinned) "收起置顶"
-                                            else "显示更多置顶（${(pinnedTotalCount - board.pinned.size).coerceAtLeast(0)}）",
+                                            text = if (showAllPinned) stringResource(R.string.sess_pinned_collapse)
+                                            else stringResource(R.string.sess_pinned_more_fmt, (pinnedTotalCount - board.pinned.size).coerceAtLeast(0)),
                                             fontSize = 13.sp,
                                             color = BiuZText3,
                                             modifier = Modifier
@@ -1617,7 +1631,7 @@ fun SessionsScreen(
                         }
                         }
                     } else {
-                        PullToRefreshBox(
+                        BiuzPullRefreshBox(
                             isRefreshing = listRefreshing,
                             onRefresh = { refreshSessionList() },
                             modifier = Modifier.weight(1f),
@@ -1637,8 +1651,8 @@ fun SessionsScreen(
                                 ) {
                                     item(key = "pinned-more") {
                                         Text(
-                                            text = if (showAllPinned) "收起置顶"
-                                            else "显示更多置顶（${(pinnedTotalCount - section.rows.size).coerceAtLeast(0)}）",
+                                            text = if (showAllPinned) stringResource(R.string.sess_pinned_collapse)
+                                            else stringResource(R.string.sess_pinned_more_fmt, (pinnedTotalCount - section.rows.size).coerceAtLeast(0)),
                                             fontSize = 13.sp,
                                             color = BiuZText3,
                                             modifier = Modifier
@@ -1845,7 +1859,7 @@ fun SessionsScreen(
         val existingTitles = taskGroups?.groups?.map { it.title }.orEmpty()
         AlertDialog(
             onDismissRequest = { moveGroupTarget = null },
-            title = { Text("移入分组") },
+            title = { Text(stringResource(R.string.sess_move_group_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                     if (existingTitles.isNotEmpty()) {
@@ -1879,7 +1893,7 @@ fun SessionsScreen(
                             .padding(BiuZSpacing.sm),
                         decorationBox = { inner ->
                             if (moveGroupName.isEmpty()) {
-                                Text("输入分组名称（不存在则新建）", fontSize = 13.sp, color = BiuZText3)
+                                Text(stringResource(R.string.sess_move_group_hint), fontSize = 13.sp, color = BiuZText3)
                             }
                             inner()
                         },
@@ -1902,7 +1916,7 @@ fun SessionsScreen(
                             }
                         }
                     }
-                }) { Text("移入") }
+                }) { Text(stringResource(R.string.sess_act_move)) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { moveGroupTarget = null }) {
@@ -1916,7 +1930,7 @@ fun SessionsScreen(
     if (createGroupOpen) {
         AlertDialog(
             onDismissRequest = { createGroupOpen = false },
-            title = { Text("新建分组") },
+            title = { Text(stringResource(R.string.sess_group_create_title)) },
             text = {
                 BasicTextField(
                     value = createGroupTitle,
@@ -1930,7 +1944,7 @@ fun SessionsScreen(
                         .padding(BiuZSpacing.sm),
                     decorationBox = { inner ->
                         if (createGroupTitle.isEmpty()) {
-                            Text("分组名称", fontSize = 13.sp, color = BiuZText3)
+                            Text(stringResource(R.string.sess_group_name), fontSize = 13.sp, color = BiuZText3)
                         }
                         inner()
                     },
@@ -1955,7 +1969,7 @@ fun SessionsScreen(
                             }
                         }
                     }
-                }) { Text("创建") }
+                }) { Text(stringResource(R.string.sess_act_create)) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { createGroupOpen = false }) {
@@ -1969,7 +1983,7 @@ fun SessionsScreen(
     renameGroupTarget?.let { (groupId, _) ->
         AlertDialog(
             onDismissRequest = { renameGroupTarget = null },
-            title = { Text("重命名分组") },
+            title = { Text(stringResource(R.string.sess_group_rename)) },
             text = {
                 BasicTextField(
                     value = renameGroupTitle,
@@ -1983,7 +1997,7 @@ fun SessionsScreen(
                         .padding(BiuZSpacing.sm),
                     decorationBox = { inner ->
                         if (renameGroupTitle.isEmpty()) {
-                            Text("分组名称", fontSize = 13.sp, color = BiuZText3)
+                            Text(stringResource(R.string.sess_group_name), fontSize = 13.sp, color = BiuZText3)
                         }
                         inner()
                     },
@@ -2026,8 +2040,8 @@ fun SessionsScreen(
     ungroupTarget?.let { (groupId, groupTitle) ->
         AlertDialog(
             onDismissRequest = { ungroupTarget = null },
-            title = { Text("解散分组「$groupTitle」？") },
-            text = { Text("组内会话将移出分组并保留在会话列表中") },
+            title = { Text(stringResource(R.string.sess_ungroup_title_fmt, groupTitle)) },
+            text = { Text(stringResource(R.string.sess_ungroup_message)) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     ungroupTarget = null
@@ -2040,7 +2054,7 @@ fun SessionsScreen(
                             taskGroups = null
                         }
                     }
-                }) { Text("解散分组", color = BiuZRed) }
+                }) { Text(stringResource(R.string.sess_group_ungroup), color = BiuZRed) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { ungroupTarget = null }) {
@@ -2059,7 +2073,7 @@ fun SessionsScreen(
  * 没选：桌面按默认开跑、用户侧零反馈」根因）；纯未选择直通桌面默认不拦。
  * 创建失败如实上屏（空 id + lastCreateFailureText 原文，禁假成功导航）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class) // ExperimentalLayoutApi：新建会话上下文胶囊 FlowRow（A-D16 自动换行）
 @Composable
 private fun NewConversationSheet(
     session: AppSession,
@@ -2120,7 +2134,7 @@ private fun NewConversationSheet(
 
     suspend fun stagePickedUri(uri: android.net.Uri) {
         if (stagedFiles.size >= 10) {
-            stagingHint = "最多附带 10 个附件"
+            stagingHint = context.getString(R.string.sess_attach_max)
             return
         }
         val data = withContext(Dispatchers.IO) {
@@ -2131,7 +2145,7 @@ private fun NewConversationSheet(
             return
         }
         if (data.size > 20 * 1024 * 1024) {
-            stagingHint = "单个附件不能超过 20 MB"
+            stagingHint = context.getString(R.string.sess_attach_too_large)
             return
         }
         val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "application/octet-stream"
@@ -2230,14 +2244,26 @@ private fun NewConversationSheet(
 
     var settingsExpanded by remember { mutableStateOf(false) }
 
+    // 2026-12-20 模拟器走查：键盘弹出时 sheet 停在半展开态，底部固定的「开始任务」
+    // 主按钮被键盘整块盖住（用户得先收键盘才能开始）。跳过半展开态——sheet 恒全展开：
+    // 无键盘时观感不变（内容不足半屏即贴底），键盘弹出时整个 sheet 升到键盘上方，
+    // 内容区（weight + verticalScroll）自行收缩、主按钮恒可见。
+    val newSessionSheetState = androidx.compose.material3.rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = newSessionSheetState,
         containerColor = BiuZBgElevated,
     ) {
         val selectedLabel = workspaceOptions.firstOrNull { it.first == selectedWorkspacePath }?.second
-            ?: selectedWorkspacePath.ifEmpty { "默认工作区" }
-        val activeModelLabel = selectedModel ?: modelInfo?.activeModel ?: "默认模型"
-        val activeThoughtLabel = selectedThought ?: modelInfo?.activeThoughtLevel ?: "默认思考"
+            ?: selectedWorkspacePath.ifEmpty { stringResource(R.string.new_session_default_workspace) }
+        val activeModelLabel = selectedModel
+            ?: modelInfo?.activeModel
+            ?: stringResource(R.string.new_session_default_model)
+        val activeThoughtLabel = selectedThought
+            ?: modelInfo?.activeThoughtLevel
+            ?: stringResource(R.string.new_session_default_thought)
 
         Column(
             modifier = Modifier
@@ -2280,12 +2306,14 @@ private fun NewConversationSheet(
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
             ) {
                 // 顶部上下文胶囊（工作区 + 模型 + 设置折叠开关）
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                // A-D16（2026-12-20 第 10 轮英文小屏）：原为横滚 Row + 模型胶囊文字硬上限 160dp——
+                // 「Default model · Default thin…」被省略号截断，而行本可横滑、上限让横滑失去意义。
+                // 改自动换行流式排布：装得下仍是一行（逐像素同前），装不下时模型胶囊整体换到下一行，
+                // 标签完整可见；上限只留给超长模型名（数据相关）兜底省略。
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
                 ) {
                     if (workspaceOptions.isNotEmpty()) {
                         Row(
@@ -2341,7 +2369,7 @@ private fun NewConversationSheet(
                             color = BiuZText2,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 160.dp),
+                            modifier = Modifier.widthIn(max = 260.dp),
                         )
                     }
                 }
@@ -2487,9 +2515,9 @@ private fun NewConversationSheet(
                 if (trigger?.first == '/') {
                     val prefix = trigger.second.lowercase()
                     val builtins = listOf(
-                        "goal" to "设定会话持续目标",
-                        "plan" to "切换或发起 Plan 模式",
-                        "compact" to "压缩上下文历史",
+                        "goal" to stringResource(R.string.slash_desc_goal),
+                        "plan" to stringResource(R.string.slash_desc_plan),
+                        "compact" to stringResource(R.string.slash_desc_compact),
                     )
                     val mergedSlash = remember(configSlashCommands) {
                         buildList {
@@ -2550,7 +2578,7 @@ private fun NewConversationSheet(
                             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny)
                             .testTag("04-new-mention"),
                     ) {
-                        Text(text = "@ 引用文件", fontSize = 12.sp, color = BiuZText2)
+                        Text(text = stringResource(R.string.new_session_attach_mention), fontSize = 12.sp, color = BiuZText2)
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2571,7 +2599,7 @@ private fun NewConversationSheet(
                             tint = BiuZText2,
                             modifier = Modifier.size(13.dp),
                         )
-                        Text(text = "图片", fontSize = 12.sp, color = BiuZText2)
+                        Text(text = stringResource(R.string.new_session_attach_photo), fontSize = 12.sp, color = BiuZText2)
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2588,7 +2616,7 @@ private fun NewConversationSheet(
                             tint = BiuZText2,
                             modifier = Modifier.size(13.dp),
                         )
-                        Text(text = "文件", fontSize = 12.sp, color = BiuZText2)
+                        Text(text = stringResource(R.string.attach_source_files), fontSize = 12.sp, color = BiuZText2)
                     }
                 }
                 if (stagedFiles.isNotEmpty()) {
@@ -2654,7 +2682,12 @@ private fun NewConversationSheet(
                                 .clickable { showWorkspacePicker = true }
                                 .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.md),
                         ) {
-                            Text(text = "工作区", fontSize = 13.sp, color = BiuZText2, modifier = Modifier.weight(1f))
+                            Text(
+                                text = stringResource(R.string.new_session_row_workspace),
+                                fontSize = 13.sp,
+                                color = BiuZText2,
+                                modifier = Modifier.weight(1f),
+                            )
                             Text(
                                 text = selectedLabel,
                                 fontSize = 13.sp,
@@ -2887,7 +2920,7 @@ private fun NewConversationSheet(
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
                 Text(
-                    text = "选择项目工作区",
+                    text = stringResource(R.string.sess_pick_workspace),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = BiuZText,
@@ -3049,14 +3082,20 @@ private fun SessionRow(
         )
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = conversation.displayTitle,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                // 标题占满「尾随元素之外」的全部余宽后才省略（2026-12-20 Android 小屏走查
+                // A-D3）：原 `Text(weight(1f, fill = false)) + Spacer(weight(1f))` 两枚等权——
+                // Row 把余宽对半分给标题与占位，标题最长只有余宽的一半（360dp 上 9 个汉字即
+                // 省略，右侧却空着 137dp）。单个 fill 权重 Box 承载标题：尾随元素先量、
+                // Box 吃掉全部余宽，标题只有真放不下才省略，时间仍右对齐（iOS 同宽口径）。
+                Box(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = conversation.displayTitle,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 // G33 行内待批徽标（web TaskInteractionBadge 移动端同构；D007 行密度
                 // 裁决不覆盖它——web 行本身就有该徽标，属对齐而非新增）
                 val badgeKind = conversation.pendingInteractionKind
@@ -3115,7 +3154,6 @@ private fun SessionRow(
                     )
                     Spacer(Modifier.size(BiuZSpacing.xs))
                 }
-                Spacer(Modifier.weight(1f))
                 if (timeLabel.isNotEmpty()) {
                     Text(
                         text = timeLabel,
@@ -3168,7 +3206,7 @@ private fun SessionRow(
         }
         onFork?.let { fork ->
             DropdownMenuItem(
-                text = { Text("派生会话") },
+                text = { Text(stringResource(R.string.sess_fork)) },
                 onClick = {
                     menuOpen = false
                     fork()
@@ -3178,7 +3216,7 @@ private fun SessionRow(
         }
         onMoveToGroup?.let { moveToGroup ->
             DropdownMenuItem(
-                text = { Text("移入分组…") },
+                text = { Text(stringResource(R.string.sess_move_group_menu)) },
                 onClick = {
                     menuOpen = false
                     moveToGroup()
@@ -3596,7 +3634,9 @@ internal fun PendingInteractionBadge(
 ) {
     // U-06：取消会话行内 18dp 微型徽标独立点击拦截，确保点按会话行任意位置都能稳定打开会话
     val tint = if (kind == "permission") BiuZOrange else BiuZSeal
-    val label = if (kind == "permission") "待批" else "提问"
+    val label = stringResource(
+        if (kind == "permission") R.string.row_badge_pending else R.string.row_badge_question,
+    )
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))

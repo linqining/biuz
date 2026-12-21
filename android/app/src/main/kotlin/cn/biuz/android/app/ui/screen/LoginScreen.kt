@@ -123,6 +123,8 @@ fun LoginScreen(
     val debugEnabled = developerMode
     var showInject by remember { mutableStateOf(false) }
     var injectToken by remember { mutableStateOf("") }
+    // 协程内不可调 stringResource——兜底文案在组合期先解析
+    val loginFailFallback = stringResource(R.string.login_failed_generic)
 
     fun finishWithCallback(callbackUrl: String) {
         if (submitting) return
@@ -136,7 +138,7 @@ fun LoginScreen(
             } catch (err: OAuthException) {
                 errorText = err.message
             } catch (err: Exception) {
-                errorText = err.message ?: "登录失败"
+                errorText = err.message ?: loginFailFallback
             } finally {
                 submitting = false
                 authorizeUrl = null
@@ -196,7 +198,7 @@ fun LoginScreen(
             ) {
                 Box(modifier = Modifier.size(44.dp))
                 Text(
-                    text = "登录朱批",
+                    text = stringResource(R.string.login_title),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = BiuZText,
@@ -301,7 +303,7 @@ fun LoginScreen(
             )
             if (debugEnabled) {
                 Text(
-                    text = "开发者：手动填入 ZCode JWT",
+                    text = stringResource(R.string.login_dev_paste_entry),
                     color = BiuZText3,
                     fontSize = 12.sp,
                     modifier = Modifier
@@ -314,13 +316,15 @@ fun LoginScreen(
         }
 
         if (showInject) {
+            // 开发者弹层文案也走资源（英文用户同样可开开发者模式）；displayName 兜底在回调前解析
+            val debugAccountName = stringResource(R.string.login_debug_account)
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { showInject = false },
-                title = { Text("开发者：填入 ZCode JWT") },
+                title = { Text(stringResource(R.string.login_dev_paste_title)) },
                 text = {
                     Column {
                         Text(
-                            "从已登录网页的 localStorage['zcodejwttoken'] 复制。仅用于联调验证设备目录 / Relay V2。",
+                            stringResource(R.string.login_dev_paste_hint),
                             fontSize = 12.sp,
                             color = BiuZText3,
                         )
@@ -339,7 +343,7 @@ fun LoginScreen(
                 },
                 confirmButton = {
                     Text(
-                        text = "保存并继续",
+                        text = stringResource(R.string.login_dev_save_continue),
                         color = BiuZSeal,
                         fontSize = 14.sp,
                         modifier = Modifier
@@ -349,7 +353,7 @@ fun LoginScreen(
                                     session.injectCredentials(
                                         accessToken = jwt,
                                         zcodeJwtToken = jwt,
-                                        displayName = "调试账号",
+                                        displayName = debugAccountName,
                                     )
                                     showInject = false
                                     onLoggedIn()
@@ -361,7 +365,7 @@ fun LoginScreen(
                 },
                 dismissButton = {
                     Text(
-                        text = "取消",
+                        text = stringResource(R.string.action_cancel),
                         color = BiuZText3,
                         fontSize = 14.sp,
                         modifier = Modifier
@@ -624,7 +628,12 @@ private class OAuthWebViewHost(
                 return
             }
             diag("MAIN ERR: ${error?.errorCode ?: "?"} ${error?.description ?: "?"}")
-            showError("无法打开授权页（${error?.description ?: "网络错误"}）")
+            showError(
+                context.getString(
+                    R.string.login_err_open_page_fmt,
+                    error?.description?.toString() ?: context.getString(R.string.login_err_network),
+                ),
+            )
         }
 
         override fun onReceivedHttpError(
@@ -634,13 +643,13 @@ private class OAuthWebViewHost(
         ) {
             if (request?.isForMainFrame != true) return
             diag("MAIN HTTP ${response?.statusCode ?: "?"}")
-            showError("授权页返回 HTTP ${response?.statusCode ?: "?"}")
+            showError(context.getString(R.string.login_err_http_fmt, response?.statusCode?.toString() ?: "?"))
         }
 
         override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
             // 渲染进程崩溃：WebView 会永久白屏，销毁后重建（返回 true 自己接管）
             diag("RENDER GONE: ${detail?.didCrash()}")
-            showError("授权页渲染进程异常退出（${detail?.didCrash() ?: "?"}），请点击重载")
+            showError(context.getString(R.string.login_err_render_fmt, detail?.didCrash()?.toString() ?: "?"))
             view?.let {
                 removeView(it)
                 it.destroy()

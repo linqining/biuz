@@ -592,6 +592,11 @@ class ZCodeServerConnection(
             }
             client.connect(url = wsUrl, timeout = 5.seconds) { error ->
                 if (manuallyCancelled) return@connect
+                // 迟到的关闭回调：当前连接已换代（新 connect 已接管）——旧 socket 关闭
+                // 不代表当前连接断开，不得 teardown 新连接（2026-12-20 模拟器走查实证：
+                // 两次重连重叠时，旧连接的关闭回调在新连接重置 manuallyCancelled 之后
+                // 到达，把健康的新连接一并掐断 → 假「连不上电脑」门页）
+                if (this.client !== client) return@connect
                 val detail = error?.message ?: error?.toString() ?: "连接中断"
                 val connectError = ConnectError.Transport(detail)
                 notifyDroppedIfConnected(connectError.headline)
@@ -852,6 +857,8 @@ class ZCodeServerConnection(
         try {
             val summary = client.connectRelay(timeout = 15.seconds) { error ->
                 if (manuallyCancelled) return@connectRelay
+                // 同上：旧连接的迟到关闭回调不得 teardown 已换代的新连接
+                if (this.client !== client) return@connectRelay
                 val connectError = ConnectError.Transport(error?.message ?: "中继连接中断")
                 notifyDroppedIfConnected(connectError.headline)
                 _state.value = ConnectionState.Disconnected(connectError)

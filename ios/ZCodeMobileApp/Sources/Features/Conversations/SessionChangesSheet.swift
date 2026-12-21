@@ -165,6 +165,11 @@ struct SessionChangesSheet: View {
                     fileList
                 }
             }
+            // 撑满再铺纸底（2026-12-19 UI 走查实证）：空态/载入态/错误态是非贪婪视图，
+            // VStack 只有内容高并在 sheet 内垂直居中——纸底只盖中间一条，上下露出 sheet
+            // 系统白底，底部 Git 动作栏也跟着悬在半空而非贴 sheet 底。有文件时 List
+            // 贪婪撑满所以看不出。
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(T.bg)
             .navigationTitle(String(localized: "更改"))
             .navigationBarTitleDisplayMode(.inline)
@@ -580,6 +585,8 @@ private struct SingleFileDiffSheet: View {
                         detail: "")
                 }
             }
+            // 同「更改」sheet：撑满再铺纸底，空态不露出系统白底
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(T.bg)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

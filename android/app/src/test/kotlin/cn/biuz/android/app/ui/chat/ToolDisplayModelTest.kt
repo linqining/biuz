@@ -199,4 +199,17 @@ class ToolDisplayModelTest {
         assertEquals(ToolPhase.Failed, ToolDisplay.phaseOf(ToolCallStatus.failed))
         assertTrue(ToolDisplay.build(call("Bash", "{}", status = ToolCallStatus.running)).phase == ToolPhase.Running)
     }
+
+    @Test
+    fun plainTextInputFallsBackToRawText() {
+        // 入参不是 JSON 对象（裸文本命令 / 路径）：按原文呈现——此前整段丢弃，卡头只剩工具名
+        val bash = ToolDisplay.build(call("Bash", "swift build"))
+        assertEquals("swift build", bash.command)
+        assertEquals("swift build", bash.primary)
+        val read = ToolDisplay.build(call("Read", "Sources/ChatView.swift", kind = ToolKind.read))
+        assertEquals("Sources/ChatView.swift", read.filePath)
+        assertEquals("ChatView.swift", read.primary)
+        // 空入参仍回退工具名 / 标题
+        assertEquals("Bash", ToolDisplay.build(call("Bash", "")).primary)
+    }
 }

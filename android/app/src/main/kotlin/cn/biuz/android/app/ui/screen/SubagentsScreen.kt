@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +93,8 @@ fun SubagentsScreen(
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    // 动作结果提示在协程回调里拼装（非组合作用域）——经 context 取本地化串
+    val context = androidx.compose.ui.platform.LocalContext.current
     var loading by remember { mutableStateOf(true) }
     var list by remember { mutableStateOf<SubagentsList?>(null) }
     var notConnected by remember { mutableStateOf(false) }
@@ -228,7 +231,10 @@ fun SubagentsScreen(
                                     scope.launch {
                                         val error = session.setSubagentEnabled(agent.id, newValue)
                                         busyAgentId = null
-                                        actionNotice = error ?: "已${if (newValue) "启用" else "停用"} ${agent.name}"
+                                        actionNotice = error ?: context.getString(
+                                            if (newValue) R.string.subagent_enabled_fmt else R.string.subagent_disabled_fmt,
+                                            agent.name,
+                                        )
                                         actionNoticeIsError = error != null
                                         if (error != null) reload()
                                     }
@@ -305,7 +311,7 @@ fun SubagentsScreen(
                                         session.setPluginAgentModelOverride(target.id, null)
                                     }
                                     overrideTarget = null
-                                    actionNotice = error ?: "已恢复继承默认"
+                                    actionNotice = error ?: context.getString(R.string.subagent_inherit_restored)
                                     actionNoticeIsError = error != null
                                     reload()
                                 }
@@ -330,7 +336,7 @@ fun SubagentsScreen(
                                             inheritParentModel = true,
                                         )
                                         overrideTarget = null
-                                        actionNotice = error ?: "已设为跟随主模型"
+                                        actionNotice = error ?: context.getString(R.string.subagent_follow_model)
                                         actionNoticeIsError = error != null
                                         reload()
                                     }
@@ -378,7 +384,7 @@ fun SubagentsScreen(
                                                     session.setPluginAgentModelOverride(target.id, override)
                                                 }
                                                 overrideTarget = null
-                                                actionNotice = error ?: "已设置 $model"
+                                                actionNotice = error ?: context.getString(R.string.subagent_model_set_fmt, model)
                                                 actionNoticeIsError = error != null
                                                 reload()
                                             }
@@ -401,7 +407,7 @@ fun SubagentsScreen(
                                                     session.setPluginAgentModelOverride(target.id, override)
                                                 }
                                                 overrideTarget = null
-                                                actionNotice = error ?: "已设置 $model/$thought"
+                                                actionNotice = error ?: context.getString(R.string.subagent_model_thought_set_fmt, model, thought)
                                                 actionNoticeIsError = error != null
                                                 reload()
                                             }
@@ -509,7 +515,10 @@ fun SubagentsScreen(
                             editingAgent = null
                             creatingNew = false
                             actionNotice = error
-                                ?: (if (wasCreating) "已新建 $newName" else "已保存 $newName")
+                                ?: context.getString(
+                                            if (wasCreating) R.string.subagent_created_fmt else R.string.subagent_saved_fmt,
+                                            newName,
+                                        )
                             actionNoticeIsError = error != null
                             reload()
                         }
@@ -538,7 +547,7 @@ fun SubagentsScreen(
                     pendingDelete = null
                     scope.launch {
                         val error = session.deleteSubagent(target)
-                        actionNotice = error ?: "已删除 ${target.name}"
+                        actionNotice = error ?: context.getString(R.string.subagent_deleted_fmt, target.name)
                         actionNoticeIsError = error != null
                         reload()
                     }
@@ -628,7 +637,7 @@ private fun SubagentRowView(
             text = if (agent.toolsAll) {
                 stringResource(R.string.subagents_tools_all)
             } else {
-                stringResource(R.string.subagents_tools_count, agent.toolsCount)
+                pluralStringResource(R.plurals.subagents_tools_count_pl, agent.toolsCount, agent.toolsCount)
             },
             fontSize = 10.sp,
             color = BiuZText3,

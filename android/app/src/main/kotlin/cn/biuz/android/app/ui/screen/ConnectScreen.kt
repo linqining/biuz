@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
@@ -61,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import cn.biuz.android.app.ui.screen.displayTitle
+import cn.biuz.android.app.ui.screen.codeLineText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -76,6 +79,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
 import cn.biuz.android.app.settings.AppSettingsStore
+import cn.biuz.android.app.ui.components.BoundaryFootnote
 import cn.biuz.android.app.ui.components.SealBrandMark
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAlpha
@@ -195,7 +199,7 @@ fun ConnectScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteFor = null },
             title = { Text(stringResource(R.string.connect_delete_title)) },
-            text = { Text(stringResource(R.string.connect_delete_msg_fmt, target.displayName)) },
+            text = { Text(stringResource(R.string.connect_delete_msg_fmt, target.displayTitle())) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDeleteFor = null
@@ -231,6 +235,11 @@ fun ConnectScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize()
+                // 键盘避让：edge-to-edge 下 adjustResize 不缩窗（IME 只走 insets），滚动容器
+                // 必须在键盘上方收口——否则小屏（360×640dp）软键盘整块盖住聚焦的地址 /
+                // 令牌栏，输入全程盲打，Compose 也只把聚焦栏滚进收口后的视口
+                // （2026-12-20 小屏模拟器实证；chat / files / mention 页同款 imePadding）
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 // 品牌页边距 24dp
                 .padding(horizontal = BiuZSpacing.xl),
@@ -340,7 +349,7 @@ fun ConnectScreen(
                             .padding(horizontal = BiuZSpacing.sm),
                     ) {
                         Text(
-                            text = "使用",
+                            text = stringResource(R.string.connect_use_link),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BiuZSeal,
@@ -383,7 +392,7 @@ fun ConnectScreen(
 
                 is AppSession.Mode.Connected -> {
                     Text(
-                        text = stringResource(R.string.connect_connected_fmt, m.server.displayName),
+                        text = stringResource(R.string.connect_connected_fmt, m.server.displayTitle()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center,
@@ -441,7 +450,7 @@ fun ConnectScreen(
                 val connectLabel = when {
                     target == null -> stringResource(R.string.connect_btn_scan)
                     rescan -> stringResource(R.string.connect_rescan_reconnect)
-                    else -> stringResource(R.string.connect_reconnect_fmt, target.displayName)
+                    else -> stringResource(R.string.connect_reconnect_fmt, target.displayTitle())
                 }
                 val connectTag = when {
                     target == null -> "l1-btn-scan"
@@ -658,12 +667,8 @@ fun ConnectScreen(
             }
 
             Spacer(Modifier.height(BiuZSpacing.xl))
-            Text(
-                text = stringResource(R.string.app_foot_boundary),
-                style = MaterialTheme.typography.labelSmall,
-                color = BiuZText3,
-                textAlign = TextAlign.Center,
-            )
+            // A-D18：三条短句逐行排布（单段排版把「文件只读」从词中拆开）
+            BoundaryFootnote()
             Spacer(Modifier.height(BiuZSpacing.xl))
         }
     }
@@ -723,7 +728,7 @@ private fun RememberedServerCard(
                     reachable = if (probe == null) null else probe.error == null && probe.info != null,
                 )
                 Text(
-                    text = server.displayName,
+                    text = server.displayTitle(),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = BiuZText,
@@ -765,7 +770,7 @@ private fun RememberedServerCard(
                 .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.tiny),
         ) {
             Text(
-                text = "连接",
+                text = stringResource(R.string.connect_btn_connect),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BiuZOnAccent,
@@ -819,7 +824,7 @@ private fun ConnectingSteps(
             .padding(BiuZSpacing.md),
     ) {
         Text(
-            text = stringResource(R.string.connect_connecting_fmt, server.displayName),
+            text = stringResource(R.string.connect_connecting_fmt, server.displayTitle()),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -931,8 +936,10 @@ private fun ConnectingSteps(
                 )
             }
         } else if (steps.isEmpty()) {
-            // 中继链路没有五步进度：行内 spinner + 一行说明（行内 16px
-            // spinner，不插占位卡）
+            // 无五步进度：中继链路恒无步骤，局域网首步事件到达前也短暂为空——行内
+            // spinner + 一行说明（不插占位卡）。说明行不得复述标题：此前两行同文
+            // 「正在连接 我的桌面端」（2026-12-20 小屏模拟器实证）；中继给链路说明
+            // （iOS ConnectingView 同词面），局域网给首步「发现桌面端」
             Spacer(Modifier.height(BiuZSpacing.xs))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(
@@ -942,7 +949,11 @@ private fun ConnectingSteps(
                 )
                 Spacer(Modifier.width(BiuZSpacing.sm))
                 Text(
-                    text = stringResource(R.string.connect_connecting_fmt, server.displayName),
+                    text = if (server.relay != null) {
+                        stringResource(R.string.connect_connecting_relay)
+                    } else {
+                        stringResource(R.string.connect_step_1)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = BiuZText2,
                 )
@@ -1123,8 +1134,9 @@ private fun ConnectFailedCard(server: ServerConfig, error: ConnectError, develop
             }
         }
         Spacer(Modifier.height(BiuZSpacing.md))
+        val title = server.displayTitle()
         Text(
-            text = if (developerMode) "${server.displayName} · ${server.displayAddress}" else server.displayName,
+            text = if (developerMode) "$title · ${server.displayAddress}" else title,
             style = if (developerMode) {
                 MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
             } else {
@@ -1137,7 +1149,7 @@ private fun ConnectFailedCard(server: ServerConfig, error: ConnectError, develop
         if (developerMode) {
             Spacer(Modifier.height(BiuZSpacing.xs))
             Text(
-                text = error.codeLine,
+                text = error.codeLineText(),
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                 color = BiuZText3,
             )

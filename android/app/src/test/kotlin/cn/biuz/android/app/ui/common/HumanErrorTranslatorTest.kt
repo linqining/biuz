@@ -1,5 +1,6 @@
 package cn.biuz.android.app.ui.common
 
+import cn.biuz.android.app.testing.ResourceStrings
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -8,6 +9,12 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HumanErrorTranslatorTest {
+
+    init {
+        // translateForkNotice 文案已收口资源（fork_created_human 既有键）：装 zh 解析器使
+        // 「已创建派生会话」词面断言继续成立（translate 本体仍走 isEnglish 双语分支，不受影响）。
+        AppStringsHolder.install(ResourceStrings.zh())
+    }
 
     @Test
     fun casAndBaseRevisionErrorsMapToResyncAndRetry() {

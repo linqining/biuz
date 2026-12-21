@@ -28,7 +28,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.biuz.android.app.ui.components.BiuzPullRefreshBox
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.EntitlementUiModel
 import cn.biuz.android.app.ui.theme.BiuZAccent
@@ -155,7 +155,7 @@ fun UsageStatsScreen(
                 onReload = { scope.launch { reload() } },
             )
 
-            else -> PullToRefreshBox(
+            else -> BiuzPullRefreshBox(
                 isRefreshing = refreshing,
                 onRefresh = { scope.launch { reload() } },
                 modifier = Modifier.fillMaxSize(),
@@ -867,22 +867,22 @@ private fun AppUsageSection(snapshot: AppUsageInfo) {
         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
     ) {
         Text(
-            text = "应用用量分布",
+            text = stringResource(R.string.usage_app_dist_title),
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold,
             color = BiuZText,
         )
         val s = snapshot.summary
         val metrics = listOfNotNull(
-            "累计 Token" to formatTokenCount(s.totalTokens),
-            "峰值日 Token" to formatTokenCount(s.peakDayTokens),
-            s.totalSessions?.let { "总会话数" to "$it" },
-            s.totalTurns?.let { "总轮次" to "$it" },
-            s.activeDays?.let { "活跃天数" to "${it}天" },
-            s.cacheHitRate?.let { "缓存命中率" to "${(it * 100).toInt()}%" },
-            s.longestSessionMs?.let { "最长会话" to formatDurationMs(it) },
-            s.currentStreakDays?.let { "连续活跃" to "${it}天" },
-            s.favoriteModelId?.takeIf { it.isNotEmpty() }?.let { "常用模型" to it },
+            stringResource(R.string.usage_m_total_tokens) to formatTokenCount(s.totalTokens),
+            stringResource(R.string.usage_m_peak_tokens) to formatTokenCount(s.peakDayTokens),
+            s.totalSessions?.let { stringResource(R.string.usage_m_total_sessions) to it.toString() },
+            s.totalTurns?.let { stringResource(R.string.usage_m_total_turns) to it.toString() },
+            s.activeDays?.let { stringResource(R.string.usage_m_active_days) to stringResource(R.string.usage_m_days_value_fmt, it) },
+            s.cacheHitRate?.let { stringResource(R.string.usage_m_cache_hit) to "${(it * 100).toInt()}%" },
+            s.longestSessionMs?.let { stringResource(R.string.usage_m_longest_session) to formatDurationMs(it) },
+            s.currentStreakDays?.let { stringResource(R.string.usage_m_streak) to stringResource(R.string.usage_m_days_value_fmt, it) },
+            s.favoriteModelId?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.usage_m_favorite_model) to it },
         )
         metrics.chunked(2).forEach { pair ->
             Row(
@@ -912,7 +912,7 @@ private fun AppUsageSection(snapshot: AppUsageInfo) {
             }
         }
         if (snapshot.models.isNotEmpty()) {
-            Text(text = "模型用量占比", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BiuZText2)
+            Text(text = stringResource(R.string.usage_model_share_title), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BiuZText2)
             val totalModelTokens = snapshot.models.sumOf { it.totalTokens }.coerceAtLeast(1.0)
             snapshot.models.sortedByDescending { it.totalTokens }.take(6).forEach { slice ->
                 val share = (slice.share ?: (slice.totalTokens / totalModelTokens)).toFloat().coerceIn(0f, 1f)
@@ -943,7 +943,7 @@ private fun AppUsageSection(snapshot: AppUsageInfo) {
             }
         }
         if (snapshot.tools.isNotEmpty()) {
-            Text(text = "工具调用排行", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BiuZText2)
+            Text(text = stringResource(R.string.usage_tool_rank_title), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BiuZText2)
             snapshot.tools.sortedByDescending { it.callCount }.take(6).forEach { tool ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -959,7 +959,7 @@ private fun AppUsageSection(snapshot: AppUsageInfo) {
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = "${tool.callCount} 次",
+                        text = stringResource(R.string.usage_calls_fmt, tool.callCount),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = BiuZText3,

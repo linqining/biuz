@@ -102,6 +102,10 @@ fun ArchivesScreen(
 
     LaunchedEffect(store) { reload() }
 
+    // 协程内不可调 stringResource（@Composable）——带参结果文案经 appContext.getString
+    //（同一词表 sessions_archived_delete_done_fmt；SessionsScreen 同法）
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+
     val filtered = remember(items, query) {
         val key = query.trim()
         if (key.isEmpty()) items
@@ -133,7 +137,14 @@ fun ArchivesScreen(
                                             lastFailure = failure
                                         }
                                     }
-                                    if (failed > 0) actionError = "取消归档失败 $failed 项 · $lastFailure"
+                                    if (failed > 0) {
+                                        actionError = appContext.resources.getQuantityString(
+                                            R.plurals.archives_unarchive_fail_fmt_pl,
+                                            failed,
+                                            failed,
+                                            lastFailure,
+                                        )
+                                    }
                                     reload()
                                 }
                             }
@@ -242,9 +253,6 @@ fun ArchivesScreen(
     }
 
     val deleteFailedText = stringResource(R.string.archives_delete_failed)
-    // 协程内不可调 stringResource（@Composable）——带参结果文案经 context.getString
-    //（同一词表 sessions_archived_delete_done_fmt；SessionsScreen 同法）
-    val appContext = androidx.compose.ui.platform.LocalContext.current
     fun deleteAllResultText(deleted: Int, failed: Int, skipped: Int): String =
         appContext.getString(R.string.sessions_archived_delete_done_fmt, deleted, failed, skipped)
     deleteTarget?.let { target ->

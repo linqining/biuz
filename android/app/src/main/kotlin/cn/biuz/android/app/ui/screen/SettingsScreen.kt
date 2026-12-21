@@ -37,19 +37,19 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Anchor
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.ColorLens
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -104,7 +104,8 @@ import kotlin.math.roundToInt
  *   查表）+ Coding Plan 徽章 + 额度区（percentRemaining 真实数据才渲染进度条与百分比
  *   ——iOS H10 同纪律，无数据不造假）；进入设置页连接态后台补拉一次
  *   refreshDesktopReadonlyInfoInBackground（iOS .task(id: isConnected) 同口径）。
- * - 基础设置分组对齐 iOS :433-469 行序：模型设置 / 外观 / 诊断与日志 / 语言 /
+ * - 基础设置分组对齐 iOS :433-469 行序：外观 / 诊断与日志 / 语言 /（「模型设置」行
+ *   已于 2026-12-21 双端移除——上游无「改桌面默认模型」的 RPC，AGENTS §5-43）/
  *   显示思考过程 / 消息流显示待办卡（Android 增行：G41 行为设置移入 Agent 能力组——
  *   iOS :529-531 同位）；通知行不落（Android 无本地通知面——iOS NotificationService
  *   授权驱动的开关，Android 侧数据源缺如实登记，不做死开关，AGENTS §5-13）。
@@ -146,14 +147,12 @@ fun SettingsScreen(
     onOpenAutoArchive: () -> Unit = {},
     onOpenDesktopSettings: () -> Unit = {},
     onOpenAutomations: () -> Unit = {},
-    onOpenPersonalization: () -> Unit = {},
     onOpenSubagents: () -> Unit = {},
     onOpenHooks: () -> Unit = {},
     onOpenProjects: () -> Unit = {},
     onOpenLogin: () -> Unit = {},
     onOpenDevices: () -> Unit = {},
     onOpenConnect: () -> Unit = {},
-    onOpenModel: () -> Unit = {},
     onOpenDiagnostics: () -> Unit = {},
     showBack: Boolean = false,
     modifier: Modifier = Modifier,
@@ -304,22 +303,13 @@ fun SettingsScreen(
             // 基础设置分组（iOS SettingsTabView 同序：在「数据与统计」之前）
             SettingsGroup(title = stringResource(R.string.settings_group_basic)) {
                 SettingsNavRow(
-                    title = stringResource(R.string.settings_row_model),
-                    icon = Icons.Outlined.Tune,
-                    subtitle = null,
-                    value = null,
-                    testTagId = "12-row-model",
-                    onClick = onOpenModel,
-                )
-                SettingsRowDivider()
-                SettingsNavRow(
                     title = stringResource(R.string.settings_row_appearance),
                     icon = Icons.Outlined.DarkMode,
                     subtitle = null,
                     value = when (appearance) {
                         AppAppearance.SYSTEM -> stringResource(R.string.appearance_system)
-                        AppAppearance.LIGHT -> "朱批 · 浅色"
-                        AppAppearance.DARK -> "朱批 · 深色"
+                        AppAppearance.LIGHT -> stringResource(R.string.settings_appearance_light)
+                        AppAppearance.DARK -> stringResource(R.string.settings_appearance_dark)
                     },
                     testTagId = "13-row-appearance",
                     onClick = onOpenAppearance,
@@ -354,6 +344,7 @@ fun SettingsScreen(
                         }
                     },
                     testTagId = "12-row-notifications",
+                    icon = Icons.Outlined.Notifications,
                 )
                 SettingsRowDivider()
                 SettingsNavRow(
@@ -409,6 +400,7 @@ fun SettingsScreen(
                         }
                     },
                     testTagId = "12-row-thinking",
+                    icon = Icons.Outlined.Psychology,
                 )
                 SettingsRowDivider()
                 val showTodosInStream by settings.showTodosInStream.collectAsStateWithLifecycle()
@@ -430,6 +422,7 @@ fun SettingsScreen(
                         }
                     },
                     testTagId = "12-row-stream-todos",
+                    icon = Icons.Outlined.Checklist,
                 )
             }
             Spacer(Modifier.height(BiuZSpacing.md))
@@ -472,15 +465,6 @@ fun SettingsScreen(
 
             // Agent 能力组（iOS Agent 能力组同位；G41 行为设置自基础设置移入——iOS :529-531）
             SettingsGroup(title = stringResource(R.string.settings_group_capabilities)) {
-                // 027 个性化：行内说明（Batch 3 收拢零交互指引页，消除无效次级跳转）
-                SettingsNavRow(
-                    title = stringResource(R.string.personalization_title),
-                    icon = Icons.Outlined.ColorLens,
-                    subtitle = stringResource(R.string.personalization_local_only),
-                    testTagId = "13-row-personalization",
-                    onClick = null,
-                )
-                SettingsRowDivider()
                 // 026 子智能体（web Agent 能力组同位；subagents.list 只读清单）
                 SettingsNavRow(
                     title = stringResource(R.string.subagents_title),
@@ -525,9 +509,9 @@ fun SettingsScreen(
                 SettingsRowDivider()
                 // G-024 错峰任务（iOS 12-row-offpeak 同位；off-peak-task 频道 list 只读）
                 SettingsNavRow(
-                    title = "错峰任务",
+                    title = stringResource(R.string.settings_row_offpeak),
                     icon = Icons.Outlined.Bedtime,
-                    subtitle = "低峰期排队的后台任务",
+                    subtitle = stringResource(R.string.settings_row_offpeak_sub),
                     value = null,
                     testTagId = "12-row-offpeak",
                     onClick = { onOpenCapability("offPeak") },
@@ -535,9 +519,9 @@ fun SettingsScreen(
                 SettingsRowDivider()
                 // G43 自动归档（iOS 12-row-auto-archive 同位；two keys 写入桌面侧）
                 SettingsNavRow(
-                    title = "自动归档",
+                    title = stringResource(R.string.settings_row_auto_archive),
                     icon = Icons.Outlined.Archive,
-                    subtitle = "旧任务按保留时长自动归档（桌面侧设置）",
+                    subtitle = stringResource(R.string.settings_row_auto_archive_sub),
                     value = null,
                     testTagId = "12-row-auto-archive",
                     onClick = onOpenAutoArchive,
@@ -728,13 +712,19 @@ private fun SettingsUserCard(session: AppSession) {
                         .background(cn.biuz.android.app.ui.theme.BiuZBgInput),
                     contentAlignment = Alignment.Center,
                 ) {
+                    // 头像首字母兜底 = 本地化「未登录」首字符（英文态取 "S"，不再写死「未」）
+                    val signedOutInitial = stringResource(R.string.settings_usercard_signed_out)
+                        .trim()
+                        .firstOrNull()
+                        ?.toString()
+                        .orEmpty()
                     Text(
                         // 动态字符直出（首字母非本地化键面）
                         text = (account?.displayName ?: stringResource(R.string.settings_usercard_signed_out))
                             .trim()
                             .firstOrNull()
                             ?.toString()
-                            ?: "未",
+                            ?: signedOutInitial,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = cn.biuz.android.app.ui.theme.BiuZAccent,

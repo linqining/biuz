@@ -366,11 +366,16 @@ class E2EStubServer(
     /**
      * 启动并返回端口（ServerSocket(0) 先探测空闲端口再绑定——冒烟测试免端口冲突；
      * iOS 原文 start() 的 NWPort 随机绑定同思路，E2ELoginStubServer.swift:749-798）。
+     * [fixedPort] 非零 = 在指定端口重启（「桌面停了又在同端口回来」的掉线自动重连用例）。
      */
     @Synchronized
-    fun start(): Int {
+    fun start(fixedPort: Int = 0): Int {
         check(engine == null) { "E2EStubServer 已启动" }
-        val probed = ServerSocket(0, 1, InetAddress.getByName(host)).use { socket -> socket.localPort }
+        val probed = if (fixedPort != 0) {
+            fixedPort
+        } else {
+            ServerSocket(0, 1, InetAddress.getByName(host)).use { socket -> socket.localPort }
+        }
         val started = embeddedServer(CIO, host = host, port = probed) { configure() }
         started.start(wait = false)
         engine = started
@@ -513,6 +518,13 @@ class E2EStubServer(
                 "subscribeSessionsIndexV4" -> handleSubscribeSessionsIndex(session, args)
                 "subscribeWorkspaceConfigV4" -> handleSubscribeWorkspaceConfig(session, args)
                 "resyncConversationV4" -> handleResyncConversation(session, args)
+                // 历史分页（2026-11-26 长会话「最近 60 条先行 + 上翻分页」轮 wire【实证·
+                // 上游 transport.ts:559-586】）：{sessionId, beforeRowId?, limit} →
+                // {rows 升序, hasMore}——iOS 替身 E2ELoginStubServer.swift:1293 同形；
+                // beforeRowId 取更早一窗、无游标取尾部一窗。此前 Android 替身缺此方法 →
+                // 首帧后台补页恒 fault（2026-12-20 模拟器走查实拍「拉取历史失败 ·
+                // methodNotImplemented:conversationRowsRangeV4」）。
+                "conversationRowsRangeV4" -> handleConversationRowsRange(args)
                 "resyncSessionsIndexV4" -> handleResyncSessionsIndex(session, args)
                 "unsubscribeConversationV4",
                 "unsubscribeSessionsIndexV4",
@@ -720,6 +732,31 @@ class E2EStubServer(
     }
 
     /** resync：回执后全量快照重发（base:null = 无水位重发快照，幂等；§6.4）。 */
+    /** 历史分页页大小上限（缺省 200 = wire limit 上限；用例可调小驱动多页翻页）。 */
+    @Volatile
+    var rowsRangePageSize: Int = 200
+
+    private fun handleConversationRowsRange(args: JSONValue?): PromiseReply {
+        val obj = args?.objectValue
+        val sessionId = obj?.get("sessionId")?.stringValue ?: ""
+        val beforeRowId = obj?.get("beforeRowId")?.intValue
+        val requestedLimit = obj?.get("limit")?.intValue ?: rowsRangePageSize
+        val pageSize = maxOf(1, minOf(requestedLimit, rowsRangePageSize))
+        val allRows = rowsOf(sessionId)
+        val (page, hasMore) = if (beforeRowId != null) {
+            val earlier = allRows.filter { (it.objectValue?.get("rowId")?.intValue ?: 0) < beforeRowId }
+            earlier.takeLast(pageSize) to (earlier.size > pageSize)
+        } else {
+            allRows.takeLast(pageSize) to (allRows.size > pageSize)
+        }
+        return PromiseReply(
+            body = stubObj(
+                "rows" to JSONValue.Arr(page),
+                "hasMore" to JSONValue.Bool(hasMore),
+            ),
+        )
+    }
+
     private fun handleResyncConversation(session: SessionContext, @Suppress("UNUSED_PARAMETER") args: JSONValue?): PromiseReply {
         val topics = synchronized(session.mutex) { session.conversationTopics.toList() }
         return PromiseReply(body = stubObj("ok" to JSONValue.Bool(true)), afterReply = {
@@ -2043,8 +2080,42 @@ class E2EStubServer(
         synchronized(lock) { conversationSnapshotOverrides[sessionId] = snapshot }
     }
 
+    /**
+     * 预置会话历史行（`conversationRowsRange` 分页数据源 `sessionRows`；缺省只有命令回执
+     * 才落行——活体宿主 / 走查要「打开会话即有历史」时用）。快照 override 只管快照帧
+     * 本体，分页仍读本表：两处需同源注水，否则客户端首屏拉尾窗拿到空页。
+     */
+    fun seedConversationRows(sessionId: String, rows: List<JSONValue>) {
+        synchronized(lock) { sessionRows[sessionId] = ArrayList(rows) }
+    }
+
     fun setSessionsIndexSnapshot(snapshot: JSONValue) {
         synchronized(lock) { sessionsIndexSnapshotOverride = snapshot }
+    }
+
+    /**
+     * workspace-config 快照（`config.configOptions` / `config.slashCommands`）；null = 不下发
+     * （缺省——chips 走客户端缺省展示）。活体宿主 / 走查用注水器（iOS 替身
+     * `fireWorkspaceConfigFrame` 同构：configOptions 下发后模型 / 思考档胶囊取到真实值）。
+     */
+    @Volatile
+    var workspaceConfigSnapshot: JSONValue? = null
+
+    /** 向所有已 eventListen 该事件的连接下发 workspace-config 快照帧（幂等，可重复调用）。 */
+    fun fireWorkspaceConfigFrame() {
+        val snapshot = workspaceConfigSnapshot ?: return
+        val topic = "workspace-config/$workspacePath"
+        for (conn in connections.toList()) {
+            val hasListener = synchronized(conn.mutex) {
+                conn.open && conn.eventIds.containsKey(EVENT_WORKSPACE_CONFIG_FRAME)
+            }
+            if (!hasListener) continue
+            val logical = StubV4Frames.snapshotFrame(topic, SUB_ID_WORKSPACE_CONFIG, snapshot)
+            val envelope = StubV4Frames.topicEnvelope(topic, SUB_ID_WORKSPACE_CONFIG, "initial", logical)
+            conn.ws.launch {
+                sendEventFrame(conn, EVENT_WORKSPACE_CONFIG_FRAME, topic, "snapshot", SUB_ID_WORKSPACE_CONFIG, 0, 1, envelope)
+            }
+        }
     }
 
     fun setAckBehavior(type: String, behavior: StubAckBehavior) {

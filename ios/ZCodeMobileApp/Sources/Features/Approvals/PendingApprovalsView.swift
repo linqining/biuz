@@ -212,7 +212,7 @@ final class ApprovalSessionModel: InteractionDeciding {
             answer: .object(answer))
         beginStampIfAuthoritative(interaction, ack: ack, approved: approved)
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "审批")
+        return Self.controlFeedback(ack, verb: String(localized: "审批"))
     }
 
     @discardableResult
@@ -227,7 +227,7 @@ final class ApprovalSessionModel: InteractionDeciding {
             answer: answer)
         beginStampIfAuthoritative(interaction, ack: ack, approved: action == "accept")
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "计划决议")
+        return Self.controlFeedback(ack, verb: String(localized: "计划决议"))
     }
 
     @discardableResult
@@ -245,7 +245,7 @@ final class ApprovalSessionModel: InteractionDeciding {
            stampHolds.isEmpty && pendingInteractions.isEmpty {
             onAllInteractionsStamped?(conversationID)
         }
-        return Self.controlFeedback(ack, verb: "回答")
+        return Self.controlFeedback(ack, verb: String(localized: "回答"))
     }
 
     @discardableResult
@@ -280,20 +280,20 @@ final class ApprovalSessionModel: InteractionDeciding {
         let ack = await store.respondWorkspaceHookReview(conversationID, reviewItemIds: reviewItemIds)
         beginStampIfAuthoritative(interaction, ack: ack, approved: true)
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "信任")
+        return Self.controlFeedback(ack, verb: String(localized: "信任"))
     }
 
     @discardableResult
     func requestWorkspaceHookReview() async -> String? {
         let ack = await store.requestWorkspaceHookReview(conversationID)
-        return Self.controlFeedback(ack, verb: "请求审核")
+        return Self.controlFeedback(ack, verb: String(localized: "请求审核"))
     }
 
     @discardableResult
     func revokeWorkspaceHookTrust(reviewItemIds: [String]) async -> String? {
         let ack = await store.revokeWorkspaceHookTrust(conversationID, reviewItemIds: reviewItemIds)
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "撤销信任")
+        return Self.controlFeedback(ack, verb: String(localized: "撤销信任"))
     }
 
     private func showSnoozeFeedback(_ text: String) {
@@ -355,8 +355,8 @@ struct PendingApprovalsView: View {
             } else if displayRows.isEmpty {
                 EmptyStateView(
                     icon: "checkmark.seal",
-                    title: "没有待你批准的操作",
-                    detail: "桌面端在执行中需要你确认的命令或问题，会出现在这里")
+                    title: String(localized: "没有待你批准的操作"),
+                    detail: String(localized: "桌面端在执行中需要你确认的命令或问题，会出现在这里"))
                     .accessibilityIdentifier("09-approvals-empty")
             } else {
                 list(displayRows)
@@ -445,12 +445,19 @@ struct PendingApprovalsView: View {
                                 .stroke(T.border, lineWidth: 1)
                         )
                         .id(conversation.id)
+                        // 容器可定位：会话卡 frame 是「决议卡动作钮不得被卡底边裁切」的断言面
+                        // （LayoutAudit test09）；子元素保留各自 identifier
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("09-approvals-card-\(conversation.id)")
                     }
                 }
                 .padding(.horizontal, T.sp4)
                 .padding(.vertical, T.sp3)
             }
             .scrollIndicators(.hidden)
+            // 本页同为 NavigationStack 根 ScrollView：补底栏避让（多卡展开时末张卡
+            // 的「拒绝 / 批准执行」不得停在底栏之下），见 TabRootBottomAvoidance
+            .tabRootBottomAvoidance()
             .refreshable { await reload() }
             .onChange(of: scrollTargetID) { _, targetID in
                 guard let targetID else { return }
@@ -467,33 +474,54 @@ struct PendingApprovalsView: View {
     @ViewBuilder
     private func sessionSection(_ conversation: Conversation) -> some View {
         let isExpanded = expandedID == conversation.id
-        Button {
-            toggleExpansion(conversation)
-        } label: {
-            HStack(spacing: T.sp2) {
-                Image(systemName: isExpanded ? "checkmark.seal.fill" : "checkmark.seal")
-                    .font(.system(size: 14))
-                    .foregroundColor(T.seal)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(conversation.displayTitle)
-                        .font(T.font(14, .semibold))
-                        .foregroundColor(T.text)
-                        .lineLimit(1)
-                    Text(expandSubtitle(conversation))
-                        .font(T.font(11))
+        HStack(spacing: T.sp2) {
+            Button {
+                toggleExpansion(conversation)
+            } label: {
+                HStack(spacing: T.sp2) {
+                    Image(systemName: isExpanded ? "checkmark.seal.fill" : "checkmark.seal")
+                        .font(.system(size: 14))
+                        .foregroundColor(T.seal)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(conversation.displayTitle)
+                            .font(T.font(14, .semibold))
+                            .foregroundColor(T.text)
+                            .lineLimit(1)
+                        Text(expandSubtitle(conversation))
+                            .font(T.font(11))
+                            .foregroundColor(T.text3)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(T.text3)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(T.text3)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                .frame(minHeight: 48)
+                .contentShape(Rectangle())
             }
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("09-approvals-row-\(conversation.id)")
+            // 出口常显（U-07 热区 ≥44pt）：无论加载中还是已载入决议卡，均可直达原会话。
+            // 放头行尾侧而不单占一行——此前独占一行且按 44pt 热区撑高，展开态头行与
+            // 决议卡之间各空出约 44pt（2026-12-19 UI 走查实证）。与开关钮为兄弟节点，
+            // 不嵌套在对方 label 内（嵌套按钮点按归属不稳定）。
+            if isExpanded {
+                Button {
+                    router.openChatFromApprovals(conversationID: conversation.id)
+                } label: {
+                    Text(String(localized: "在会话中查看"))
+                        .font(T.font(12, .semibold))
+                        .foregroundColor(T.seal)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("09-approvals-open-chat-\(conversation.id)")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("09-approvals-row-\(conversation.id)")
         if isExpanded, let model = models[conversation.id] {
             expandedCards(conversation, model: model)
         }
@@ -509,34 +537,21 @@ struct PendingApprovalsView: View {
         return kinds
     }
 
-    /// 展开态：常显跳转行 / 载入行 / 决议卡 / snooze 反馈行
+    /// 展开态：载入行 / 决议卡 / snooze 反馈行（「在会话中查看」出口在头行尾侧）
     @ViewBuilder
     private func expandedCards(_ conversation: Conversation, model: ApprovalSessionModel) -> some View {
-        HStack(spacing: T.sp2) {
-            if model.isLoading {
+        if model.isLoading {
+            HStack(spacing: T.sp2) {
                 SpinnerView(size: 13)
                 Text(model.loadSlow
                     ? String(localized: "详情加载较慢（桌面忙）…")
                     : String(localized: "正在载入待批详情…"))
                     .font(T.font(12))
                     .foregroundColor(T.text3)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
-            // 出口常显：无论加载中还是已载入决议卡，均可直达原会话查看上下文（U-07 热区 ≥44pt）
-            Button {
-                router.openChatFromApprovals(conversationID: conversation.id)
-            } label: {
-                Text(String(localized: "在会话中查看"))
-                    .font(T.font(12, .semibold))
-                    .foregroundColor(T.seal)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("09-approvals-open-chat-\(conversation.id)")
+            .accessibilityIdentifier("09-approvals-loading-\(conversation.id)")
         }
-        .padding(.vertical, 6)
-        .accessibilityIdentifier(model.isLoading ? "09-approvals-loading-\(conversation.id)" : "09-approvals-header-\(conversation.id)")
         ForEach(model.pendingInteractions) { interaction in
             Group {
                 if interaction.isPlanApproval {
@@ -566,8 +581,14 @@ struct PendingApprovalsView: View {
                     EmptyView()
                 }
             }
-            .modifier(ApprovalCardKeyboardBound(
-                maxHeight: interaction.isUserInput ? 360 : 240))
+            // 不套定高内部滚动（2026-12-19 用户报「待批的框固定高度遮住了」根修）：此前每张卡
+            // 包一层 240pt（提问卡 360pt）限高 ScrollView——`fixedSize(vertical:)` 让
+            // ScrollView 取内容理想高度（自身无可滚余量），`frame(maxHeight:)` 只约束布局
+            // 尺寸：Phase 2 快捷朱批短语条 + 反馈输入行让审批卡 ~316pt，超出部分上下溢出，
+            // 被外层会话卡圆角裁掉——顶部压住「在会话中查看」行、底部「拒绝 / 批准执行」
+            // 只剩一条边，批不了（修复前包截图实证）。收件箱本身就是滚动列表，卡片按自然
+            // 高度展开，溢出交给外层滚动（键盘在场时由外层滚动做避让）。
+            // 会话页底部栈不在此列（它是 safeAreaInset 内容，限高足以容纳最高形态卡）。
             .modifier(ApprovalStampOverlay(viewModel: model, interactionId: interaction.id))
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }

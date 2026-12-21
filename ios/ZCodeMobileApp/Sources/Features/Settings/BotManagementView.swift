@@ -31,9 +31,9 @@ struct BotInfo: Identifiable, Equatable {
     var providerLabel: String {
         switch provider {
         case "telegram": return "Telegram"
-        case "feishu": return "飞书"
+        case "feishu": return String(localized: "飞书")
         case "lark": return "Lark"
-        case "weixin": return "微信"
+        case "weixin": return String(localized: "微信")
         default: return provider
         }
     }
@@ -57,11 +57,13 @@ struct BotRuntimeInfo: Equatable {
 
     var statusLabel: String {
         switch status {
-        case "connected": return "已连接"
-        case "polling": return "轮询中"
-        case "idle": return "空闲"
-        case "disabled": return "已停用"
-        case "error": return "异常"
+        // 状态词查表（裸字面量是 String，不喂 LocalizedStringKey 不走 xcstrings——英文
+        // locale 实拍泄漏「已停用 / 已连接」，2026-12-20 走查第 3 轮）
+        case "connected": return String(localized: "已连接")
+        case "polling": return String(localized: "轮询中")
+        case "idle": return String(localized: "空闲")
+        case "disabled": return String(localized: "已停用")
+        case "error": return String(localized: "异常")
         default: return status
         }
     }
@@ -135,7 +137,7 @@ final class BotStore {
         async let statesTask: Void = loadStates(connection: connection)
         _ = await (listTask, statusTask, statesTask)
         if bots.isEmpty, runtimes.isEmpty, states.isEmpty, lastError == nil {
-            lastError = "桌面端未返回 IM Bot 数据"
+            lastError = String(localized: "桌面端未返回 IM Bot 数据")
         }
     }
 
@@ -148,7 +150,7 @@ final class BotStore {
                 ?? []
             bots = items.compactMap(Self.parseBot)
         } catch {
-            lastError = String(localized: "listBots 失败 · \(error.localizedDescription)")
+            lastError = String(localized: "listBots 失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -187,7 +189,7 @@ final class BotStore {
             let result = try await connection.call("bots", "createBindCode", arg)
             guard let dict = result.jsonValue?.objectValue,
                   let code = dict["code"]?.stringValue else {
-                actionNotice = "绑定码生成失败 · 回执缺 code"
+                actionNotice = String(localized: "绑定码生成失败 · 回执缺 code")
                 return
             }
             let ttl = dict["ttlMs"]?.intValue ?? 30_000
@@ -196,7 +198,7 @@ final class BotStore {
             bindCode = BotBindCode(code: code, expiresAt: expiresAt, ttlMs: ttl)
             actionNotice = nil
         } catch {
-            actionNotice = String(localized: "绑定码生成失败 · \(error.localizedDescription)")
+            actionNotice = String(localized: "绑定码生成失败 · \(rpcFailureReason(error))")
         }
     }
 
@@ -261,7 +263,7 @@ final class BotStore {
         do {
             _ = try await connection.call("bots", "resetBotState", .string(contextKey))
             if !silent {
-                actionNotice = "已重置该工作区上下文"
+                actionNotice = String(localized: "已重置该工作区上下文")
             }
             await loadStates(connection: connection)
             return true
@@ -282,7 +284,7 @@ final class BotStore {
                          credentialValue: String? = nil,
                          mutations: (inout [String: JSONValue]) -> Void = { _ in }) async -> Bool {
         guard var rawDict = bot.raw?.objectValue else {
-            actionNotice = "缺少 Bot 原始配置，无法回写"
+            actionNotice = String(localized: "缺少 Bot 原始配置，无法回写")
             return false
         }
         if droppingBindingIdentity {
@@ -300,7 +302,7 @@ final class BotStore {
             _ = try await connection.call("bots", "saveBot", arg)
             return true
         } catch {
-            actionNotice = String(localized: "saveBot 失败 · \(error.localizedDescription)")
+            actionNotice = String(localized: "saveBot 失败 · \(rpcFailureReason(error))")
             return false
         }
     }
@@ -373,9 +375,9 @@ struct BotManagementView: View {
             if !isConnected {
                 EmptyStateView(
                     icon: "app.badge",
-                    title: "未连接桌面端",
-                    detail: "IM Bot 由桌面端托管，连接后此处同步通道列表与运行状态",
-                    cta: "连接桌面端", ctaAction: { session.requestConnectFlow(editTokenOnly: false) },
+                    title: String(localized: "未连接桌面端"),
+                    detail: String(localized: "IM Bot 由桌面端托管，连接后此处同步通道列表与运行状态"),
+                    cta: String(localized: "连接桌面端"), ctaAction: { session.requestConnectFlow(editTokenOnly: false) },
                     ctaIdentifier: "12-bot-act-connect")
             } else if store.bots.isEmpty && store.isLoading {
                 CenterLoadingView(text: "正在同步 IM Bot…")
@@ -383,16 +385,20 @@ struct BotManagementView: View {
             } else if store.bots.isEmpty {
                 EmptyStateView(
                     icon: "app.badge",
-                    title: store.lastError ?? "暂无 IM Bot",
+                    title: store.lastError ?? String(localized: "暂无 IM Bot"),
                     detail: store.lastError == nil
-                        ? "在桌面端 Bots 面板创建飞书 / Telegram / 微信通道后，此处同步"
-                        : "检查桌面端是否在线后下拉重试",
-                    cta: "重新加载", ctaAction: { Task { await reload() } },
+                        ? String(localized: "在桌面端 Bots 面板创建飞书 / Telegram / 微信通道后，此处同步")
+                        : String(localized: "检查桌面端是否在线后下拉重试"),
+                    cta: String(localized: "重新加载"), ctaAction: { Task { await reload() } },
                     ctaIdentifier: "12-bot-act-reload")
             } else {
                 list
             }
         }
+        // Group 不是布局容器——背景画在各子视图自身 bounds 上，空态/失败态只有中间一条
+        // 是纸色、上下露出系统白（2026-12-20 走查第 3 轮实拍；能力页 ZStack 铺底同根因）。
+        // 先撑满再铺底。
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(T.bg)
         .navigationTitle("IM Bot")
         .navigationBarTitleDisplayMode(.inline)
@@ -470,7 +476,7 @@ struct BotManagementView: View {
                         .foregroundColor(T.text)
                         .lineLimit(1)
                     if !bot.enabled {
-                        StatusPill(text: "已停用", kind: .tag, compact: true)
+                        StatusPill(text: String(localized: "已停用"), kind: .tag, compact: true)
                     }
                 }
                     Text(bot.isBound
@@ -634,7 +640,7 @@ struct BotDetailView: View {
                 }
                 Spacer()
                 StatusPill(
-                    text: bot.enabled ? "启用" : "停用",
+                    text: bot.enabled ? String(localized: "启用") : String(localized: "停用"),
                     kind: bot.enabled ? .done : .tag,
                     compact: true)
             }
@@ -775,7 +781,7 @@ struct BotDetailView: View {
                 Button {
                     Task { await store.createBindCode(connection: session.connection, botID: botID) }
                 } label: {
-                    Label(bot.isBound ? "重新生成绑定码" : "生成绑定码", systemImage: "qrcode")
+                    Label(bot.isBound ? String(localized: "重新生成绑定码") : String(localized: "生成绑定码"), systemImage: "qrcode")
                         .font(T.font(13, .semibold))
                         .foregroundColor(T.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -878,7 +884,7 @@ struct BotDetailView: View {
                             .font(T.font(13, .medium))
                             .foregroundColor(T.text)
                             .lineLimit(1)
-                        Text(state.activeTaskId.map { "进行中 · \($0)" } ?? (state.mode.map { "模式 \($0)" } ?? "空闲"))
+                        Text(state.activeTaskId.map { String(localized: "进行中 · \($0)") } ?? (state.mode.map { String(localized: "模式 \($0)") } ?? String(localized: "空闲")))
                             .font(T.mono(11))
                             .foregroundColor(T.text3)
                             .lineLimit(1)
@@ -935,7 +941,7 @@ struct BotDetailView: View {
                         .font(.system(size: 14))
                         .foregroundColor(outcome.ok ? T.accentText : T.red)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(outcome.ok ? "测试通过" : "测试失败")
+                        Text(outcome.ok ? String(localized: "测试通过") : String(localized: "测试失败"))
                             .font(T.font(13, .semibold))
                             .foregroundColor(outcome.ok ? T.accentText : T.red)
                         if !outcome.message.isEmpty {
@@ -964,7 +970,7 @@ struct BotDetailView: View {
             Button {
                 confirmKind = .removeSecret
             } label: {
-                Label(bot.hasCredential ? "移除密钥（回未配置凭据态）" : "移除密钥",
+                Label(bot.hasCredential ? String(localized: "移除密钥（回未配置凭据态）") : String(localized: "移除密钥"),
                       systemImage: "key.slash")
                     .font(T.font(13))
                     .foregroundColor(T.text)
@@ -1009,32 +1015,32 @@ struct BotDetailView: View {
 
     private static func confirmTitle(_ kind: ConfirmKind) -> String {
         switch kind {
-        case .unbind: return "解绑该 Bot？"
-        case .delete: return "删除该 Bot？"
-        case .removeSecret: return "移除访问密钥？"
-        case .resetState: return "清退该工作区上下文？"
+        case .unbind: return String(localized: "解绑该 Bot？")
+        case .delete: return String(localized: "删除该 Bot？")
+        case .removeSecret: return String(localized: "移除访问密钥？")
+        case .resetState: return String(localized: "清退该工作区上下文？")
         }
     }
 
     private static func confirmMessage(_ kind: ConfirmKind) -> String {
         switch kind {
         case .unbind:
-            return "仅清除绑定用户身份与 Bot 会话状态，不删除 Bot 配置；该用户需重新绑定后才能使用。"
+            return String(localized: "仅清除绑定用户身份与 Bot 会话状态，不删除 Bot 配置；该用户需重新绑定后才能使用。")
         case .delete:
-            return "从桌面端删除该 Bot 配置与凭据，listBots 不再返回；不可恢复，请确认。"
+            return String(localized: "从桌面端删除该 Bot 配置与凭据，listBots 不再返回；不可恢复，请确认。")
         case .removeSecret:
-            return "移除后 Bot 回到未配置凭据态，需重新填入 token 才能恢复连接。"
+            return String(localized: "移除后 Bot 回到未配置凭据态，需重新填入 token 才能恢复连接。")
         case .resetState:
-            return "清退后该工作区的 Bot 会话上下文被重置，正在进行的绑定会话将结束。"
+            return String(localized: "清退后该工作区的 Bot 会话上下文被重置，正在进行的绑定会话将结束。")
         }
     }
 
     private static func confirmActionTitle(_ kind: ConfirmKind) -> String {
         switch kind {
-        case .unbind: return "确认解绑"
-        case .delete: return "确认删除"
-        case .removeSecret: return "确认移除"
-        case .resetState: return "确认清退"
+        case .unbind: return String(localized: "确认解绑")
+        case .delete: return String(localized: "确认删除")
+        case .removeSecret: return String(localized: "确认移除")
+        case .resetState: return String(localized: "确认清退")
         }
     }
 

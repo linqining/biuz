@@ -561,7 +561,7 @@ struct FilePreviewView: View {
             try body.write(to: url, atomically: true, encoding: .utf8)
             shareURL = url
         } catch {
-            shareNotice = String(localized: "分享失败 · \(error.localizedDescription)")
+            shareNotice = String(localized: "分享失败 · \(rpcFailureReason(error))")
         }
     }
 

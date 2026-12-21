@@ -351,8 +351,12 @@ fun ScanScreen(
             }
 
             else -> {
-                // MARK: 取景框（iOS ScanView 同构：216dp 框 + BiuZAccent 四角括号 + 居中标题）
-                val accentColor = BiuZAccent
+                // MARK: 取景框（iOS ScanView 同构：216dp 框 + 四角括号 + 居中标题）
+                // 括号色跟随本页常驻的「黑底白字」chrome（2026-12-20 走查 D29-A）：预览页无相机
+                // 时是纯黑底、暗光场景 likewise，浅色主题下 BiuZAccent=墨色 #17181A 在黑底上
+                // 对比度≈1.1:1 等于不可见（小屏模拟器实拍四角只剩轮廓）；本页标题/提示本就
+                // 硬编码 Color.White，括号同源不随主题翻转。
+                val accentColor = Color.White
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.align(Alignment.Center),
@@ -397,13 +401,17 @@ fun ScanScreen(
                     }
                     Spacer(Modifier.height(BiuZSpacing.md))
                     Text(
-                        text = "对准桌面端出示的连接二维码",
+                        text = stringResource(R.string.scan_viewfinder_title),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = BiuZSpacing.lg),
                     )
                     Spacer(Modifier.height(BiuZSpacing.xs))
+                    // D28-A（2026-12-20 走查，小屏 360dp + 英文）：提示行无横向内边距，
+                    // 「Scan the QR code on your computer, or tap Photos to pick a screenshot」
+                    // 一行 ≈348dp 两端只剩 6dp——补内边距折成居中两行（与下方内联红字同边距）
                     Text(
                         text = stringResource(
                             if (developerMode) R.string.scan_viewfinder_hint
@@ -413,6 +421,7 @@ fun ScanScreen(
                         fontFamily = if (developerMode) FontFamily.Monospace else FontFamily.Default,
                         color = Color.White.copy(alpha = BiuZAlpha.dense),
                         textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = BiuZSpacing.lg),
                     )
                     inlineError?.let { error ->
                         Spacer(Modifier.height(BiuZSpacing.sm))
@@ -449,7 +458,7 @@ fun ScanScreen(
                 )
             }
             Text(
-                text = "扫描连接二维码",
+                text = stringResource(R.string.scan_title),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,

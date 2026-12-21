@@ -175,7 +175,7 @@ final class NavigationAndBotsE2ETests: XCTestCase {
         // 设置域：逐行进入 → 断言导航返回钮在场 → 返回（再进干净由循环天然验证）
         let settingsScreens = ["12-row-pairing", "12-row-bot", "12-row-usage",
                                "12-row-automation", "12-row-language", "12-row-appearance",
-                               "12-row-model", "12-row-notify", "12-row-diagnostics",
+                               "12-row-notify", "12-row-diagnostics",
                                "12-row-memory", "12-row-skills", "12-row-mcp",
                                "12-row-plugins", "12-row-workflows", "12-row-offpeak",
                                "12-row-feedback"]

@@ -21,6 +21,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import cn.biuz.android.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,6 +57,10 @@ fun AutoArchiveSettingsScreen(
     val store = surface.conversation
     val scope = rememberCoroutineScope()
     val connected = mode is AppSession.Mode.Connected
+    // 失败文案在组合期解析（load/write 是非组合作用域的挂起函数）
+    val needConnectionText = stringResource(R.string.settings_need_connection)
+    val loadFailedText = stringResource(R.string.settings_load_failed)
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     var loading by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf<AutoArchiveSettings?>(null) }
@@ -66,7 +72,7 @@ fun AutoArchiveSettingsScreen(
         errorText = null
         settings = runCatching { store.autoArchiveSettings() }.getOrNull()
         if (settings == null) {
-            errorText = if (connected) "设置读取失败（连接中断或桌面端不支持）" else "连接桌面端后可读写"
+            errorText = if (connected) loadFailedText else needConnectionText
         }
         loading = false
     }
@@ -81,7 +87,7 @@ fun AutoArchiveSettingsScreen(
             val failure = store.setAutoArchiveSetting(enabled = enabled, olderThanDays = days)
             busy = false
             if (failure != null) {
-                errorText = "写入失败：$failure"
+                errorText = context.getString(R.string.settings_write_failed_fmt, failure)
             } else {
                 settings = settings?.copy(
                     enabled = enabled ?: settings?.enabled ?: false,
@@ -91,7 +97,7 @@ fun AutoArchiveSettingsScreen(
         }
     }
 
-    SettingsPageScaffold(title = "自动归档", onBack = onBack) {
+    SettingsPageScaffold(title = stringResource(R.string.autoarchive_title), onBack = onBack) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -102,7 +108,7 @@ fun AutoArchiveSettingsScreen(
             Spacer(Modifier.height(BiuZSpacing.sm))
             when {
                 loading && settings == null -> Text(
-                    text = "读取中…",
+                    text = stringResource(R.string.settings_loading),
                     fontSize = 13.sp,
                     color = BiuZText3,
                     modifier = Modifier
@@ -112,7 +118,7 @@ fun AutoArchiveSettingsScreen(
 
                 settings == null -> Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                     Text(
-                        text = errorText ?: "设置读取失败",
+                        text = errorText ?: stringResource(R.string.settings_load_failed_short),
                         fontSize = 13.sp,
                         color = BiuZRed,
                         modifier = Modifier
@@ -120,7 +126,7 @@ fun AutoArchiveSettingsScreen(
                             .testTag("12-auto-archive-failed"),
                     )
                     Text(
-                        text = "重试",
+                        text = stringResource(R.string.state_action_retry),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -133,10 +139,10 @@ fun AutoArchiveSettingsScreen(
 
                 else -> {
                     val current = settings
-                    SettingsGroup(title = "自动归档") {
+                    SettingsGroup(title = stringResource(R.string.settings_row_auto_archive)) {
                         SettingsToggleRow(
-                            title = "自动归档旧任务",
-                            subtitle = "超过保留时长的旧任务自动移入归档",
+                            title = stringResource(R.string.autoarchive_switch_title),
+                            subtitle = stringResource(R.string.autoarchive_switch_sub),
                             isOn = current?.enabled == true,
                             onToggle = { newValue -> write(enabled = newValue, days = null) },
                             testTagId = "12-auto-archive-switch",
@@ -146,7 +152,7 @@ fun AutoArchiveSettingsScreen(
                         // 允许用户先选好天数再开启自动归档，防止刚开启即按默认天数误归档旧任务。
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
-                            text = "归档保留时长",
+                            text = stringResource(R.string.autoarchive_retention),
                             style = MaterialTheme.typography.labelMedium,
                             color = BiuZText3,
                             modifier = Modifier.padding(
@@ -158,7 +164,7 @@ fun AutoArchiveSettingsScreen(
                         listOf(3, 7, 14, 30).forEachIndexed { index, days ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingsCheckRow(
-                                title = "$days 天",
+                                title = stringResource(R.string.autoarchive_days_fmt, days),
                                 selected = current?.olderThanDays == days,
                                 testTagId = "12-auto-archive-day-$days",
                                 onClick = { write(enabled = null, days = days) },
@@ -169,7 +175,7 @@ fun AutoArchiveSettingsScreen(
                         Text(text = it, fontSize = 12.sp, color = BiuZRed)
                     }
                     Text(
-                        text = "该设置写入桌面端，桌面侧同步生效。",
+                        text = stringResource(R.string.autoarchive_footer),
                         fontSize = 11.sp,
                         color = BiuZText3,
                     )

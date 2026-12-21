@@ -274,7 +274,7 @@ struct ProjectPickerSheet: View {
                 SearchField(text: $query, placeholder: String(localized: "搜索项目或路径…"), identifier: "03-picker-search")
                 noneRow
                 if !recents.isEmpty {
-                    sectionTitle("最近使用")
+                    sectionTitle(String(localized: "最近使用"))
                     ForEach(Array(recents.enumerated()), id: \.element.id) { index, option in
                         projectRow(option, index: index, identifierPrefix: "03-picker-recent")
                     }
@@ -284,7 +284,7 @@ struct ProjectPickerSheet: View {
                         withAnimation(.easeOut(duration: 0.2)) { allExpanded.toggle() }
                     } label: {
                         HStack(spacing: T.sp2) {
-                            sectionTitle("全部项目")
+                            sectionTitle(String(localized: "全部项目"))
                             Spacer()
                             Image(systemName: allExpanded ? "chevron.down" : "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))
@@ -397,12 +397,12 @@ struct ProjectPickerSheet: View {
                 .frame(width: 56, height: 56)
                 .background(T.bgInput)
                 .clipShape(Circle())
-            Text(query.isEmpty ? "暂无可用项目" : "没有匹配的项目")
+            Text(query.isEmpty ? String(localized: "暂无可用项目") : String(localized: "没有匹配的项目"))
                 .font(T.font(14, .bold))
                 .foregroundColor(T.text)
             Text(query.isEmpty
-                 ? "连接桌面端后同步 workspaces，或检查桌面端 --workspace 后重试"
-                 : "换个关键词试试（匹配项目名或路径）")
+                 ? String(localized: "连接桌面端后同步 workspaces，或检查桌面端 --workspace 后重试")
+                 : String(localized: "换个关键词试试（匹配项目名或路径）"))
                 .font(T.font(12))
                 .foregroundColor(T.text3)
                 .multilineTextAlignment(.center)
@@ -420,7 +420,7 @@ struct ProjectPickerSheet: View {
     static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = Locale.current   // 跟随 App 生效语言，不写死 zh_CN
         return formatter
     }()
 }

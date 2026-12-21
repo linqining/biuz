@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +49,7 @@ import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.components.BiuzEmptyState
 import cn.biuz.android.app.ui.components.BiuzLoadingState
 import cn.biuz.android.app.ui.theme.BiuZAccent
+import cn.biuz.android.app.ui.theme.BiuZOnAccent
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
 import cn.biuz.android.app.ui.theme.BiuZBgInput
@@ -144,13 +148,38 @@ fun AutomationsScreen(
             )
 
             records.isEmpty() -> BiuzEmptyState(
-                title = failure ?: stringResource(R.string.automation_none),
+                // A-D10（2026-12-20 Android 小屏走查）：失败变体对齐 iOS AutomationsView
+                // ——标题带本地化前缀「自动化列表获取失败 · <原因>」（此前裸 e.message
+                // 当标题上屏），并给「重新加载」CTA（iOS 14-act-reload 同锚点；此前
+                // 只有「…后重试」提示却没有任何重试入口——注释里的「错误变体带重试」
+                // 并未落地，§5-12 读面失败必须可行动）
+                title = failure?.let { stringResource(R.string.automation_load_failed_fmt, it) }
+                    ?: stringResource(R.string.automation_none),
                 hint = if (failure == null) {
                     stringResource(R.string.automation_none_hint)
                 } else {
                     stringResource(R.string.automation_error_hint)
                 },
                 modifier = Modifier.testTag("14-empty"),
+                action = if (failure != null) {
+                    {
+                        Button(
+                            onClick = { scope.launch { reload() } },
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("14-act-reload"),
+                            shape = BiuZRadius.medium,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BiuZAccent,
+                                contentColor = BiuZOnAccent,
+                            ),
+                        ) {
+                            Text(stringResource(R.string.usage_act_reload))
+                        }
+                    }
+                } else {
+                    null
+                },
             )
 
             else -> LazyColumn(
@@ -163,7 +192,7 @@ fun AutomationsScreen(
             ) {
                 item {
                     Text(
-                        text = stringResource(R.string.automation_summary, records.size),
+                        text = pluralStringResource(R.plurals.automation_summary_pl, records.size, records.size),
                         fontSize = 11.sp,
                         color = BiuZText3,
                         modifier = Modifier.padding(horizontal = BiuZSpacing.xxs).testTag("14-summary"),
@@ -290,7 +319,7 @@ private fun RunsCardView(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = stringResource(R.string.automation_runs_count, record.runCount),
+                text = pluralStringResource(R.plurals.automation_runs_count_pl, record.runCount, record.runCount),
                 fontSize = 11.sp,
                 color = BiuZText3,
             )

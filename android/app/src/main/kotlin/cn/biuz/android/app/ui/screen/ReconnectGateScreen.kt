@@ -89,6 +89,10 @@ fun ReconnectGateScreen(
         else -> null
     }
     val connecting = mode is AppSession.Mode.Connecting
+    // F-1：掉线自动重连进度（iOS 门页「连接已断开 · 正在重连… n/6」同构）与耗尽后的末次原因
+    val autoReconnecting by session.isAutoReconnecting.collectAsStateWithLifecycle()
+    val autoReconnectAttempt by session.autoReconnectAttempt.collectAsStateWithLifecycle()
+    val lastAutoReconnectError by session.lastAutoReconnectError.collectAsStateWithLifecycle()
     val error = (mode as? AppSession.Mode.ConnectFailed)?.error
     val primaryAction = resolveGatePrimaryAction(server, error)
     // P-03 / P-04：按云中继 vs 局域网 401 精确给出人话引导，消除局域网 401 误导跳登录死循环
@@ -97,8 +101,12 @@ fun ReconnectGateScreen(
         mode is AppSession.Mode.ConnectFailed -> when (primaryAction) {
             GatePrimaryAction.RESCAN_PAIR -> stringResource(R.string.gate_lan_401_detail)
             GatePrimaryAction.LOGIN_ZAI -> stringResource(R.string.connect_fail_s_auth_body)
-            GatePrimaryAction.RECONNECT -> (mode.error as? cn.biuz.android.connection.ConnectError)?.friendlyLine.orEmpty()
+            GatePrimaryAction.RECONNECT -> (mode.error as? cn.biuz.android.connection.ConnectError)
+                    ?.let { stringResource(it.friendlyLineRes()) }.orEmpty()
         }
+        mode is AppSession.Mode.Disconnected && lastAutoReconnectError != null -> lastAutoReconnectError?.let {
+            stringResource(R.string.gate_auto_reconnect_failed_fmt, stringResource(it.friendlyLineRes()))
+        }.orEmpty()
         mode is AppSession.Mode.Disconnected -> stringResource(R.string.gate_drop_generic)
         else -> ""
     }
@@ -136,11 +144,22 @@ fun ReconnectGateScreen(
         }
     }
     val title = when {
+        connecting && autoReconnecting -> stringResource(R.string.gate_auto_reconnecting)
         connecting -> stringResource(R.string.gate_connecting)
         mode is AppSession.Mode.ConnectFailed -> stringResource(R.string.gate_failed)
         else -> stringResource(R.string.gate_disconnected)
     }
-    val detail = server?.displayName?.takeIf { it.isNotBlank() } ?: ""
+    val serverName = server?.displayTitle()?.takeIf { it.isNotBlank() } ?: ""
+    val detail = when {
+        // F-1：自动重连进度「n/6 · 电脑名」（iOS detail "\(attempt)/\(max) · \(name)" 同构）
+        connecting && autoReconnecting -> stringResource(
+            R.string.gate_auto_reconnecting_progress_fmt,
+            autoReconnectAttempt,
+            session.autoReconnectMax,
+            serverName,
+        )
+        else -> serverName
+    }
 
     Column(
         modifier = modifier

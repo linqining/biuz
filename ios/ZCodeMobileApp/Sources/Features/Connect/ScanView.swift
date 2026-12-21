@@ -176,11 +176,15 @@ struct ScanView: View {
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.text)
                 Text(settings.effectiveDeveloperMode
-                     ? "识别 http(s)://<host>:<port>/?token=…"
+                     ? String(localized: "识别 http(s)://<host>:<port>/?token=…")
                      : String(localized: "也可点击右上角「相册」选择二维码截图"))
                     .font(T.mono(11))
                     .foregroundColor(T.text3)
+                    .multilineTextAlignment(.center)
             }
+            // D28（2026-12-20 走查，小屏 375pt + 英文）：提示行无横向内边距，等宽字一行
+            // 56 字符 ≈ 371pt 贴满屏宽、两端零留白（「screenshot」紧贴屏幕右缘）
+            .padding(.horizontal, T.sp4)
             Spacer()
             Spacer()
         }
@@ -304,8 +308,8 @@ struct ScanView: View {
             // 或码是配对码但形态不被识别（历史 bug：带 t 无 hash 被判无效）。
             // 不暴露凭据，只提示去桌面「远程控制」页重新出示。
             inlineError = text.lowercased().contains("/remote/")
-                ? "配对码形态无法识别，请在电脑端「远程控制」重新生成二维码后重试"
-                : "未识别到有效连接链接，请对准桌面端「远程控制」二维码后重试"
+                ? String(localized: "配对码形态无法识别，请在电脑端「远程控制」重新生成二维码后重试")
+                : String(localized: "未识别到有效连接链接，请对准桌面端「远程控制」二维码后重试")
             return
         }
         recordScanDiag(text, parsed: parsed)
@@ -383,7 +387,11 @@ private struct ScanFrame: View {
                 .fill(T.accent)
                 .frame(width: 3, height: length)
         }
-        .frame(width: side, height: side)
+        // D29（2026-12-20 走查）：外层定宽高框必须把对齐一并带上——ZStack(alignment:)
+        // 只决定两个短边在「30×30 的 ZStack 自身 bounds」内怎么摆，外框 .frame 默认居中，
+        // 四个角全被摆到 216 框正中叠成一个 30pt 小方块（历轮截图三配置一致实拍，
+        // 此前被当成取景框本体漏审）。带上对齐后四角各归其位。
+        .frame(width: side, height: side, alignment: Alignment(horizontal: hAlign, vertical: vAlign))
     }
 }
 

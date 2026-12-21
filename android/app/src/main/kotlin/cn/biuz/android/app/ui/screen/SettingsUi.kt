@@ -199,7 +199,7 @@ internal fun SettingsNavRow(
                     text = subtitle,
                     fontSize = 12.sp,
                     color = BiuZText3,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
@@ -236,6 +236,9 @@ internal fun SettingsToggleRow(
     testTagId: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /// 行首图标（与 SettingsNavRow 同位同义）。2026-12-20 模拟器走查：开关行此前无
+    /// 图标槽，标题贴卡片左缘、与同卡其它行错位一行（iOS 同位置三行都有图标）。
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -245,6 +248,15 @@ internal fun SettingsToggleRow(
             .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs)
             .testTag(testTagId),
     ) {
+        if (icon != null) {
+            androidx.compose.material3.Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = BiuZAccent,
+                modifier = Modifier.width(28.dp),
+            )
+            Spacer(Modifier.size(BiuZSpacing.sm))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -256,7 +268,7 @@ internal fun SettingsToggleRow(
                     text = subtitle,
                     style = MaterialTheme.typography.labelMedium,
                     color = BiuZText3,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }

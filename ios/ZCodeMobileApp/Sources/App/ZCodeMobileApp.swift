@@ -14,8 +14,10 @@ struct ZCodeMobileApp: App {
     @State private var sharePreviewCode: String?
 
     init() {
+        LaunchProbe.mark("app.init.start")
         let settingsStore = UserDefaultsSettingsStore()
         _appSettings = State(initialValue: AppSettingsModel(store: settingsStore))
+        LaunchProbe.mark("app.init.end")
     }
 
     /// 前后台相位（前台恢复探活的触发源；此前全仓无任何生命周期处理）
@@ -100,6 +102,8 @@ struct ZCodeMobileApp: App {
 
     /// 冷启动装配（未配置 → 连接引导页为根；E2E 演示开关下保持旧演示四 Tab）
     private func bootstrapIfNeeded() async {
+        // 首帧已提交的近似时点（.task 在视图出现后才启动）
+        LaunchProbe.mark("firstFrame(.task)")
         await NotificationService.shared.syncEnabled(appSettings.value.notificationsEnabled)
         await installNotificationRoute()
         #if DEBUG

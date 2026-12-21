@@ -2,15 +2,20 @@ package cn.biuz.android.app.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -19,31 +24,49 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.heightIn
 import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.theme.BiuZAlpha
+import cn.biuz.android.app.ui.common.horizontalEdgeFade
 import cn.biuz.android.app.ui.theme.BiuZBgElevated
 import cn.biuz.android.app.ui.theme.BiuZBgInput
 import cn.biuz.android.app.ui.theme.BiuZBlue
@@ -188,7 +211,14 @@ fun BiuzSearchField(
     }
 }
 
-/** 分段选择器（iOS ZSegmentedPicker 对位：BiuZBgInput 滑槽 + BiuZBgElevated 滑块）。 */
+/**
+ * 分段选择器（iOS ZSegmentedPicker 对位：BiuZBgInput 滑槽 + BiuZBgElevated 滑块）。
+ *
+ * 标签装得下时等宽分槽（原样不变）；等宽放不下时各槽按标签固有宽度 + 平分余量排布；余量为负
+ * （标签总宽已超出行宽）才退为整行横滑（两端渐隐提示）——三档都不截断、不缩字。
+ * A-D15（2026-12-20 小屏英文走查）：四段等宽时每槽标签区只有 61–68dp（≤390dp 宽的手机），
+ * 「This session」需 ~74dp，被截成「This ses…」。
+ */
 @Composable
 fun <T> BiuzSegmentedPicker(
     options: List<Pair<T, String>>,
@@ -198,36 +228,80 @@ fun <T> BiuzSegmentedPicker(
     tagPrefix: String? = null,
     tagForOption: ((Int, T) -> String)? = null,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(BiuZRadius.medium)
-            .background(BiuZBgInput)
-            .padding(BiuZSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
-    ) {
-        options.forEachIndexed { idx, (value, label) ->
-            val isSelected = value == selected
-            val itemTag = tagForOption?.invoke(idx, value) ?: tagPrefix?.let { "$it-$idx" }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 40.dp)
-                    .clip(BiuZRadius.small)
-                    .background(if (isSelected) BiuZBgElevated else Color.Transparent)
-                    .clickable { onSelect(value) }
-                    .padding(horizontal = BiuZSpacing.sm, vertical = BiuZSpacing.xs)
-                    .let { if (itemTag != null) it.testTag(itemTag) else it },
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 13.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) BiuZText else BiuZText2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val textMeasurer = rememberTextMeasurer()
+        // 用选中态字重（SemiBold 更宽）量全部标签：切换选中不改变槽宽
+        val measureStyle = remember { TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+        val labelWidths = remember(options, textMeasurer, measureStyle, density) {
+            options.map { (_, label) ->
+                with(density) {
+                    textMeasurer.measure(AnnotatedString(label), style = measureStyle).size.width.toDp()
+                }
+            }
+        }
+        val trackPadding = BiuZSpacing.xs
+        val itemPadding = BiuZSpacing.sm
+        val gap = BiuZSpacing.xs
+        val count = options.size
+        // 滑槽内容宽 → 槽位总宽（扣槽间距）；除数下限 1 防 0 选项除零
+        val slots = maxWidth - trackPadding * 2 - gap * (count - 1).coerceAtLeast(0)
+        val divisor = count.coerceAtLeast(1)
+        // 非等宽两档：文字两侧只留 xxs（间距已算进槽宽）
+        val inset = BiuZSpacing.xxs * 2
+        val widest = labelWidths.maxOrNull() ?: 0.dp
+        // ① 等宽（原样）：最宽标签在等分槽里连同 sm 内边距装得下
+        val equalWidth = slots / divisor - itemPadding * 2 >= widest
+        // ② 固有宽 + 平分余量；余量 < 0 → ③ 整行横滑
+        val share = (slots - inset * count - labelWidths.fold(0.dp) { acc, w -> acc + w }) / divisor
+        val scrollable = !equalWidth && share < 0.dp
+        val extra = if (scrollable) itemPadding * 2 - inset else share + inset
+        val scroll = rememberScrollState()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(BiuZRadius.medium)
+                .background(BiuZBgInput)
+                .padding(trackPadding)
+                .then(
+                    if (scrollable) {
+                        Modifier
+                            .horizontalEdgeFade(scroll, BiuZBgInput)
+                            .horizontalScroll(scroll)
+                    } else {
+                        Modifier
+                    },
+                ),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            options.forEachIndexed { idx, (value, label) ->
+                val isSelected = value == selected
+                val itemTag = tagForOption?.invoke(idx, value) ?: tagPrefix?.let { "$it-$idx" }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .then(
+                            if (equalWidth) Modifier.weight(1f) else Modifier.width(labelWidths[idx] + extra),
+                        )
+                        .heightIn(min = 40.dp)
+                        .clip(BiuZRadius.small)
+                        .background(if (isSelected) BiuZBgElevated else Color.Transparent)
+                        .clickable { onSelect(value) }
+                        .padding(
+                            horizontal = if (equalWidth) itemPadding else BiuZSpacing.xxs,
+                            vertical = BiuZSpacing.xs,
+                        )
+                        .let { if (itemTag != null) it.testTag(itemTag) else it },
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isSelected) BiuZText else BiuZText2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -345,3 +419,68 @@ fun SealBrandMark(modifier: Modifier = Modifier, size: Dp = 84.dp, tilted: Boole
             .let { if (tilted) it.rotate(-2.5f) else it },
     )
 }
+
+/**
+ * 下拉刷新容器（M3 [PullToRefreshBox] 薄封装，2026-12-20 Android 小屏走查 A-D11）：内容随
+ * 拉动量 / 刷新态下移 `distanceFraction × positionalThreshold`，刷新指示器落在让出的
+ * 间隙里。
+ *
+ * M3 默认**不**偏移内容——指示器在 isRefreshing 为真的整段时间里直接压在列表首行上
+ * （实拍：置顶行标题被转圈盖住；iOS `.refreshable` 的原生行为是内容下移）。下移量在
+ * layout 里读 state（随动画逐帧重排），并同步收缩可用高度——内容不会越出容器底边
+ * 压到底栏上。
+ *
+ * **A-D12 指示器卡死根修**：M3 节点只在修饰符元素更新（重组看到 isRefreshing 变化）
+ * 时才动画收起。业务刷新若在同一帧内 true→false（`conversations()` 读本地投影
+ * 本就是毫秒级——连接越好越必现），重组看到的是「没变」，节点停在阈值位永不收起
+ * （2026-12-20 小屏模拟器实拍：指示器 100s+ 不消失，待批页同）。封装在松手回调里
+ * 自己把指示器态置真（保证节点至少见到一次 true），待业务态回落后再延一帧交还——
+ * 两态都走节点自己的 animateToHidden。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BiuzPullRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    var released by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(released, isRefreshing) {
+        if (released && !isRefreshing) {
+            withFrameNanos { } // 让 M3 节点先见到 true 再收
+            released = false
+        }
+    }
+    PullToRefreshBox(
+        isRefreshing = released || isRefreshing,
+        onRefresh = {
+            released = true
+            onRefresh()
+        },
+        modifier = modifier,
+        state = state,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    // material3 1.3.2：阈值不在 PullToRefreshState 上，取 Defaults 同值（指示器停驻位）
+                    val shift = (state.distanceFraction * PullToRefreshDefaults.PositionalThreshold.toPx()).roundToInt()
+                    val bounded = constraints.hasBoundedHeight
+                    val placeable = measurable.measure(
+                        constraints.copy(
+                            minHeight = if (bounded) (constraints.minHeight - shift).coerceAtLeast(0) else 0,
+                            maxHeight = if (bounded) (constraints.maxHeight - shift).coerceAtLeast(0) else Constraints.Infinity,
+                        ),
+                    )
+                    layout(constraints.maxWidth, if (bounded) constraints.maxHeight else placeable.height) {
+                        placeable.place(0, shift)
+                    }
+                },
+            content = content,
+        )
+    }
+}
+

@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- en 镜像表（zh 源 = values/strings_walk_chat.xml）。双语对账纪律：每个键两表同形，
+     改键必须双表同批；键名/占位符类型完全一致（%1$s/%1$d/%%），禁漂移。
+     译法口径：iOS Localizable.xcstrings 已有英文的同词沿用 iOS（Run again / Stopped: %@ /
+     Auto-send paused / Compact context 等）；无对应的自拟（Brush / Eraser / Redo 等）。 -->
+<resources>
+    <!-- 会话面板胶囊徽标（SessionPanels panelBadgeText） -->
+    <string name="wf_badge_paused">Paused</string>
+    <string name="wf_badge_live_fmt">%1$d live / %2$d</string>
+    <string name="wf_badge_running_n">%1$d running</string>
+
+    <!-- 状态五态词表（run/plan/tool 共用闭集；unknown 回退由调用方处理） -->
+    <string name="status_running">Running</string>
+    <string name="status_completed">Completed</string>
+    <string name="status_failed">Failed</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_pending">Pending</string>
+
+    <!-- 工作流 run 详情（血缘 / 冷却 / 终态 / 保存与再次运行） -->
+    <string name="wf_lineage_amends">Resumed from</string>
+    <string name="wf_lineage_superseded">Superseded by</string>
+    <string name="wf_cooldown_active">Concurrency cooldown</string>
+    <string name="wf_stop_reason_fmt">Stopped: %1$s</string>
+    <string name="wf_stop_user">Stopped manually</string>
+    <string name="wf_stop_model">Stopped by model</string>
+    <string name="wf_stop_provider">Provider interrupted</string>
+    <string name="wf_stop_interrupted">Interrupted</string>
+    <string name="wf_stop_superseded">Superseded by a newer run</string>
+    <string name="wf_saved">Saved</string>
+    <string name="wf_saved_overwritten">Saved (overwritten)</string>
+    <string name="wf_rerun_launched">Rerun started</string>
+    <string name="wf_run_again">Run again</string>
+    <string name="wf_save_as_workflow">Save as workflow</string>
+    <string name="wf_overwrite_title">Workflow name already exists</string>
+    <string name="wf_overwrite_message">Overwrite the existing definition in the target scope?</string>
+    <string name="wf_overwrite_save">Overwrite</string>
+
+    <!-- 工作流完成卡产物（种类词六态闭集 + 条目计数） -->
+    <string name="artifact_kind_document">Document</string>
+    <string name="artifact_kind_chart">Chart</string>
+    <string name="artifact_kind_table">Table</string>
+    <string name="artifact_kind_metrics">Metrics</string>
+    <string name="artifact_kind_board">Board</string>
+    <string name="artifact_kind_file">Files</string>
+    <string name="wf_artifact_items_fmt">%1$d items</string>
+    <plurals name="wf_artifact_items_fmt_pl">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+
+    <!-- G27 后台 bash 输出 sheet -->
+    <string name="works_output_read_failed">Failed to read output (connection lost or desktop unsupported)</string>
+    <string name="works_output_unsupported">This desktop does not support viewing background output</string>
+    <string name="works_output_unavailable">(Task output unavailable)</string>
+    <string name="works_output_empty">(no output yet)</string>
+    <string name="works_output_truncated">Output truncated; showing the tail</string>
+
+    <!-- 时长档位（works 行 / 完成卡；en 口径与 iOS %lld min / %lldh %lldm 同源） -->
+    <string name="wf_duration_s">%1$ds</string>
+    <string name="wf_duration_m">%1$d min</string>
+    <string name="wf_duration_min">%1$d min</string>
+    <string name="wf_duration_hm">%1$dh %2$dm</string>
+    <string name="wf_duration_hm_full">%1$dh %2$dm</string>
+
+    <!-- 会话页顶栏 / 横幅 -->
+    <string name="chat_mcp_pending_one">1 server awaiting trust review</string>
+    <string name="chat_mcp_pending_n">%1$d servers awaiting trust review</string>
+    <plurals name="chat_mcp_pending_n_pl">
+        <item quantity="one">%1$d server awaiting trust review</item>
+        <item quantity="other">%1$d servers awaiting trust review</item>
+    </plurals>
+    <string name="chat_scroll_bottom_cd">Scroll to bottom</string>
+    <string name="chat_compacting">Compacting…</string>
+    <string name="chat_todos_empty">No todo items</string>
+
+    <!-- 压缩上下文确认弹窗 -->
+    <string name="chat_compact_confirm_title">Compact context?</string>
+    <string name="chat_compact_confirm_message">Asks the desktop to compress history into a summary to free context. Compaction can take tens of seconds.</string>
+    <string name="chat_compact_confirm_action">Compact</string>
+
+    <!-- 暂停队列拦下发确认弹窗 -->
+    <string name="chat_queue_blocked_title">Send blocked by the paused queue</string>
+    <string name="chat_queue_blocked_message">The queue is paused. Confirm how to handle the queued messages before sending.</string>
+    <string name="chat_queue_clear_send">Clear queue and send</string>
+    <string name="chat_queue_keep_send">Keep queue and send</string>
+
+    <!-- 选中文本 → 新会话询问 sheet -->
+    <string name="chat_fork_ask_title">Ask in a new chat</string>
+    <string name="chat_fork_question_hint">Question to ask</string>
+    <string name="chat_ask_action">Ask</string>
+    <string name="chat_fork_create_failed">Couldn\'t create the derived chat (desktop version or connection state)</string>
+
+    <!-- G16 剪贴板粘贴 toast -->
+    <string name="chat_paste_read_fail">Failed to read the clipboard image</string>
+    <string name="chat_paste_empty">No image or file in the clipboard</string>
+
+    <!-- 会话投影错误横幅（developer mode 关闭时的人话文案） -->
+    <string name="chat_err_conn_interrupted">Connection to desktop was interrupted. Please check the connection and try again.</string>
+    <string name="chat_err_desktop_fault">Desktop encountered an error. Please try again later.</string>
+    <string name="chat_err_desktop_folder">Desktop folder</string>
+
+    <!-- 回合工时段位（秒表/完成工时；en 口径与 iOS %lldh %lldm %llds 同源） -->
+    <string name="dur_d">%1$dd</string>
+    <string name="dur_h">%1$dh</string>
+    <string name="dur_m">%1$dm</string>
+    <string name="dur_s">%1$ds</string>
+
+    <!-- 排队条（暂停原因 / 继续发送 / /compact 展示词 / 他端编辑锁） -->
+    <string name="queue_paused_reason">Auto-send paused</string>
+    <string name="queue_paused_error">Auto-send paused (execution error)</string>
+    <string name="queue_resume_send">Resume queue</string>
+    <string name="queue_compact_label">Compact context</string>
+    <string name="composer_editing_elsewhere">Editing on another device</string>
+    <string name="composer_release_lock">Release</string>
+
+    <!-- 执行输出轨迹（思考/工具/回复三类行标签 + 工具状态终词） -->
+    <string name="tool_label_thinking">Thinking</string>
+    <string name="tool_label_tool">Tool</string>
+    <string name="tool_label_reply">Reply</string>
+    <string name="tool_status_done">Done</string>
+
+    <!-- @ 提及面板（文件 scope 文案；插件 scope 复用主表 mention_scope_*） -->
+    <string name="mention_reference_file">Reference File</string>
+    <string name="mention_search_files_hint">Search file name or path</string>
+    <string name="mention_no_match">No matching files</string>
+    <string name="mention_no_match_hint">Try different keywords (matches file name or path)</string>
+
+    <!-- 白板工具行（contentDescription；关闭/撤销复用主表 action_*） -->
+    <string name="whiteboard_brush_cd">Brush</string>
+    <string name="whiteboard_eraser_cd">Eraser</string>
+    <string name="action_redo">Redo</string>
+
+    <!-- 附件全屏（复制态复用主表 chat_msg_copied/chat_error_copy；关闭复用 action_close） -->
+    <string name="attach_saved_photos">Saved to Photos</string>
+    <string name="attach_save_fail">Save failed</string>
+    <string name="attach_save_photos">Save to Photos</string>
+
+    <!-- 待批收件箱（拒因兜底词；failureText 在场时原样透传不覆盖） -->
+    <string name="approval_desktop_rejected">Desktop rejected</string>
+    <string name="task_output_tokens_in">Input %1$s</string>
+    <string name="task_output_tokens_out">Output %1$s</string>
+    <string name="task_output_tokens_total">Total %1$s</string>
+</resources>

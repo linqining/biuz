@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import cn.biuz.android.app.BuildConfig
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.components.BoundaryFootnote
 import cn.biuz.android.app.ui.components.SealBrandMark
 import cn.biuz.android.app.ui.theme.BiuZFont
 import cn.biuz.android.app.ui.theme.BiuZSpacing
@@ -97,13 +98,8 @@ fun AboutScreen(
                     .testTag("13-foot-data-source"),
             )
             Spacer(Modifier.height(BiuZSpacing.xs))
-            Text(
-                text = stringResource(R.string.app_foot_boundary),
-                style = MaterialTheme.typography.labelSmall,
-                color = BiuZText3,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // A-D18：三条短句逐行排布（单段排版 360dp 中文末行孤字「读」）
+            BoundaryFootnote()
             Spacer(Modifier.height(BiuZSpacing.xl))
         }
     }

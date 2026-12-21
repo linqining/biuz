@@ -137,21 +137,11 @@ struct PermissionOptionMatrix: Equatable {
 }
 
 // MARK: - 连接态审批卡（pendingInteractions.permission 投影：命令/路径/影响结构化排版）
-
-/// 交互卡限高包装：内容自适应、超限内部滚动（键盘在场时底部栈不再被顶到
-/// 键盘底下；构造背景见 safeAreaInset ForEach 注释）。提问卡题目较多，给更高上限。
-/// 2026-11-25 待批 tab 批2 去私有：待批页（PendingApprovalsView）复用同一限高包装。
-struct ApprovalCardKeyboardBound: ViewModifier {
-    var maxHeight: CGFloat = 240
-
-    func body(content: Content) -> some View {
-        ScrollView(showsIndicators: false) {
-            content.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxHeight: maxHeight)
-    }
-}
+//
+// 会话页底部栈的限高滚动在 ChatView 的 safeAreaInset 内联实现（限高取屏高 46%，足以
+// 容纳最高形态审批卡；多卡/小屏溢出时内部可滚）。待批收件箱不套限高——卡片在外层滚动
+// 列表里按自然高度展开（2026-12-19「待批的框固定高度遮住了」根修，见 PendingApprovalsView
+// 注释）。
 
 /// V-12：待批收件箱内嵌态去二重外框修饰器（embedded=true 时剥离内层重复卡片框，消除四层框套框）
 struct DecisionCardContainerModifier: ViewModifier {
@@ -184,7 +174,9 @@ struct QuickSealPhrasesBar: View {
     let onSelect: (String) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        // 溢出侧渐隐（r22 SE 英文实拍：第二枚「Propose a plan first without changing co…」硬切在
+        // 卡缘、无「可横滑」提示——§5-30⑥ D30 同语义；掩码不叠色，宿主底色随意）
+        EdgeFadedHorizontalStrip {
             HStack(spacing: T.sp2) {
                 ForEach(Array(Self.defaultPhrases.enumerated()), id: \.offset) { idx, phrase in
                     Button {
@@ -227,8 +219,8 @@ struct ApprovalInteractionCard: View {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .once: return "仅本次"
-            case .always: return "始终允许"
+            case .once: return String(localized: "仅本次")
+            case .always: return String(localized: "始终允许")
             }
         }
         var identifier: String {
@@ -286,13 +278,14 @@ struct ApprovalInteractionCard: View {
                     .foregroundColor(isRejectedStamp ? T.text2 : T.text)
                     .strikethrough(isRejectedStamp, color: T.text2)
                 Spacer()
-                StatusPill(text: "待审批", kind: .wait, compact: true)
+                StatusPill(text: String(localized: "待审批"), kind: .wait, compact: true)
             }
             if let title = interaction.title, !title.isEmpty {
-                structureRow(icon: "wrench.and.screwdriver", label: "类型", value: title)
+                structureRow(icon: "wrench.and.screwdriver", label: String(localized: "类型"), value: title)
             }
             if let command = interaction.command, !command.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
+                // 长命令横向滚动，溢出侧渐隐（同 QuickSealPhrasesBar，r22 渲染走查清查）
+                EdgeFadedHorizontalStrip {
                     Text(command)
                         .font(T.mono(12))
                         .foregroundColor(T.text)
@@ -304,7 +297,7 @@ struct ApprovalInteractionCard: View {
                 .accessibilityIdentifier("05-approval-cmd")
             }
             if let path = interaction.path, !path.isEmpty {
-                structureRow(icon: "folder", label: "路径", value: path)
+                structureRow(icon: "folder", label: String(localized: "路径"), value: path)
             }
             if let impact = interaction.impact, !impact.isEmpty {
                 HStack(spacing: T.sp1) {
@@ -591,7 +584,7 @@ struct PluginInstallInteractionCard: View {
                     .foregroundColor(isRejectedStamp ? T.text2 : T.text)
                     .strikethrough(isRejectedStamp, color: T.text2)
                 Spacer()
-                StatusPill(text: "待审批", kind: .wait, compact: true)
+                StatusPill(text: String(localized: "待审批"), kind: .wait, compact: true)
             }
             if let name = interaction.pluginName, !name.isEmpty {
                 Text(name)
@@ -699,6 +692,11 @@ struct PlanApprovalCard: View {
         !trimmedFeedback.isEmpty
     }
 
+    /// 紧凑高度屏（iPhone SE 级）：决议栈限高装不下「标题行 + 全部决议控件」
+    static var isCompactHeight: Bool {
+        UIScreen.main.bounds.height < 700
+    }
+
     /// U-02 纯函数：主按钮决议路由。当用户输入非空修改意见时，主按钮自动切为修订路径
     /// （`action: "decline"` + `feedback: trimmed`，由 `buildPlanApprovalAnswer` 封装为带意见修订载荷），
     /// 绝不静默传 `nil` 吞掉用户已填文字。
@@ -710,38 +708,84 @@ struct PlanApprovalCard: View {
         return (action: "decline", approved: false, feedback: trimmed)
     }
 
+    /// 卡头两种排布：宽屏 / 中文单行（图标 + 标题 + 全屏审阅 + 状态胶囊）；单行装不下时折成
+    /// 两行（标题独占首行，全屏审阅与状态胶囊落第二行）。r20 给「全屏审阅」标签与胶囊都加
+    /// fixedSize 修截断之后，SE 英文态标题只剩 ~45pt 宽、逐音节断词（r22 实拍「Plan / awaiti /
+    /// ng / confir / matio / n」）——两个不压缩件把可压缩的标题挤没了；装不下要换排布，
+    /// 不能靠继续挤压。
+    @ViewBuilder private func cardHeader(isRejectedStamp: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: T.sp2) {
+                headerIcon
+                headerTitle(isRejectedStamp: isRejectedStamp)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 4)
+                fullscreenReviewButton
+                headerPill
+            }
+            VStack(alignment: .leading, spacing: T.sp1) {
+                HStack(spacing: T.sp2) {
+                    headerIcon
+                    headerTitle(isRejectedStamp: isRejectedStamp)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: T.sp2) {
+                    fullscreenReviewButton
+                    Spacer(minLength: 4)
+                    headerPill
+                }
+            }
+        }
+    }
+
+    private var headerIcon: some View {
+        Image(systemName: "list.clipboard")
+            .font(.system(size: 13))
+            .foregroundColor(T.blue)
+    }
+
+    private func headerTitle(isRejectedStamp: Bool) -> some View {
+        Text("计划待确认")
+            .font(T.fontSerif(15, .semibold))
+            .foregroundColor(isRejectedStamp ? T.text2 : T.text)
+            .strikethrough(isRejectedStamp, color: T.text2)
+    }
+
+    private var headerPill: some View {
+        StatusPill(text: String(localized: "待审批"), kind: .wait, compact: true)
+    }
+
+    @ViewBuilder private var fullscreenReviewButton: some View {
+        if let plan = interaction.planText, !plan.isEmpty {
+            Button {
+                showFullscreenReview = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("全屏审阅")
+                        .font(T.font(12, .semibold))
+                }
+                .foregroundColor(T.text2)
+                .padding(.horizontal, T.sp2)
+                .frame(minWidth: 44, minHeight: 44)
+                // 标签单行不折：SE 英文态此前折成「Full / Review」两行（2026-12-21 渲染走查）
+                .lineLimit(1)
+                .fixedSize()
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("05-act-plan-fullscreen")
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
-            HStack(spacing: T.sp2) {
-                Image(systemName: "list.clipboard")
-                    .font(.system(size: 13))
-                    .foregroundColor(T.blue)
-                let isRejectedStamp = viewModel.stampHolds[interaction.id]?.approved == false
-                Text("计划待确认")
-                    .font(T.fontSerif(15, .semibold))
-                    .foregroundColor(isRejectedStamp ? T.text2 : T.text)
-                    .strikethrough(isRejectedStamp, color: T.text2)
-                Spacer(minLength: 4)
-                if let plan = interaction.planText, !plan.isEmpty {
-                    Button {
-                        showFullscreenReview = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("全屏审阅")
-                                .font(T.font(12, .semibold))
-                        }
-                        .foregroundColor(T.text2)
-                        .padding(.horizontal, T.sp2)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("05-act-plan-fullscreen")
-                }
-                StatusPill(text: "待审批", kind: .wait, compact: true)
-            }
-            if let title = interaction.title, !title.isEmpty {
+            cardHeader(isRejectedStamp: viewModel.stampHolds[interaction.id]?.approved == false)
+            // 副标题行（计划首句）只在非紧凑高度屏显示：小屏（SE 667pt）上决议栈限高
+            // max(220, 屏高 46%) = 307pt，多这一行「放行计划」下半就被栈限高裁掉
+            //（2026-12-21 渲染走查 SE 实拍）——标题在全屏审阅 sheet 里仍完整可见
+            if !Self.isCompactHeight, let title = interaction.title, !title.isEmpty {
                 Text(title)
                     .font(T.font(13))
                     .foregroundColor(T.text2)
@@ -1048,7 +1092,7 @@ struct WorkspaceHookReviewCard: View {
         // 撤销确认（可逆性未知——从严 destructive）
         .alert(
             pendingRevokeItem.map { item in
-                item.title.map { "撤销「\($0)」的信任？" } ?? "撤销该 hook 项的信任？"
+                item.title.map { String(localized: "撤销「\($0)」的信任？") } ?? String(localized: "撤销该 hook 项的信任？")
             } ?? "",
             isPresented: Binding(
                 get: { pendingRevokeItem != nil },
@@ -1127,7 +1171,7 @@ struct WorkspaceHookReviewCard: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11))
                 }
-                Text(requesting ? "请求中…" : "重新请求审核")
+                Text(requesting ? String(localized: "请求中…") : String(localized: "重新请求审核"))
                     .font(T.font(12, .medium))
             }
             .foregroundColor(T.accentText)
@@ -1531,7 +1575,7 @@ struct UserInputInteractionCard: View {
             if inputFocused { onInputFocusChange?(false) }
         }
         .confirmationDialog(
-            "放弃已填写的回答并取消提问？",
+            String(localized: "放弃已填写的回答并取消提问？"),
             isPresented: $showCancelConfirm,
             titleVisibility: .visible
         ) {

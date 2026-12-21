@@ -8,6 +8,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- F-1②：默认网络回调（onAvailable → 掉线后网络恢复自动重连）；普通权限无弹窗 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 扫码为可降级路径（剪贴板/手动输入兜底），无相机设备不阻断安装 -->

@@ -251,6 +251,60 @@ struct ChatScrollToTopLoadModifier: ViewModifier {
     }
 }
 
+/// 贴底收口（2026-12-20 走查 D33，iOS 18+）：程序滚底的目标偏移可能取自 LazyVStack
+/// 头部插入后的**估高帧**，行高实测后内容收敛、偏移却停在真实底部之下（UIKit 不钳制
+/// 程序设置的越界偏移）；哨兵又恰好卡在视口顶沿之内（onDisappear 不触发），列表不会
+/// 自愈。这里把滚动几何快照持续回传，由 ChatView 在收口窗内校验纠偏；用户接管滚动
+/// （按住/拖动/减速）即作废收口窗。距离口径与 `BackToBottomVisibilityModifier` 同式
+/// （`contentOffset + containerSize − contentSize`，**不减 contentInsets.bottom**——
+/// ScrollGeometry 的 contentOffset 已是不含底部 inset 的口径，减了会把「贴底」误读成差
+/// 一个 inset：SE 实测贴底时 −423.5 恒不归零，收口空转）。iOS 17 无 ScrollGeometry，
+/// 保持无几何（ChatView 退化为盲滚一次）。
+struct TailSettleModifier: ViewModifier {
+    let onGeometryChange: (TailGeometry) -> Void
+    let onUserScroll: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: TailGeometry.self) { geo in
+                    TailGeometry(
+                        distance: geo.contentOffset.y + geo.containerSize.height
+                            - geo.contentSize.height,
+                        contentHeight: geo.contentSize.height,
+                        containerHeight: geo.containerSize.height,
+                        insetBottom: geo.contentInsets.bottom)
+                } action: { _, geometry in
+                    onGeometryChange(geometry)
+                }
+                .onScrollPhaseChange { _, phase in
+                    switch phase {
+                    case .tracking, .interacting, .decelerating:
+                        onUserScroll()
+                    default:
+                        break
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// 收口用的滚动几何快照
+struct TailGeometry: Equatable {
+    /// 可见底边相对内容底边的距离（0 = 正好贴底；> 0 = 被滚过底部）——仅内容可滚动时有意义
+    var distance: CGFloat
+    var contentHeight: CGFloat
+    var containerHeight: CGFloat
+    var insetBottom: CGFloat
+
+    /// 内容装不下可见区才是可滚动列表。装得下时系统把内容底对齐摆放，距离口径不归零
+    /// （MAIN sess-e2e-think 实测恒 −116），且对它发 `scrollTo(bottom)` 会把内容整片顶出
+    /// 视口——收口必须按「已贴底、零滚动」处理（FeatureCompletion test06 实证）。
+    var isScrollable: Bool { contentHeight > containerHeight - insetBottom + 1 }
+}
+
 // MARK: - G-021 子代理只读转录下钻（actor.sessionId → rowsRange 一页；无新协议）
 
 struct ActorTranscriptSheet: View {

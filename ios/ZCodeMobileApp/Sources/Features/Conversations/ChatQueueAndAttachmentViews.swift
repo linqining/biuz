@@ -446,24 +446,26 @@ struct AttachmentSourceSheet: View {
     var supportsWhiteboard: Bool = true
     @Environment(\.dismiss) private var dismiss
 
-    /// 上传组四通道（Android AttachSourceSheet 上传组同序同词面）
+    /// 上传组四通道（Android AttachSourceSheet 上传组同序同词面）。标题是 String 元组位，
+    /// 必须显式查表——裸字面量喂给 `Text(String)` 不走 xcstrings（英文 locale 实拍泄漏，
+    /// 2026-12-20 走查第 3 轮；AGENTS §5-18② 同类）
     private var uploadOptions: [(AttachmentSource, String, String, String)] {
         [
-            (.camera, "camera.fill", "拍照", String(localized: "使用相机拍摄一张图片")),
-            (.photos, "photo.on.rectangle", "照片图库", String(localized: "从图库选择图片")),
-            (.files, "doc", "文件", String(localized: "从文件 App 选择（PDF、文本等）")),
-            (.clipboard, "doc.on.clipboard", "从剪贴板添加", String(localized: "粘贴图片、文件或文本")),
+            (.camera, "camera.fill", String(localized: "拍照"), String(localized: "使用相机拍摄一张图片")),
+            (.photos, "photo.on.rectangle", String(localized: "照片图库"), String(localized: "从图库选择图片")),
+            (.files, "doc", String(localized: "文件"), String(localized: "从文件 App 选择（PDF、文本等）")),
+            (.clipboard, "doc.on.clipboard", String(localized: "从剪贴板添加"), String(localized: "粘贴图片、文件或文本")),
         ]
     }
 
     /// 输入组通道（P-07：白板移入 `+` 附件面板，释放会话顶栏黄金位）
     private var inputOptions: [(AttachmentSource, String, String, String)] {
         var rows: [(AttachmentSource, String, String, String)] = [
-            (.mentionFiles, "at", "提及文件…", String(localized: "选择文件插入 @ 引用")),
-            (.lastInput, "clock.arrow.circlepath", "上一次输入", String(localized: "回填上一条发送文本")),
+            (.mentionFiles, "at", String(localized: "提及文件…"), String(localized: "选择文件插入 @ 引用")),
+            (.lastInput, "clock.arrow.circlepath", String(localized: "上一次输入"), String(localized: "回填上一条发送文本")),
         ]
         if supportsWhiteboard {
-            rows.append((.whiteboard, "scribble.variable", "白板", String(localized: "手绘草图并添加到当前对话")))
+            rows.append((.whiteboard, "scribble.variable", String(localized: "白板"), String(localized: "手绘草图并添加到当前对话")))
         }
         return rows
     }

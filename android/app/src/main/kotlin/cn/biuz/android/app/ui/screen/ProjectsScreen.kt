@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -201,12 +202,14 @@ fun ProjectsScreen(
                             )
                         }
                         items(removed, key = { "removed-${it.id}" }) { project ->
+                            // 行内回调不可调 stringResource——成功文案在行组合期解析
+                            val restoredNotice = stringResource(R.string.proj_restored_fmt, project.name)
                             RemovedProjectRowView(
                                 project = project,
                                 onRestore = {
                                     scope.launch {
                                         val error = session.restoreProject(project.id, project.hostId)
-                                        actionNotice = error ?: "已恢复 ${project.name}"
+                                        actionNotice = error ?: restoredNotice
                                         actionNoticeIsError = error != null
                                         reload()
                                     }
@@ -226,7 +229,7 @@ fun ProjectsScreen(
         val removeMessage = stringResource(R.string.projects_remove_message)
         val removeConfirmText = stringResource(R.string.projects_remove_confirm)
         val cancelText = stringResource(R.string.desktop_act_cancel)
-        val removedTemplate = "已移除 " + project.name
+        val removedTemplate = stringResource(R.string.proj_removed_fmt, project.name)
         // 写面波次④：移除弹层呈现时测量数据大小（hostId=local 才可删数据——
         // web useProjectManagement.ts:43-44 数据候选口径）
         // P-09：破坏性磁盘存储数据清理仅在开发者模式（effectiveDeveloperMode）下开放
@@ -303,6 +306,7 @@ fun ProjectsScreen(
         val purgeTitle = stringResource(R.string.projects_purge_title, project.name)
         val purgeMessage = stringResource(R.string.projects_purge_message)
         val purgeConfirmText = stringResource(R.string.projects_purge_confirm, formatBytes(bytes))
+        val purgeDeletedNotice = stringResource(R.string.proj_deleted_fmt, project.name)
         val cancelText2 = stringResource(R.string.desktop_act_cancel)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingPurge = null },
@@ -314,7 +318,7 @@ fun ProjectsScreen(
                     pendingPurge = null
                     scope.launch {
                         val error = session.deleteProjectData(target.id, target.hostId)
-                        actionNotice = error ?: "已删除 ${target.name} 及其数据"
+                        actionNotice = error ?: purgeDeletedNotice
                         actionNoticeIsError = error != null
                         reload()
                     }
@@ -391,7 +395,7 @@ private fun ProjectRowView(project: ProjectRow, taskCount: Int, onRemove: () -> 
             )
         }
         Text(
-            text = stringResource(R.string.projects_task_count, taskCount),
+            text = pluralStringResource(R.plurals.projects_task_count_pl, taskCount, taskCount),
             fontSize = 10.sp,
             color = BiuZText3,
         )

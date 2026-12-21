@@ -254,6 +254,167 @@ final class ProtocolSchemaTests: XCTestCase {
         XCTAssertFalse(RPCError(message: "RPC 超时", name: "TimeoutError").isHandshakeRequired)
     }
 
+    // MARK: 2026-12-20 UI 走查——存活探测「服务端 fault ≠ 死连接」回归门
+
+    func testTransportFailureClassification() {
+        // 客户端本地抛出（无 detail）且 name 属传输词表 = 这条连接不可信
+        XCTAssertTrue(RPCError(message: "RPC 超时：zcode-agent.listSessions", name: "TimeoutError").isTransportFailure)
+        XCTAssertTrue(RPCError(message: "连接已关闭", name: "ConnectionClosed").isTransportFailure)
+        XCTAssertTrue(RPCError(message: "未连接桌面端", name: "NotConnected").isTransportFailure)
+        XCTAssertTrue(RPCError(message: "通道未就绪（state=Closed）", name: "NotInitialized").isTransportFailure)
+        XCTAssertTrue(RPCError(message: "发送失败", name: "SendFailed").isTransportFailure)
+        // 服务端 fault 恒携 detail 错误对象——回执到了就证明连接是活的（即便名为 TimeoutError）
+        let fault = RPCError(
+            message: "stub.methodNotImplemented:conversationRowsRangeV4",
+            name: "TimeoutError",
+            detail: .object(["name": .string("TimeoutError")])
+        )
+        XCTAssertFalse(fault.isTransportFailure)
+        XCTAssertFalse(RPCError(message: "未知 RPC 错误", name: "Error").isTransportFailure)
+        XCTAssertFalse(RPCError(message: "fault.connection.handshakeRequired", name: "Error").isTransportFailure)
+    }
+
+    // MARK: 2026-12-21 UI 走查 F-1——网络恢复触发掉线自动重连（Android onNetworkRestored 同构）回归门
+
+    /// 判定纯函数：只在「曾连接后掉线、退避窗口已耗尽」的 .disconnected 触发；自动重连进行中 /
+    /// 10s 节流窗内 / 从未连上的 .connectFailed / 连接流程中一律不动。
+    @MainActor
+    func testNetworkRestoredReconnectPolicy() {
+        let server = ServerConfig(id: "s", name: "desktop", host: "127.0.0.1", port: 1, useTLS: false, token: "")
+        let now = Date()
+        func triggers(_ mode: AppSession.Mode, auto: Bool = false, lastStarted: Date? = nil) -> Bool {
+            AppSession.networkRestoredTriggersReconnect(
+                mode: mode, isAutoReconnecting: auto, lastStartedAt: lastStarted, now: now)
+        }
+        XCTAssertTrue(triggers(.disconnected(server, "连接已关闭")), "掉线态 + 窗口已耗尽 → 触发")
+        XCTAssertTrue(triggers(.disconnected(server, "x"), lastStarted: now.addingTimeInterval(-11)), "过 10s 节流窗 → 触发")
+        XCTAssertFalse(triggers(.disconnected(server, "x"), lastStarted: now.addingTimeInterval(-9.9)), "节流窗内不重复触发")
+        XCTAssertFalse(triggers(.disconnected(server, "x"), auto: true), "自动重连进行中不重复起循环")
+        XCTAssertFalse(triggers(.connected(server)))
+        XCTAssertFalse(triggers(.connecting(server)))
+        XCTAssertFalse(triggers(.connectFailed(server, .timeout(endpoint: "server-info"))), "从未连上不走网络恢复面")
+        XCTAssertFalse(triggers(.demo))
+    }
+
+    // MARK: 2026-12-21 UI 走查 F-2——活体掉线门页「上次连接」回归门（Android applyConnectSuccess 同构）
+
+    /// 落点服务器：记本次连接时间（覆盖旧值）、名称缺省时回填桌面端自报名（已有名称不覆盖），
+    /// 其余字段原样——mode 持有的与注册表写入的是同一份。
+    @MainActor
+    func testConnectedLandingServerCarriesThisConnection() {
+        let stale = Date(timeIntervalSince1970: 1_700_000_000)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let unnamed = ServerConfig(
+            id: "s1", name: nil, host: "127.0.0.1", port: 3000, useTLS: false, token: "t",
+            lastConnectedAt: stale, preferredWorkspacePath: "/w")
+        let landed = AppSession.connectedLandingServer(unnamed, desktopName: "书桌上的 Mac", now: now)
+        XCTAssertEqual(landed.lastConnectedAt, now, "落点服务器带本次连接时间（不是连接前的旧值）")
+        XCTAssertEqual(landed.name, "书桌上的 Mac", "名称缺省回填桌面端自报名")
+        XCTAssertEqual(landed.id, unnamed.id)
+        XCTAssertEqual(landed.host, unnamed.host)
+        XCTAssertEqual(landed.port, unnamed.port)
+        XCTAssertEqual(landed.token, unnamed.token)
+        XCTAssertEqual(landed.preferredWorkspacePath, "/w")
+        XCTAssertNil(landed.relay)
+
+        let named = ServerConfig(
+            id: "s2", name: "我的电脑", host: "127.0.0.1", port: 3000, useTLS: false, token: "t")
+        let landedNamed = AppSession.connectedLandingServer(named, desktopName: "别名", now: now)
+        XCTAssertEqual(landedNamed.name, "我的电脑", "已有名称不被桌面端自报名覆盖")
+        XCTAssertEqual(landedNamed.lastConnectedAt, now, "首次连接（旧值为空）也要带上本次时间")
+        XCTAssertEqual(unnamed.lastConnectedAt, stale, "值类型：入参不被改动")
+    }
+
+    /// 接线守卫：finishConnected 必须 `mode = .connected(updated)`（落点服务器），注册表写入的也是
+    /// 同一份；`relayReconnected` 的 `mode = .connected(server)` 是传输层内部重连复位、不在此列。
+    func testConnectedModeHoldsLandingServer() throws {
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("ZCodeMobileApp/Sources/Services/Remote/AppSession.swift"),
+            encoding: .utf8)
+        guard let finish = source.range(of: "private func finishConnected(server: ServerConfig, info: ServerRemoteInfo) async {"),
+              let helper = source.range(of: "static func connectedLandingServer(") else {
+            return XCTFail("finishConnected / connectedLandingServer 锚点缺失")
+        }
+        let body = String(source[finish.lowerBound..<helper.lowerBound])
+        XCTAssertTrue(body.contains("let updated = Self.connectedLandingServer(server, desktopName: info.name)"),
+                      "finishConnected 未经落点服务器构造")
+        XCTAssertTrue(body.contains("mode = .connected(updated)"), "mode 必须持有落点服务器（不是连接前的 server）")
+        XCTAssertFalse(body.contains("mode = .connected(server)"), "mode 回退成连接前的旧对象")
+        XCTAssertTrue(body.contains("ServerRegistry.upsert(updated)"), "注册表写入的须是同一份落点服务器")
+    }
+
+    /// 接线守卫（NWPathMonitor 本体在模拟器上无法独立断网实测——切宿主网络会波及并行工作线）：
+    /// 监视器必须在 AppSession 初始化里启动、只认 `.satisfied`、回调跳回 MainActor、
+    /// 判定走 [AppSession.networkRestoredTriggersReconnect]。
+    func testNetworkPathMonitorWiredIntoAppSession() throws {
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("ZCodeMobileApp/Sources/Services/Remote/AppSession.swift"),
+            encoding: .utf8)
+        XCTAssertTrue(source.contains("import Network"), "缺 Network 框架导入")
+        XCTAssertTrue(source.contains("private let networkPathMonitor = NWPathMonitor()"), "缺路径监视器")
+        XCTAssertTrue(source.contains("networkPathMonitor.start(queue:"), "监视器未启动")
+        XCTAssertTrue(source.contains("guard path.status == .satisfied else { return }"), "必须只认 .satisfied 边沿")
+        XCTAssertTrue(source.contains("Task { @MainActor [weak self] in"), "回调必须跳回 MainActor 再碰会话状态")
+        XCTAssertTrue(source.contains("_ = await self?.reconnectAfterNetworkRestored()"), "回调未走统一判定入口")
+        // 初始化尾部启动（凭据加载之后；早于任何连接动作也无副作用——mode 非 .disconnected 即不动）
+        let initRange = source.range(of: "LaunchProbe.mark(\"session.keychain.end\")")
+        XCTAssertNotNil(initRange, "init 收尾锚点缺失")
+        if let initRange {
+            let tail = source[initRange.upperBound...].prefix(600)
+            XCTAssertTrue(tail.contains("startNetworkPathMonitor()"), "监视器必须在 AppSession.init 尾部启动")
+        }
+        // 自动重连启动必须记时刻（节流基准）与 Android 同构
+        XCTAssertTrue(source.contains("lastAutoReconnectStartedAt = Date()"), "自动重连启动未记节流基准")
+    }
+
+    // MARK: 同步协议要求的 actor witness 隔离守卫（2026-12-20 走查 dk 轮启动即崩根因）
+
+    /// `ConversationStore / TaskStore / FileStore` 的 `observe*()` 是**同步**协议要求；actor 以
+    /// `@preconcurrency` 实现时该 witness 不经 actor 执行器、直接在调用方（MainActor 视图）
+    /// 线程跑——构建闭包里直接登记 continuation = 在主线程改 actor 状态，与 actor 执行器上
+    /// 正在迭代同一张表的 `yield*` 构成数据竞争（IPS 实证：`doesNotRecognizeSelector` on
+    /// `__CocoaDictionary.Iterator`，`yieldConversationsReplaced`）。四处 witness 必须
+    /// `nonisolated`，登记一律经 `Task { await self.register… }` 跳回 actor。
+    func testSyncObserveWitnessesOnActorStoresAreNonisolated() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("ZCodeMobileApp/Sources/Stores/Remote")
+        let cases = [
+            ("RemoteConversationStore.swift", "func observeConversations() -> AsyncStream<ConversationEvent>"),
+            ("RemoteConversationStore+AttachmentsAndModels.swift",
+             "func observeModelSelection() -> AsyncStream<ModelSelectionInfo?>"),
+            ("RemoteTaskStore.swift", "func observeTasks() -> AsyncStream<[TaskRecord]>"),
+            ("RemoteFileStore.swift", "func observeFileTreeChanges() -> AsyncStream<Void>"),
+        ]
+        for (file, signature) in cases {
+            let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
+            let marker = "nonisolated " + signature
+            XCTAssertTrue(text.contains(marker), "\(file)：`\(signature)` 必须声明 nonisolated（同步协议要求的 witness 不受 actor 执行器保护）")
+            let range = try XCTUnwrap(text.range(of: marker), file)
+            // 构建闭包起止：从签名到下一个顶层 `    func `/`    private func` 声明
+            let tail = String(text[range.upperBound...])
+            let bodyEnd = try XCTUnwrap(
+                tail.range(of: "\n    (private )?func ", options: .regularExpression),
+                "\(file)：找不到 witness 之后的下一个声明")
+            // 空白归一：登记调用折行与否不影响判定
+            let body = String(tail[..<bodyEnd.lowerBound])
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            XCTAssertTrue(
+                body.contains("Task { await self.register"),
+                "\(file)：continuation 登记必须经 Task 跳回 actor，不得在 nonisolated 构建闭包内直接改 actor 状态")
+            XCTAssertNil(
+                body.range(of: #"[A-Za-z]*ontinuations\[key\] = "#, options: .regularExpression),
+                "\(file)：nonisolated 构建闭包内不得直接写 continuations（数据竞争）")
+        }
+    }
+
     // MARK: 2026-10-08 报障修复回归
 
     func testParseInteractionUpstreamExitPlanModeIsPlanApproval() {

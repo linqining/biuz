@@ -58,6 +58,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
+import cn.biuz.android.app.ui.screen.friendlyLineRes
+import cn.biuz.android.app.ui.screen.displayTitle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
@@ -77,7 +80,6 @@ import cn.biuz.android.app.ui.screen.ConnectScreen
 import cn.biuz.android.app.ui.screen.DevicesScreen
 import cn.biuz.android.app.ui.screen.DesktopSettingsScreen
 import cn.biuz.android.app.ui.screen.HooksScreen
-import cn.biuz.android.app.ui.screen.PersonalizationScreen
 import cn.biuz.android.app.ui.screen.ProjectsScreen
 import cn.biuz.android.app.ui.screen.SubagentsScreen
 import cn.biuz.android.app.ui.screen.SharePreviewScreen
@@ -186,8 +188,15 @@ fun BiuZApp(
                         wasInBackground = true
                     }
                     androidx.lifecycle.Lifecycle.Event.ON_START -> {
-                        uiScope.launch { session.probeAndRecoverIfNeeded() }
+                        // 探测只在**真实的前台恢复**时做。本观察者以路由为 key，每次切页
+                        // 都会销毁重建；而新观察者注册到 RESUMED 生命周期时，框架会把
+                        // ON_CREATE/ON_START/ON_RESUME 补发给它——此前无条件探测 = 每次
+                        // 切页一次 listSessions 探活，桌面一慢（5s）或方法被拒就重连
+                        // （2026-12-20 模拟器走查实证：连续切页两次重连互相 teardown，
+                        // 健康连接被掐断落「连不上电脑」门页）。wasInBackground 只在
+                        // ON_STOP 置位，是「真从后台回来」的可靠判据。
                         if (wasInBackground) {
+                            uiScope.launch { session.probeAndRecoverIfNeeded() }
                             wasInBackground = false
                             val latestCount = lastObservedPendingCount ?: 0
                             if (PendingApprovalWakePolicy.shouldPresentOnForegroundReturn(
@@ -226,6 +235,22 @@ fun BiuZApp(
         }
         androidx.compose.runtime.LaunchedEffect(mode) {
             if (mode is AppSession.Mode.Connected) allowOfflineBrowsing = false
+        }
+        // F-1②：网络恢复触发掉线自动重连（iOS AppSession NWPathMonitor 同构）。默认网络
+        // `onAvailable` → AppSession.onNetworkRestored() 自行判定（只在「曾连接后掉线、退避
+        // 窗口已耗尽」触发，10s 节流；ConnectFailed / 连接流程中一律不动）。本 effect 只挂
+        // session，**不挂路由 key**（§5-28(c)：带路由 key 的观察者每次切页被补发生命周期）。
+        // 注册瞬间框架会补发一次当前网络的 onAvailable——那时 mode 不是 Disconnected，无副作用。
+        val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+        androidx.compose.runtime.DisposableEffect(session, appContext) {
+            val connectivity = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+            val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    session.onNetworkRestored()
+                }
+            }
+            connectivity?.registerDefaultNetworkCallback(callback)
+            onDispose { runCatching { connectivity?.unregisterNetworkCallback(callback) } }
         }
         val bypassGateRoutes = setOf(Routes.CONNECT, Routes.LOGIN, Routes.SCAN, Routes.SHARE, Routes.DEVICES)
         val onConnectRoute = currentRouteName in bypassGateRoutes
@@ -350,7 +375,11 @@ fun BiuZApp(
                         conversations = activeConvs,
                         enabled = settings.notificationsEnabled.value,
                     )
-                    val items = tracker.onSnapshot(event.conversations)
+                    val items = tracker.onSnapshot(
+                        event.conversations,
+                        // 通知兜底标题在组合外解析（tracker 是纯状态机无 Android 依赖）
+                        fallbackTaskTitle = context.getString(R.string.notif_fallback_task_title),
+                    )
                     if (settings.notificationsEnabled.value) {
                         val isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(
                             androidx.lifecycle.Lifecycle.State.RESUMED,
@@ -408,7 +437,12 @@ fun BiuZApp(
                                 selected = currentRouteName == Routes.SESSIONS,
                                 onClick = {
                                     navController.navigate(Routes.SESSIONS) {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        // A-D6：tab 切换的弹出锚点 = 会话列表（连接后的事实根页）。此前锚在图的
+                                        // startDestination（CONNECT）——连接转场已把它 inclusive 弹掉，popUpTo 找不到
+                                        // 锚点即空操作：切 tab 全是压栈，根页按返回键在历史 tab 间倒着循环
+                                        // （LIST→…→返回→设置→返回→待批）。锚到 SESSIONS：非首页 tab 返回 = 回会话
+                                        // 列表，会话列表再返回 = 退出应用（Material 底栏返回语义）。
+                                        popUpTo(Routes.SESSIONS) { saveState = true }
                                         launchSingleTop = true
                                         restoreState = true
                                     }
@@ -449,7 +483,9 @@ fun BiuZApp(
                                 },
                                 label = {
                                     androidx.compose.material3.Text(
-                                        "会话",
+                                        // Tab 标签查表（裸字面量在英文 locale 直出中文——iOS
+                                        // 2026-12-20 走查第 3 轮英文轮同缺陷，双端同修）
+                                        stringResource(R.string.trigger_section_sessions),
                                         fontSize = 11.sp,
                                         fontWeight = if (currentRouteName == Routes.SESSIONS) {
                                             FontWeight.SemiBold
@@ -464,7 +500,7 @@ fun BiuZApp(
                                 selected = currentRouteName == Routes.PENDING_APPROVALS,
                                 onClick = {
                                     navController.navigate(Routes.PENDING_APPROVALS) {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        popUpTo(Routes.SESSIONS) { saveState = true }
                                         launchSingleTop = true
                                         restoreState = true
                                     }
@@ -525,7 +561,7 @@ fun BiuZApp(
                                 },
                                 label = {
                                     androidx.compose.material3.Text(
-                                        "待批",
+                                        stringResource(R.string.pending_tab_title),
                                         fontSize = 11.sp,
                                         fontWeight = if (currentRouteName == Routes.PENDING_APPROVALS) {
                                             FontWeight.SemiBold
@@ -540,7 +576,7 @@ fun BiuZApp(
                                 selected = currentRouteName == Routes.SETTINGS,
                                 onClick = {
                                     navController.navigate(Routes.SETTINGS) {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        popUpTo(Routes.SESSIONS) { saveState = true }
                                         launchSingleTop = true
                                         restoreState = true
                                     }
@@ -559,7 +595,7 @@ fun BiuZApp(
                                 },
                                 label = {
                                     androidx.compose.material3.Text(
-                                        "设置",
+                                        stringResource(R.string.settings_title),
                                         fontSize = 11.sp,
                                         fontWeight = if (currentRouteName == Routes.SETTINGS) {
                                             FontWeight.SemiBold
@@ -677,13 +713,6 @@ fun BiuZApp(
             // 015 外观（跟随系统 / 浅色 / 深色；即时生效 + 持久化）
             composable(Routes.APPEARANCE) {
                 AppearanceScreen(settings = settings, onBack = { navController.popBackStack() })
-            }
-            // D18 模型设置（连接态 model-selection.getView 只读清单；H12 绑定由桌面端决定）
-            composable(Routes.MODEL) {
-                cn.biuz.android.app.ui.screen.ModelSettingsScreen(
-                    session = session,
-                    onBack = { navController.popBackStack() },
-                )
             }
             // D18 诊断与日志（connect.log 导出 + 系统分享；凭据防御脱敏同口径）
             composable(Routes.DIAGNOSTICS) {
@@ -886,13 +915,11 @@ fun BiuZApp(
                     onOpenArchives = { navController.navigate(Routes.ARCHIVES) },
                     onOpenCapability = { kind -> navController.navigate(Routes.capability(kind)) },
                     onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
-                    onOpenModel = { navController.navigate(Routes.MODEL) },
                     onOpenDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                     onOpenDesktopSettings = { navController.navigate(Routes.DESKTOP_SETTINGS) },
                     onOpenBehavior = { navController.navigate(Routes.BEHAVIOR_SETTINGS) },
                     onOpenAutoArchive = { navController.navigate(Routes.AUTO_ARCHIVE) },
                     onOpenAutomations = { navController.navigate(Routes.AUTOMATIONS) },
-                    onOpenPersonalization = { navController.navigate(Routes.PERSONALIZATION) },
                     onOpenSubagents = { navController.navigate(Routes.SUBAGENTS) },
                     onOpenHooks = { navController.navigate(Routes.HOOKS) },
                     onOpenProjects = { navController.navigate(Routes.PROJECTS) },
@@ -902,10 +929,6 @@ fun BiuZApp(
                         navController.navigate(Routes.CONNECT) { launchSingleTop = true }
                     },
                 )
-            }
-            // 027 个性化（web 同口径「仅本地桌面端」指引页，零服务调用）
-            composable(Routes.PERSONALIZATION) {
-                PersonalizationScreen(onBack = { navController.popBackStack() })
             }
             // 024 钩子（hooks.loadHooks 只读清单）
             composable(Routes.HOOKS) {
@@ -1015,7 +1038,7 @@ fun BiuZApp(
                             .clickable {
                                 wakeBannerCount = null
                                 navController.navigate(Routes.PENDING_APPROVALS) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    popUpTo(Routes.SESSIONS) { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
                                 }
@@ -1035,7 +1058,7 @@ fun BiuZApp(
                                 ),
                         )
                         androidx.compose.material3.Text(
-                            text = stringResource(R.string.wake_pending_approvals_banner, activeWakeCount),
+                            text = pluralStringResource(R.plurals.wake_pending_approvals_banner_pl, activeWakeCount, activeWakeCount),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = cn.biuz.android.app.ui.theme.BiuZText,
@@ -1104,29 +1127,49 @@ private fun BiuZConnectionBanner(
     mode: AppSession.Mode,
     onAction: () -> Unit,
 ) {
+    // F-1：掉线自动重连中（离线缓存浏览 / 连接流程路由下门页不接管时由此横幅交代进度）
+    val autoReconnecting by session.isAutoReconnecting.collectAsStateWithLifecycle()
+    val autoReconnectAttempt by session.autoReconnectAttempt.collectAsStateWithLifecycle()
     val (icon, tint, title, detail, action, tag) = when (mode) {
-        is AppSession.Mode.Connecting -> BannerSpec(
-            Icons.Outlined.Sync,
-            cn.biuz.android.app.ui.theme.BiuZAccent,
-            "正在连接桌面端…",
-            mode.server.displayName,
-            "取消",
-            "13-banner-connecting",
-        )
+        is AppSession.Mode.Connecting -> if (autoReconnecting) {
+            BannerSpec(
+                Icons.Outlined.Sync,
+                cn.biuz.android.app.ui.theme.BiuZOrange,
+                stringResource(R.string.gate_auto_reconnecting),
+                stringResource(
+                    R.string.gate_auto_reconnecting_progress_fmt,
+                    autoReconnectAttempt,
+                    session.autoReconnectMax,
+                    mode.server.displayTitle(),
+                ),
+                stringResource(R.string.action_cancel),
+                "13-banner-reconnecting",
+            )
+        } else {
+            BannerSpec(
+                Icons.Outlined.Sync,
+                cn.biuz.android.app.ui.theme.BiuZAccent,
+                stringResource(R.string.conn_banner_connecting),
+                mode.server.displayTitle(),
+                stringResource(R.string.action_cancel),
+                "13-banner-connecting",
+            )
+        }
         is AppSession.Mode.ConnectFailed -> BannerSpec(
             Icons.Outlined.WarningAmber,
             cn.biuz.android.app.ui.theme.BiuZRed,
-            "桌面端连接失败",
-            (mode.error as? cn.biuz.android.connection.ConnectError)?.friendlyLine ?: mode.server.displayName,
-            "重试",
+            stringResource(R.string.conn_banner_failed),
+            (mode.error as? cn.biuz.android.connection.ConnectError)?.let { stringResource(it.friendlyLineRes()) }
+                ?: mode.server.displayTitle(),
+            stringResource(R.string.state_action_retry),
             "13-banner-connection",
         )
         is AppSession.Mode.Disconnected -> BannerSpec(
             Icons.Outlined.WarningAmber,
             cn.biuz.android.app.ui.theme.BiuZOrange,
-            "已断开 · 显示断线前的数据",
-            mode.server.displayName,
-            "重连",
+            stringResource(R.string.conn_banner_disconnected),
+            mode.server.displayTitle(),
+            stringResource(R.string.conn_banner_reconnect),
             "13-banner-connection",
         )
         else -> return

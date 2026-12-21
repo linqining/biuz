@@ -377,8 +377,10 @@ struct MessageFeedbackRow: View {
     private static func formatTime(_ date: Date) -> String {
         let cal = Calendar.current
         let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "zh_CN")
-        fmt.dateFormat = cal.isDateInToday(date) ? "HH:mm" : "M月d日 HH:mm"
+        fmt.locale = Locale.current
+        // 模板按语言本地化（zh「M月d日 HH:mm」/ en「M/d, HH:mm」）——写死中文 pattern 在
+        // 英文 locale 直出「12月19日 20:14」（2026-12-20 走查第 3 轮英文轮）
+        fmt.setLocalizedDateFormatFromTemplate(cal.isDateInToday(date) ? "Hm" : "MdHm")
         return fmt.string(from: date)
     }
 }
@@ -944,6 +946,28 @@ enum PlanToolCallSupport {
         return nil
     }
 
+    /// 全文正文：首个 H1 已作 sheet 标题上屏，正文从其后起（标题不重复出现）；标题取自
+    /// 首行回退（无 H1）时原样返回——那一行是正文的一部分。
+    static func planBody(_ markdown: String) -> String {
+        guard let h1Regex = try? NSRegularExpression(
+            pattern: #"^\s{0,3}#(?!#)\s+(.+?)\s*#*\s*$"#,
+            options: [.anchorsMatchLines]),
+            let match = h1Regex.firstMatch(
+                in: markdown, options: [],
+                range: NSRange(location: 0, length: (markdown as NSString).length))
+        else { return markdown }
+        // 以 **`#` 所在行**为界：匹配范围两头都不可靠——`$` 前的 `\s*#*` 会越过换行吞掉
+        // 下一行的 `##`（"# A\n## B" 一直伸到串尾），行首的 `\s{0,3}` 又会吞掉上一个空行
+        //（"前言\n\n# A" 的匹配从空行起）
+        let ns = markdown as NSString
+        let matched = ns.substring(with: match.range)
+        guard let offset = matched.firstIndex(of: "#") else { return markdown }
+        var lineEnd = match.range.location + matched.distance(from: matched.startIndex, to: offset)
+        while lineEnd < ns.length, ns.character(at: lineEnd) != 10 { lineEnd += 1 }
+        let rest = ns.substring(from: lineEnd)
+        return rest.drop(while: { $0 == "\n" || $0 == "\r" }).description
+    }
+
     /// 路径尾段展示名（官方 getPlanFileLabel = getPathLeaf）
     static func planFileLabel(_ path: String) -> String {
         let parts = path.split { $0 == "/" || $0 == "\\" }
@@ -1028,8 +1052,12 @@ struct PlanToolCallCardView: View {
             ? String(plan.markdown.prefix(Self.previewLimit)) + "…"
             : plan.markdown
         return ZStack(alignment: .bottom) {
+            // 横向内边距与卡头对齐（此前正文贴着卡片描边起排——2026-12-21 渲染走查）；
+            // 底部让出浮钮全高（钮 ~40pt + 下内边距 12pt；此前只让 34，短计划末行被压半行）
             MarkdownMessageBody(text: preview)
-                .frame(maxWidth: .infinity, maxHeight: 216, alignment: .top)
+                .padding(.horizontal, T.sp3)
+                .padding(.bottom, 56)
+                .frame(maxWidth: .infinity, maxHeight: 220, alignment: .top)
                 .clipped()
                 .mask(
                     LinearGradient(
@@ -1040,7 +1068,6 @@ struct PlanToolCallCardView: View {
                         ],
                         startPoint: .top, endPoint: .bottom)
                 )
-                .padding(.bottom, 34)
             Button {
                 openDetail()
             } label: {
@@ -1075,7 +1102,8 @@ struct PlanToolCallSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                MarkdownMessageBody(text: detail.markdown)
+                // 全文按 markdown 渲染；首个 H1 已是导航标题，正文不再重复
+                MarkdownMessageBody(text: PlanToolCallSupport.planBody(detail.markdown))
                     .padding(T.sp3)
             }
             .background(T.bg)
@@ -1101,6 +1129,8 @@ struct MarkdownMessageBody: View {
     /// 超长消息截断（同 UserBubble）：> 6k 字先截断再进 markdown 解析——巨幅
     /// tool 输出/日志块的解析与渲染曾致列表卡顿；流式中不截断（光标语义优先）
     @State private var expanded = false
+    /// 解析缓存：流式输出每个增量都重算正文，同一帧内（展开按钮 / 光标分支）不重复解析
+    @State private var parseCache = TinyMarkdown.ParseCache()
     private static let displayLimit = 6_000
 
     private var displayText: String {
@@ -1110,7 +1140,7 @@ struct MarkdownMessageBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
-            ForEach(TinyMarkdown.parse(displayText)) { block in
+            ForEach(parseCache.blocks(for: displayText)) { block in
                 MarkdownBlockView(block: block, searchHighlight: searchHighlight)
             }
             if text.count > Self.displayLimit, !streaming {
@@ -1409,7 +1439,8 @@ struct ToolCallCardView: View {
                 // 展开体首行：具体命令/文件路径（头部截断仅是摘要，展开后要能看到全量）
                 targetDetailBlock
                 if let output = call.output {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    // 输出横向滚动：溢出侧渐隐（长行硬切在卡缘看不出还能横滑；r22 渲染走查清查）
+                    EdgeFadedHorizontalStrip {
                         Text(output)
                             .font(T.mono(12))
                             .foregroundColor(T.text2)
@@ -1842,9 +1873,9 @@ struct ThinkingBlockView: View {
 
     private var summaryTitle: String {
         switch thinking.state {
-        case .streaming: return "思考中…"
-        case .done: return "已深度思考"
-        case .interrupted: return "思考已中断"
+        case .streaming: return String(localized: "思考中…")
+        case .done: return String(localized: "已深度思考")
+        case .interrupted: return String(localized: "思考已中断")
         }
     }
 

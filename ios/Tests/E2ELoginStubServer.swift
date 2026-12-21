@@ -63,6 +63,13 @@ final class E2ELoginStubServer {
         get { lock.lock(); defer { lock.unlock() }; return _holdAuthorizePage }
         set { lock.lock(); _holdAuthorizePage = newValue; lock.unlock() }
     }
+    /// true 时给预置 permission 挂起交互注入顶层 `freeText: true`（客户端
+    /// `permissionFreeText` 读 payload/顶层 freeText）——决议卡多出快捷短语条与反馈输入行，
+    /// 是最高的一张卡，用于限高裁切回归（LayoutAudit test09/test10）。默认关，不改既有夹具。
+    var permissionFreeText: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _permissionFreeText }
+        set { lock.lock(); _permissionFreeText = newValue; lock.unlock() }
+    }
 
     // MARK: 请求/事件记录（用例断言用）
 
@@ -228,13 +235,13 @@ final class E2ELoginStubServer {
         let all = channels
         lock.unlock()
         for channel in all {
-            guard channel.open, let eventId = channel.eventId(for: "onDynamicTaskEvent") else { continue }
+            guard channel.open else { continue }
             var task = Self.stubTasks[0]
             task["status"] = status
             let payload: [String: Any] = [
                 "type": "task_status_changed", "taskId": task["taskId"] as? String ?? "", "task": task,
             ]
-            channel.sendWSFrame(rpcFrame(header: [.int(204), .int(eventId)], body: StubRPC.object(payload)))
+            guard deliver(event: "onDynamicTaskEvent", payload: payload, channel: channel) > 0 else { continue }
             lock.lock()
             _taskEventFireHits += 1
             lock.unlock()
@@ -248,7 +255,7 @@ final class E2ELoginStubServer {
         lock.unlock()
         let topic = "workspace-config/\(workspacePath)"
         for channel in all {
-            guard let eventId = channel.eventId(for: "onDynamicWorkspaceConfigFrame") else { continue }
+            guard channel.eventId(for: "onDynamicWorkspaceConfigFrame") != nil else { continue }
             let frame: [String: Any] = [
                 "wireVersion": 1,
                 "kind": "complete",
@@ -276,7 +283,7 @@ final class E2ELoginStubServer {
                     ]],
                 ],
             ]
-            channel.sendWSFrame(rpcFrame(header: [.int(204), .int(eventId)], body: StubRPC.object(frame)))
+            _ = deliver(event: "onDynamicWorkspaceConfigFrame", payload: frame, channel: channel)
         }
     }
 
@@ -285,10 +292,9 @@ final class E2ELoginStubServer {
         lock.lock()
         let all = channels
         lock.unlock()
+        let payload = ["message": message]
         for channel in all {
-            guard let eventId = channel.eventId(for: "onError") else { continue }
-            channel.sendWSFrame(rpcFrame(header: [.int(204), .int(eventId)],
-                                         body: StubRPC.object(["message": message])))
+            _ = deliver(event: "onError", payload: payload, channel: channel)
         }
     }
 
@@ -319,7 +325,9 @@ final class E2ELoginStubServer {
         let all = channels
         lock.unlock()
         for channel in all {
-            guard let eventId = channel.eventId(for: "onDynamicSessionsIndexFrame") else { continue }
+            // 坏 checksum 分片：投该事件全部在册监听（故障注入面，不走 scope 过滤——
+            // 用例传入的 topic 未必与监听 scope 同键，漏投会让 resync 断言假红）
+            guard channel.eventId(for: "onDynamicSessionsIndexFrame") != nil else { continue }
             let logical = try! JSONSerialization.data(
                 withJSONObject: ["topic": topic, "subscriptionId": "sub-bad", "fromSeq": 9, "toSeq": 10],
                 options: [.sortedKeys])
@@ -336,7 +344,9 @@ final class E2ELoginStubServer {
                 "checksum": ["algorithm": "crc32", "value": "00000000"],
                 "dataBase64": logical.base64EncodedString(),
             ]
-            channel.sendWSFrame(rpcFrame(header: [.int(204), .int(eventId)], body: StubRPC.object(frame)))
+            for id in channel.targetListenerIds(for: "onDynamicSessionsIndexFrame", frameScopeKey: nil) {
+                channel.sendWSFrame(rpcFrame(header: [.int(204), .int(id)], body: StubRPC.object(frame)))
+            }
         }
     }
 
@@ -346,6 +356,7 @@ final class E2ELoginStubServer {
     private var _exchangeMode: TokenExchangeMode = .success
     private var _tamperState = false
     private var _holdAuthorizePage = false
+    private var _permissionFreeText = false
     private var _requests: [RecordedRequest] = []
     private var _subscribedTopics: [String] = []
     private var _subscribeTargets: [(topic: String, workspacePath: String, workspaceIdentity: String?)] = []
@@ -606,6 +617,15 @@ private var _recordedPinned: [String: Bool] = [:]
         lock.unlock()
     }
 
+    /// 测试钩子：会话快照 state.config.mode（协作模式桌面投影源——RemoteConversationStore
+    /// sessionCollaborationModes 只读 state.config.mode）；D32 首帧回归用
+    private var _snapshotConfigModes: [String: String] = [:]
+    func setSnapshotConfigMode(sessionId: String, mode: String) {
+        lock.lock()
+        _snapshotConfigModes[sessionId] = mode
+        lock.unlock()
+    }
+
     /// 测试钩子：向全部活跃 channel 重放 workflowRuns state.updated（整键翻转断言）
     func fireWorkflowRunsStateForTest(sessionId: String, runs: [[String: Any]], delay: TimeInterval = 0.3) {
         lock.lock()
@@ -728,10 +748,16 @@ private var _recordedPinned: [String: Bool] = [:]
                 ["rowId": 1, "kind": "userInput", "text": "请帮我确认模型和补充说明"],
                 ["rowId": 2, "kind": "assistantText", "text": "替身助手：我先确认两个问题。", "state": "complete"],
             ],
+            // sess-e2e-render：主会话界面 Markdown 渲染组件固定样张（SharedFixtures/RenderSample，
+            // 与 Android StubRenderSample 同一份文本）——标题/行内样式/列表/引用/表格/代码块全覆盖
+            "sess-e2e-render": [
+                ["rowId": 1, "kind": "userInput", "text": RenderSample.userPrompt],
+                ["rowId": 2, "kind": "assistantText", "text": RenderSample.markdown, "state": "complete"],
+            ],
         ]
         nextRowId = ["sess-e2e-1": 7, "sess-e2e-2": 3, "task-e2e-1": 4, "sess-e2e-3": 7,
                      "sess-e2e-plan": 4, "sess-e2e-think": 4, "sess-e2e-usel": 3,
-                     "sess-e2e-exitplan": 4, "sess-e2e-ask": 3]
+                     "sess-e2e-exitplan": 4, "sess-e2e-ask": 3, "sess-e2e-render": 3]
         // sess-e2e-1 预置一条 permission 挂起交互（pendingInteractionSummary.permissionCount=1
         // 的具体对象）：conversation 订阅后经 state.updated 下发 → ChatView 审批卡渲染，
         // resolveInteraction 应答后清空
@@ -1208,7 +1234,15 @@ private var _recordedPinned: [String: Bool] = [:]
                 topic: topic,
                 workspacePath: body.objectValue?["workspacePath"]?.stringValue ?? "",
                 workspaceIdentity: body.objectValue?["workspaceIdentity"]?.stringValue))
-            let pendingForSession = sessionPendingInteractions[sessionId(ofTopic: topic)] ?? []
+            var pendingForSession = sessionPendingInteractions[sessionId(ofTopic: topic)] ?? []
+            if _permissionFreeText {
+                pendingForSession = pendingForSession.map { interaction in
+                    var injected = interaction
+                    if injected["kind"] as? String == "permission" { injected["freeText"] = true }
+                    return injected
+                }
+            }
+            lock.unlock()
             lock.unlock()
             // 订阅即发快照帧——同步先于订阅回执（复现中继竞态：桌面「订阅即发快照」，
             // 快照帧先于回执到达。客户端帧 handler 必须先于订阅调用注册，否则快照
@@ -1228,7 +1262,9 @@ private var _recordedPinned: [String: Bool] = [:]
             if !pendingForSession.isEmpty {
                 fireConversationStateDelta(sessionId: sessionId(ofTopic: topic),
                                            patch: ["pendingInteractions": pendingForSession],
-                                           channel: channel, delay: 0.4)
+                                           channel: channel, delay: 0.4,
+                                           // permissionFreeText 注入的 freeText 是真布尔
+                                           faithfulBool: _permissionFreeText)
             }
             // 订阅即下发 workflowRuns 状态（G-008 标准③冷快照恢复语义：重连/冷启后
             // 运行中 run 不消失——状态随订阅重放）
@@ -2599,14 +2635,11 @@ private var _recordedPinned: [String: Bool] = [:]
 
     // MARK: v4 下行帧
 
-    /// sessions-index 快照事件（TopicWireFrame complete 信封 + snapshot 逻辑帧，二发幂等）。
-    /// pinned 投影：recordedPinned 有记录时带出（setTaskPinned 双写后重建 Store 置顶保持断言）。
-    private func fireSessionsIndex(topic: String, channel: ConnectionChannel, delays: [TimeInterval]) {
-        let pinned = recordedPinned
-        // 会话行自带 workspacePath（要求 4：多项目分组替身——桌面侧栏 mtt_mobile /
-        // zcode_mobile / poker_texas_air / matchclub 多项目并存，分组键取行内字段；
-        // sess-e2e-think 不带该字段 → 数据无法判定归属 → 归「其它」组）
-        var sessions: [[String: Any]] = [
+    /// 替身会话表（sessions-index 快照行；conversation 帧投递 scope 反查同源）。
+    /// 会话行自带 workspacePath（要求 4：多项目分组替身——桌面侧栏 mtt_mobile /
+    /// zcode_mobile / poker_texas_air / matchclub 多项目并存，分组键取行内字段；
+    /// sess-e2e-think 不带该字段 → 数据无法判定归属 → 归「其它」组）
+    private var sessionsIndexSessions: [[String: Any]] { [
             [
                 "sessionId": "sess-e2e-1",
                 "title": "替身会话 · 登录链路验收",
@@ -2691,6 +2724,16 @@ private var _recordedPinned: [String: Bool] = [:]
                 "workspacePath": "/Users/e2e/zcode_mobile",
                 "pendingInteractionSummary": ["permissionCount": 0, "userInputCount": 0],
             ],
+            // 渲染样张会话（Markdown 渲染组件固定样本；截图走查 + 解析单测共用）
+            [
+                "sessionId": "sess-e2e-render",
+                "title": "替身会话 · 渲染样张",
+                "phase": "completedSuccess",
+                "lastActivityAt": Self.iso8601.string(from: Date().addingTimeInterval(-1_800)),
+                "lastAssistantPreview": "结束段落。",
+                "workspacePath": "/Users/e2e/zcode_mobile",
+                "pendingInteractionSummary": ["permissionCount": 0, "userInputCount": 0],
+            ],
             // ExitPlanMode 计划预览卡专用会话（计划卡 + 全文 sheet；门禁 test20 断言面）
             [
                 "sessionId": "sess-e2e-exitplan",
@@ -2712,6 +2755,50 @@ private var _recordedPinned: [String: Bool] = [:]
                 "pendingInteractionSummary": ["permissionCount": 0, "userInputCount": 1],
             ],
         ]
+    }
+
+    /// 会话归属工作区（conversation 帧投递 scope；无归属/未知会话 → nil = 投全部监听）
+    private func stubSessionWorkspacePath(_ sessionId: String) -> String? {
+        sessionsIndexSessions.first {
+            ($0["sessionId"] as? String) == sessionId
+        }?["workspacePath"] as? String
+    }
+
+    /// 下行帧的 workspace scope 键：sessions-index / workspace-config 取 topic 键
+    /// （identity || path，与客户端 listen 参数同键）；conversation 取会话归属工作区；
+    /// 其余（非 topic 事件）→ nil。
+    private func frameScopeKey(for payload: [String: Any]) -> String? {
+        let frame = payload["frame"] as? [String: Any]
+        guard let topic = (payload["topic"] as? String) ?? (frame?["topic"] as? String) else { return nil }
+        for prefix in ["sessions-index/", "workspace-config/"] where topic.hasPrefix(prefix) {
+            return String(topic.dropFirst(prefix.count))
+        }
+        if topic.hasPrefix("conversation/") {
+            return stubSessionWorkspacePath(String(topic.dropFirst("conversation/".count)))
+        }
+        return nil
+    }
+
+    /// 事件投递：按帧 scope 选该事件的在册监听（多路监听各收归属区的帧，见
+    /// ConnectionChannel.targetListenerIds）。返回实际投递的监听数（0 = 无人在听）。
+    /// faithfulBool：载荷按 JSON 真布尔编码（objectFaithfulBool）——仅用于携带布尔
+    /// 语义键的 conversation state delta（如 permission.freeText）：通用 `object(_:)` 把
+    /// Bool 落 int 1/0，客户端 `.boolValue` 只认真布尔，键等于没发。
+    private func deliver(event: String, payload: [String: Any], channel: ConnectionChannel,
+                         faithfulBool: Bool = false) -> Int {
+        let ids = channel.targetListenerIds(for: event, frameScopeKey: frameScopeKey(for: payload))
+        let body = faithfulBool ? StubRPC.objectFaithfulBool(payload) : StubRPC.object(payload)
+        for id in ids {
+            channel.sendWSFrame(rpcFrame(header: [.int(204), .int(id)], body: body))
+        }
+        return ids.count
+    }
+
+    /// sessions-index 快照事件（TopicWireFrame complete 信封 + snapshot 逻辑帧，二发幂等）。
+    /// pinned 投影：recordedPinned 有记录时带出（setTaskPinned 双写后重建 Store 置顶保持断言）。
+    private func fireSessionsIndex(topic: String, channel: ConnectionChannel, delays: [TimeInterval]) {
+        let pinned = recordedPinned
+        var sessions = sessionsIndexSessions
         // recordedPinned 命中的会话注入 pinned 投影（服务端投影 zcode-task 写的前置验证面）
         for index in sessions.indices {
             if let sessionId = sessions[index]["sessionId"] as? String,
@@ -2761,7 +2848,7 @@ private var _recordedPinned: [String: Bool] = [:]
     /// revision=42/logEpoch=epoch-conv-1 对齐上游 conversationSnapshotSchema（两键必填）；
     /// rows 恒空数组（行仍走 rowsRange）；suppressConversationSnapshot 抑制（test15）。
     fileprivate func sendConversationSnapshot(topic: String, channel: ConnectionChannel) {
-        guard let eventId = channel.eventId(for: "onDynamicConversationFrame") else { return }
+        guard channel.eventId(for: "onDynamicConversationFrame") != nil else { return }
         lock.lock()
         let suppressed = _suppressConversationSnapshot
         lock.unlock()
@@ -2772,6 +2859,7 @@ private var _recordedPinned: [String: Bool] = [:]
         var snapshotState: [String: Any] = ["revision": 42, "pendingInteractions": []]
         lock.lock()
         if let ms = _snapshotModelSelections[sid] { snapshotState["modelSelection"] = ms }
+        if let mode = _snapshotConfigModes[sid] { snapshotState["config"] = ["mode": mode] }
         // 快照 = 水位重置语义（冷启/重同步）：该会话增量 seq 归零，后续增量从 1 起单调
         _conversationSeqs[sid] = 0
         lock.unlock()
@@ -2801,8 +2889,7 @@ private var _recordedPinned: [String: Bool] = [:]
                 ]],
             ],
         ]
-        channel.sendWSFrame(rpcFrame(header: [.int(204), .int(eventId)],
-                                     body: StubRPC.object(snapshotFrame)))
+        _ = deliver(event: "onDynamicConversationFrame", payload: snapshotFrame, channel: channel)
     }
 
     /// conversation 增量事件（deltas 逻辑帧，row.appended）
@@ -2835,7 +2922,8 @@ private var _recordedPinned: [String: Bool] = [:]
     /// conversation 状态增量（deltas 逻辑帧，state.updated patch）：
     /// 挂起交互（pendingInteractions）下发 / 应答清空的通道
     private func fireConversationStateDelta(sessionId: String, patch: [String: Any],
-                                            channel: ConnectionChannel, delay: TimeInterval) {
+                                            channel: ConnectionChannel, delay: TimeInterval,
+                                            faithfulBool: Bool = false) {
         let topic = "conversation/\(sessionId)"
         let seq = nextConversationSeq(sessionId)
         let frame: [String: Any] = [
@@ -2854,7 +2942,8 @@ private var _recordedPinned: [String: Bool] = [:]
                 "payload": ["kind": "deltas", "deltas": [["op": "state.updated", "patch": patch]]],
             ],
         ]
-        fire(event: "onDynamicConversationFrame", payload: frame, channel: channel, delays: [delay]) {
+fire(event: "onDynamicConversationFrame", payload: frame, channel: channel, delays: [delay],
+             faithfulBool: faithfulBool) {
             self.lock.lock()
             self._conversationEventFires += 1
             self.lock.unlock()
@@ -2901,14 +2990,15 @@ private var _recordedPinned: [String: Bool] = [:]
     /// 替身工作区路径（server-info workspaces[0].path，topic 键）
     private var workspacePathForTopics: String { "/Users/e2e/zcode-workspace" }
 
-    /// 通用事件下发：仅在客户端已 eventListen 该事件时发送并计数
+    /// 通用事件下发：仅在客户端已 eventListen 该事件时发送并计数（按帧 scope 选监听）
     private func fire(event: String, payload: [String: Any], channel: ConnectionChannel,
-                      delays: [TimeInterval], onFire: @escaping () -> Void) {
+                      delays: [TimeInterval], faithfulBool: Bool = false,
+                      onFire: @escaping () -> Void) {
         for delay in delays {
             queue.asyncAfter(deadline: .now() + delay) { [weak self, weak channel] in
                 guard let self, let channel, channel.open else { return }
-                guard let eventId = channel.eventId(for: event) else { return }
-                channel.sendWSFrame(self.rpcFrame(header: [.int(204), .int(eventId)], body: StubRPC.object(payload)))
+                guard self.deliver(event: event, payload: payload, channel: channel,
+                                   faithfulBool: faithfulBool) > 0 else { return }
                 onFire()
             }
         }
@@ -3046,8 +3136,22 @@ final class ConnectionChannel {
     private var buffer = Data()
     private var isWebSocket = false
     private var isOpen = true
-    /// event 名 → 客户端 eventListen id（[102, id, channel, event]）
-    private var eventIds: [String: Int] = [:]
+    /// event 名 → 该事件的全部在册 eventListen（[102, id, channel, event] + arg）。
+    /// 桌面按 workspace 分 emitter（resolveWorkspaceKey = identity || path）——同名事件
+    /// 多路监听（连接区 + 跨区 sessions-index / conversation 帧流）各收自己 scope 的帧。
+    /// 此前每事件只记**最后一个** id：客户端一旦挂出跨区监听（2026-11-26 起），后注册的
+    /// 监听就抢走全部帧——连接区 sessions-index 快照被送进跨区流（按外区帧处理，不建行），
+    /// 替身场景下会话列表拿不到快照行（2026-12-19 LayoutAudit 替身接入修正）。
+    struct EventListener {
+        let id: Int
+        let workspaceIdentity: String?
+        let workspacePath: String?
+        /// 帧 scope 命中判据：topic 键（identity || path）等于监听的 identity 或 path
+        func matches(scopeKey: String) -> Bool {
+            scopeKey == workspaceIdentity || scopeKey == workspacePath
+        }
+    }
+    private var eventListeners: [String: [EventListener]] = [:]
 
     init(connection: NWConnection, server: E2ELoginStubServer) {
         self.connection = connection
@@ -3071,8 +3175,23 @@ final class ConnectionChannel {
         connection.cancel()
     }
 
+    /// 该事件任一在册监听的 id（「是否已监听」判定面；投递走 targetListenerIds）
     func eventId(for name: String) -> Int? {
-        eventIds[name]
+        eventListeners[name]?.last?.id
+    }
+
+    /// 登记一路 eventListen（scope 取监听参数的 workspaceIdentity / workspacePath）
+    func registerListener(id: Int, event: String, workspaceIdentity: String?, workspacePath: String?) {
+        eventListeners[event, default: []].append(
+            EventListener(id: id, workspaceIdentity: workspaceIdentity, workspacePath: workspacePath))
+    }
+
+    /// 事件投递目标：帧带 workspace scope（topic 键）时只投 scope 命中的监听（桌面
+    /// emitter 只推给归属区监听）；帧无 scope（非 topic 事件）→ 投全部在册监听。
+    func targetListenerIds(for name: String, frameScopeKey: String?) -> [Int] {
+        guard let listeners = eventListeners[name], !listeners.isEmpty else { return [] }
+        guard let frameScopeKey else { return listeners.map(\.id) }
+        return listeners.filter { $0.matches(scopeKey: frameScopeKey) }.map(\.id)
     }
 
     func beginWebSocket() {
@@ -3201,9 +3320,16 @@ final class ConnectionChannel {
         switch messageType {
         case 100: // promise 请求
             server.handleRPCCall(items, body, channel: self)
-        case 102: // eventListen：记录 id 供后续 eventFire
+        case 102: // eventListen：登记 id + workspace scope 供后续按 scope 事件投递
             if items.count >= 4, case .int(let id) = items[1], case .string(let event) = items[3] {
-                eventIds[event] = id
+                func nonEmpty(_ value: String?) -> String? {
+                    guard let value, !value.isEmpty else { return nil }
+                    return value
+                }
+                registerListener(
+                    id: id, event: event,
+                    workspaceIdentity: nonEmpty(body.objectValue?["workspaceIdentity"]?.stringValue),
+                    workspacePath: nonEmpty(body.objectValue?["workspacePath"]?.stringValue))
             }
         default:
             break

@@ -159,3 +159,18 @@ struct ComposerOptionSheet: View {
         .accessibilityIdentifier(option.a11yId ?? "05-composer-option-\(option.id)")
     }
 }
+
+extension PresentationDetent {
+    /// 自绘选择面板（ComposerOptionSheet）的内容定高档位——两处宿主（ChatComposerBar /
+    /// NewConversationSheet）共用：行高 68 × 行数 + 头尾装饰 152（抓条/标题/间距/取消钮），
+    /// 带页脚另加 24。
+    ///
+    /// 2026-12-20 走查 D23（小屏 375×667）：思考档此前固定 `[.medium, .large]`，medium 只有
+    /// 约半屏，四档清单放不下——**当前选中项（high）首现即被取消钮裁掉一半**，不滚动看不到
+    /// 自己选的是哪档。改为按行数定高：层级 dump 实测该档位在 667pt 屏上内容区 = 档位 − 21
+    ///（系统抓条区，不含底部安全区），424 − 21 = 403pt ≥ 实需 374pt；行数多到超屏时系统
+    /// 封顶 + 面板内滚动。
+    static func composerOptionFitted(rows: Int, hasFooter: Bool = false) -> PresentationDetent {
+        .height(152 + CGFloat(rows) * 68 + (hasFooter ? 24 : 0))
+    }
+}

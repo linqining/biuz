@@ -21,7 +21,7 @@ class ModelSectionsTest {
                 ModelPlanGroup(plan = "个人套餐", models = listOf("GLM-5.4", "GLM-5.3-Flash")),
             ),
         )
-        val sections = buildModelSections(info)
+        val sections = buildModelSections(info, fallbackGroupLabel = "其他")
         assertEquals(2, sections.size)
         assertEquals("个人套餐", sections[0].plan)
         assertEquals(listOf("GLM-5.4", "GLM-5.3-Flash"), sections[0].models)
@@ -33,7 +33,7 @@ class ModelSectionsTest {
     @Test
     fun emptyPlanGroupsDegeneratesToBareRows() {
         val info = ModelSelectionInfo(models = listOf("GLM-5.4", "GLM-5.3"))
-        val sections = buildModelSections(info)
+        val sections = buildModelSections(info, fallbackGroupLabel = "其他")
         assertEquals(2, sections.size)
         assertTrue(sections.all { it.plan.isEmpty() })
         assertEquals(listOf("GLM-5.4", "GLM-5.3"), sections.map { it.models.single() })
@@ -45,7 +45,7 @@ class ModelSectionsTest {
             models = listOf("GLM-5.4"),
             planGroups = listOf(ModelPlanGroup(plan = "个人套餐", models = listOf("GLM-5.4"))),
         )
-        val sections = buildModelSections(info)
+        val sections = buildModelSections(info, fallbackGroupLabel = "其他")
         assertEquals(1, sections.size)
         assertEquals("个人套餐", sections.single().plan)
     }

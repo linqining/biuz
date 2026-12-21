@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- en 镜像表（zh 源 = values/strings.xml）。双语对账纪律：每个键两表同形，
-     改键必须双表同批；键名/占位符类型完全一致（%1$s/%1$d/%%），禁漂移。 -->
+     改键必须双表同批；键名/占位符类型完全一致（%1$s/%1$d/%%），禁漂移。
+     域表 strings_walk_{chat,list,nonui}.xml 的 en 镜像同在本目录（zh 源在 values/ 同名文件）。 -->
 <resources>
     <!-- 顶栏 -->
     <string name="chat_title">Task chat</string>
@@ -26,6 +27,10 @@
     <!-- R3 top-bar search + overflow menu (iOS ChatView search/menu parity) -->
     <string name="chat_search_placeholder">Search loaded messages…</string>
     <string name="chat_search_hits">%1$d hits</string>
+    <plurals name="chat_search_hits_pl">
+        <item quantity="one">%1$d hit</item>
+        <item quantity="other">%1$d hits</item>
+    </plurals>
     <string name="chat_search_no_hits">No matches</string>
     <string name="chat_menu_changes">Changes</string>
     <string name="chat_menu_files">Files</string>
@@ -74,8 +79,16 @@
     <string name="chat_turn_worked_for">Worked %1$s</string>
     <string name="chat_turn_stopped">Stopped</string>
     <string name="chat_turn_summary_explore">Explore %1$d items</string>
+    <plurals name="chat_turn_summary_explore_pl">
+        <item quantity="one">Explore %1$d item</item>
+        <item quantity="other">Explore %1$d items</item>
+    </plurals>
     <string name="chat_turn_summary_command">Run %1$d commands</string>
     <string name="chat_turn_summary_change">Change %1$d files</string>
+    <plurals name="chat_turn_summary_change_pl">
+        <item quantity="one">Change %1$d file</item>
+        <item quantity="other">Change %1$d files</item>
+    </plurals>
     <string name="chat_turn_summary_reasoning">Reasoning ×%1$d</string>
     <string name="chat_thinking_header">Thinking…</string>
     <string name="chat_thinking_done">Thought for a bit</string>
@@ -128,7 +141,9 @@
     <string name="chat_plan_card_open">View full plan</string>
 
     <!-- 审批/交互卡 -->
-    <string name="chat_card_permission_title">Critical operation awaiting approval</string>
+    <string name="chat_card_permission_title">Key operation awaiting approval</string>
+    <string name="chat_card_field_type">Type</string>
+    <string name="chat_card_field_path">Path</string>
     <string name="chat_card_scope_once">Just once</string>
     <string name="chat_card_scope_always">Always allow (be careful)</string>
     <string name="chat_card_approve">Approve</string>
@@ -139,15 +154,8 @@
     <string name="settings_row_font_size_sub">Scales text only; icons and spacing unaffected</string>
     <string name="settings_row_behavior_sub">Approval response / ask auto-continue / stream rendering (desktop-side)</string>
     <string name="settings_row_stream_todos_sub">Expand TodoWrite tool cards in the conversation stream</string>
-    <!-- D18 basic settings rows (iOS SettingsView :433-469 order; consistency round R2) -->
-    <string name="settings_row_model">Model settings</string>
-    <string name="model_section_title">Models</string>
-    <string name="model_page_loading">Loading model list…</string>
-    <string name="model_page_not_connected">Desktop not connected · the model list syncs after connecting</string>
-    <string name="model_page_empty">Desktop returned no model list</string>
-    <string name="model_page_load_failed">Failed to load the model list · reopen this page to retry</string>
-    <string name="model_page_readonly_hint">Binding is controlled by the desktop · switch models from the chat composer</string>
-    <string name="model_page_tap_hint">Bound by the desktop while connected · tap the model chip in the chat composer to switch</string>
+    <!-- D18 basic settings rows (iOS SettingsView :433-469 order; consistency round R2)
+         The "Model settings" row and model-page strings were removed with the page (2026-12-21: no RPC to change the desktop default model) -->
     <string name="settings_row_diagnostics">Diagnostics &amp; logs</string>
     <string name="settings_row_diagnostics_sub">Export connection logs for issue reports</string>
     <string name="diagnostics_title">Diagnostics</string>
@@ -240,9 +248,9 @@
     <string name="composer_retry">Retry</string>
 
     <!-- 协作模式 chips 与面板 -->
-    <string name="composer_mode_plan">Plan</string>
-    <string name="composer_mode_build">Build</string>
-    <string name="composer_mode_edit">Auto-edit</string>
+    <string name="composer_mode_plan">Plan mode</string>
+    <string name="composer_mode_build">Ask before changes</string>
+    <string name="composer_mode_edit">Edit automatically</string>
     <string name="composer_mode_yolo">Full access</string>
     <string name="composer_mode_guarded">Autonomous</string>
     <string name="composer_mode_panel_title">Collaboration mode</string>
@@ -257,7 +265,6 @@
     <string name="slash_plan_switched">Plan mode enabled</string>
 
     <!-- 模型/思考 chips 与面板 -->
-    <string name="composer_thought_prefix">Think·%1$s</string>
     <string name="composer_thought_select">Select effort</string>
     <string name="change_summary_separate_edits">Separate edits</string>
     <string name="composer_model_panel_title">Model</string>
@@ -338,8 +345,8 @@
     <!-- 设置页 -->
     <string name="settings_title">Settings</string>
     <!-- Computers & Account group (Android-iOS parity round; mirrors iOS SettingsView H1 merge) -->
-    <string name="settings_group_computer_account">Computers &amp; Account</string>
-    <string name="settings_row_pairing">Devices &amp; Pairing</string>
+    <string name="settings_group_computer_account">Computer &amp; account</string>
+    <string name="settings_row_pairing">Devices &amp; pairing</string>
     <string name="settings_row_pairing_sub">Paired computers and connection status</string>
     <string name="settings_row_account">Account</string>
     <string name="settings_row_account_sub_fmt">Coding Plan · %1$s</string>
@@ -347,8 +354,8 @@
     <string name="settings_account_value_out">Signed out</string>
     <string name="settings_account_value_expired">Expired</string>
     <string name="settings_account_sub_anonymous">No sign-in needed to connect to your desktop</string>
-    <string name="settings_row_add_server">Add a computer</string>
-    <string name="settings_row_add_server_sub">Scan / Clipboard</string>
+    <string name="settings_row_add_server">Add server</string>
+    <string name="settings_row_add_server_sub">Scan / clipboard</string>
     <string name="settings_group_data">Data &amp; stats</string>
     <string name="settings_row_usage">Usage stats</string>
     <string name="settings_row_usage_sub">Syncs desktop usage once connected</string>
@@ -448,6 +455,7 @@
     <string name="connect_step_4">v4 handshake</string>
     <string name="connect_step_5">Workspace</string>
     <string name="connect_connecting_fmt">Connecting to %1$s</string>
+    <string name="connect_connecting_relay">Cloud relay · auth handshake &amp; bridge setup</string>
     <string name="connect_progress_fmt">Connecting · %1$d/%2$d</string>
     <string name="connect_failed_fmt">Connection failed · %1$s</string>
     <string name="connect_retry">Retry connection</string>
@@ -559,6 +567,10 @@
     <string name="files_loading">Loading changes…</string>
     <string name="files_more_notice">Showing the first 20 files only · view more changes on the desktop</string>
     <string name="files_n_files">%1$d files</string>
+    <plurals name="files_n_files_pl">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="files_tab_branch">Branch</string>
     <string name="files_tab_session">This session</string>
     <string name="files_tab_staged">Staged</string>
@@ -603,6 +615,10 @@
     <string name="tree_workspace_unconnected">Not connected</string>
     <string name="wf_actor_default">Subagent</string>
     <string name="wf_actor_tasks">%1$d tasks</string>
+    <plurals name="wf_actor_tasks_pl">
+        <item quantity="one">%1$d task</item>
+        <item quantity="other">%1$d tasks</item>
+    </plurals>
     <string name="wf_artifact_load_failed">Failed to load artifact content · desktop did not respond</string>
     <string name="wf_artifact_loading">Loading artifact content…</string>
     <string name="wf_artifact_unsupported">This artifact type cannot be previewed on mobile · view it on the desktop</string>
@@ -668,7 +684,10 @@
     <string name="works_act_resume">Resume</string>
     <string name="works_act_output">Output</string>
     <string name="composer_model_other_group">Other</string>
-    <string name="composer_model_group_count">%1$d models</string>
+    <plurals name="composer_model_group_count_pl">
+        <item quantity="one">%1$d model</item>
+        <item quantity="other">%1$d models</item>
+    </plurals>
     <string name="composer_model_search">Search models</string>
     <string name="composer_model_recents">Recent</string>
     <string name="composer_model_no_match">No matching model</string>
@@ -752,12 +771,12 @@
     <string name="cap_plugins_empty">No plugins installed on the desktop</string>
     <string name="cap_plugins_empty_hint">Plugins installed from the desktop marketplace are listed here.</string>
     <string name="appearance_title">Appearance</string>
-    <string name="appearance_system">Follow system</string>
-    <string name="appearance_hint">Light theme by default. Choose Follow system to switch with the system setting, or a fixed option to keep that theme at all times.</string>
+    <string name="appearance_system">System</string>
+    <string name="appearance_hint">Light theme by default. Choose System to switch with the device setting, or a fixed option to keep that theme at all times.</string>
     <string name="settings_row_appearance">Appearance</string>
     <string name="settings_row_appearance_sub">Follow system / Light / Dark</string>
 <!-- ============ 028 Desktop settings sync (iOS DesktopSettingsPage counterpart) ============ -->
-    <string name="desktop_settings_title">Desktop Settings</string>
+    <string name="desktop_settings_title">Desktop settings</string>
     <string name="desktop_settings_sub_connected">Read and update desktop settings</string>
     <string name="desktop_settings_sub_disconnected">Connect to the desktop to read and write</string>
     <string name="desktop_loading">Loading desktop settings…</string>
@@ -836,17 +855,25 @@
     <string name="automation_none">No scheduled tasks</string>
     <string name="automation_none_hint">Automations created on the desktop appear here with their schedule and history</string>
     <string name="automation_error_hint">Check that the desktop is online and retry</string>
+    <string name="automation_load_failed_fmt">Failed to load automations · %1$s</string>
     <string name="automation_summary">%1$d scheduled tasks · scheduled by the desktop</string>
+    <plurals name="automation_summary_pl">
+        <item quantity="one">%1$d scheduled task · scheduled by the desktop</item>
+        <item quantity="other">%1$d scheduled tasks · scheduled by the desktop</item>
+    </plurals>
     <string name="automation_enabled">Enabled</string>
     <string name="automation_disabled">Disabled</string>
     <string name="automation_runs_title">Run history</string>
     <string name="automation_runs_count">Ran %1$d times</string>
+    <plurals name="automation_runs_count_pl">
+        <item quantity="one">Ran %1$d time</item>
+        <item quantity="other">Ran %1$d times</item>
+    </plurals>
     <string name="automation_runs_empty">No runs yet · collapse and re-expand to retry</string>
     <string name="automation_status_success">Success</string>
     <string name="automation_status_failed">Failed</string>
     <string name="automation_status_running">Running</string>
     <string name="settings_row_automation_sub">Scheduled tasks and triggers</string>
-    <string name="settings_row_personalization_sub">Set up in the local desktop app</string>
     <string name="settings_row_subagents_sub">Subagent definitions (read-only)</string>
     <string name="settings_row_hooks_sub">Task lifecycle hooks (read-only)</string>
     <string name="settings_row_projects_sub">Sidebar and removed projects (read-only)</string>
@@ -856,10 +883,6 @@
     <string name="whiteboard_added_to_chat">Added to chat attachments</string>
     <string name="whiteboard_add_failed">Failed to add \u2014 attachment was rejected</string>
     <string name="whiteboard_clear">Clear</string>
-    <!-- ============ 027 Personalization (web LocalOnlyPersonalizationHint, no RPC) ============ -->
-    <string name="personalization_title">Personalization</string>
-    <string name="personalization_description">Add custom instructions to personalize the Agent\'s replies. Instructions apply to future sessions of the Agent on your machine; configure remote devices separately.</string>
-    <string name="personalization_local_only">Personalization instructions can only be set in the local desktop app. Open the “Personalization” settings on the desktop.</string>
     <!-- ============ 024 Hooks (hooks.loadHooks read-only) ============ -->
     <string name="hooks_title">Hooks</string>
     <string name="hooks_not_connected_hint">Hooks are managed on the desktop; connect to sync the list here</string>
@@ -867,7 +890,15 @@
     <string name="hooks_none">No hooks</string>
     <string name="hooks_none_hint">Hooks created on the desktop appear here with their events and commands</string>
     <string name="hooks_summary_enabled">%1$d hooks · master switch enabled</string>
+    <plurals name="hooks_summary_enabled_pl">
+        <item quantity="one">%1$d hook · master switch enabled</item>
+        <item quantity="other">%1$d hooks · master switch enabled</item>
+    </plurals>
     <string name="hooks_summary_disabled">%1$d hooks · master switch disabled</string>
+    <plurals name="hooks_summary_disabled_pl">
+        <item quantity="one">%1$d hook · master switch disabled</item>
+        <item quantity="other">%1$d hooks · master switch disabled</item>
+    </plurals>
     <string name="hooks_group_installed">Installed (%1$d)</string>
     <string name="hooks_group_plugin">Plugins (%1$d)</string>
     <string name="hooks_group_legacy">Legacy (%1$d)</string>
@@ -888,6 +919,10 @@
     <string name="subagents_group_plugin">Plugin profiles (%1$d)</string>
     <string name="subagents_tools_all">All tools</string>
     <string name="subagents_tools_count">%1$d tools</string>
+    <plurals name="subagents_tools_count_pl">
+        <item quantity="one">%1$d tool</item>
+        <item quantity="other">%1$d tools</item>
+    </plurals>
     <string name="subagents_new_title">New Subagent</string>
     <string name="subagents_edit_title">Edit Subagent</string>
     <string name="subagents_field_name">Name</string>
@@ -911,6 +946,10 @@
     <string name="projects_pinned">Pinned</string>
     <string name="projects_missing">Folder missing</string>
     <string name="projects_task_count">%1$d sessions</string>
+    <plurals name="projects_task_count_pl">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
     <string name="projects_removed_title">Removed projects (%1$d)</string>
     <string name="projects_removed_badge">Removed</string>
     <string name="projects_restore">Restore</string>
@@ -937,6 +976,10 @@
     <string name="gate_connecting">Connecting to desktop…</string>
     <string name="gate_failed">Cannot reach the desktop</string>
     <string name="gate_disconnected">Disconnected from desktop</string>
+    <!-- F-1 auto-reconnect after a drop (iOS wording) -->
+    <string name="gate_auto_reconnecting">Disconnected · reconnecting…</string>
+    <string name="gate_auto_reconnecting_progress_fmt">%1$d/%2$d · %3$s</string>
+    <string name="gate_auto_reconnect_failed_fmt">Automatic reconnect failed: %1$s</string>
     <string name="gate_reconnect">Reconnect now</string>
     <string name="gate_login">Sign in to Z.ai</string>
     <string name="gate_rescan">Scan again to pair</string>
@@ -982,11 +1025,15 @@
     <string name="chat_api_retry_in_seconds">in ~%1$ds</string>
     <string name="chat_api_retry_soon">retrying shortly</string>
     <string name="changes_files_count_fmt">%1$d files</string>
+    <plurals name="changes_files_count_fmt_pl">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="changes_reverted_badge">Reverted</string>
     <string name="subagent_stop">Stop</string>
     <string name="goal_edit">Edit</string>
-    <string name="goal_edit_title">Edit Goal</string>
-    <string name="goal_edit_send">Send Goal</string>
+    <string name="goal_edit_title">Edit goal</string>
+    <string name="goal_edit_send">Send goal</string>
     <string name="files_push">Push</string>
     <string name="files_pushing">Pushing…</string>
     <!-- ============ Phase 1 Viewport & IA Slimming ============ -->
@@ -1021,7 +1068,10 @@
     <string name="err_details_hide">Hide details</string>
     <string name="fork_created_human">Forked chat created</string>
     <string name="fork_created_human_named_fmt">Forked chat created · %1$s</string>
-    <string name="home_global_search_placeholder">Search chats &amp; files…</string>
+    <!-- A-D19（2026-12-20 第 10/14 轮小屏英文）：原文「Search chats & files…」在 360dp 搜索入口（与 Files / Changes
+         两枚胶囊同行）被省略成「Search chats & file…」；缩短为与 iOS「Search chats」同词面（入口进统一搜索，进去后
+         有「全部 / 会话 / 文件」scope 胶囊，文件可搜不靠这行提示） -->
+    <string name="home_global_search_placeholder">Search chats…</string>
     <string name="home_quick_files">Files</string>
     <string name="home_quick_changes">Changes</string>
     <string name="files_mention_to_chat">Mention in chat (@)</string>
@@ -1035,11 +1085,23 @@
     <string name="code_wrap_on">Wrap On</string>
     <string name="code_wrap_off">Wrap Off</string>
     <string name="wake_pending_approvals_banner">%1$d pending approvals · Review now →</string>
+    <plurals name="wake_pending_approvals_banner_pl">
+        <item quantity="one">%1$d pending approval · Review now →</item>
+        <item quantity="other">%1$d pending approvals · Review now →</item>
+    </plurals>
     <string name="notif_channel_running_name">Running Tasks</string>
     <string name="notif_channel_running_desc">Silent ongoing status while desktop tasks are running</string>
     <string name="notif_running_single_title">Running: %1$s</string>
     <string name="notif_running_multi_title">%1$d tasks running on desktop</string>
+    <plurals name="notif_running_multi_title_pl">
+        <item quantity="one">%1$d task running on desktop</item>
+        <item quantity="other">%1$d tasks running on desktop</item>
+    </plurals>
     <string name="notif_running_with_pending_body">%1$d pending approvals · Tap to review</string>
+    <plurals name="notif_running_with_pending_body_pl">
+        <item quantity="one">%1$d pending approval · Tap to review</item>
+        <item quantity="other">%1$d pending approvals · Tap to review</item>
+    </plurals>
     <string name="notif_running_clean_body">Tap to view live progress and file changes</string>
     <string name="quick_seal_phrase_continue">Continue</string>
     <string name="quick_seal_phrase_plan_only">Propose plan first without editing code</string>
@@ -1064,4 +1126,96 @@
     <string name="files_push_detail_with_ahead_fmt">Remote: %1$s · Unpushed commits: %2$d</string>
     <string name="files_push_detail_remote_fmt">Remote: %1$s</string>
     <string name="cap_start_chat_cta">Start Chat →</string>
+    <string name="composer_delivery_now">Send now</string>
+    <string name="composer_delivery_queue">Queue</string>
+    <string name="composer_delivery_guide">Guide</string>
+    <string name="composer_delivery_panel_title">Delivery mode</string>
+    <string name="composer_delivery_now_detail">Local default · messages delivered one by one</string>
+    <string name="composer_delivery_queue_detail">Messages sent mid-turn are queued and delivered after the turn</string>
+    <string name="composer_delivery_guide_detail">Injected into the current turn as guidance</string>
+    <string name="scan_viewfinder_title">Point at the QR code shown by the desktop</string>
+    <string name="scan_title">Scan to connect</string>
+    <string name="connect_use_link">Use</string>
+    <string name="new_session_default_workspace">Default workspace</string>
+    <string name="new_session_default_model">Default model</string>
+    <string name="new_session_default_thought">Default thinking</string>
+    <string name="new_session_row_workspace">Workspace</string>
+    <string name="new_session_attach_mention">@ Mention files</string>
+    <string name="new_session_attach_photo">Photos</string>
+    <string name="settings_appearance_light">Seal · Light</string>
+    <string name="settings_appearance_dark">Seal · Dark</string>
+    <string name="settings_row_offpeak">Off-peak task</string>
+    <string name="settings_row_offpeak_sub">Background tasks queued for off-peak hours</string>
+    <string name="settings_row_auto_archive">Auto-archive</string>
+    <string name="settings_row_auto_archive_sub">Tasks older than the retention period are archived automatically</string>
+    <string name="settings_need_connection">Available after connecting to the desktop</string>
+    <string name="settings_load_failed">Couldn\'t load settings (connection lost or not supported by this desktop)</string>
+    <string name="settings_load_failed_short">Couldn\'t load settings</string>
+    <string name="settings_write_failed_fmt">Couldn\'t save: %1$s</string>
+    <string name="settings_loading">Loading…</string>
+    <string name="behavior_title">Behavior</string>
+    <string name="behavior_group_interaction">Interaction</string>
+    <string name="behavior_approval_response">Approval response</string>
+    <string name="behavior_queue">Queue and wait for confirmation</string>
+    <string name="behavior_guide">Guide step by step</string>
+    <string name="behavior_ask_auto">Auto-continue questions</string>
+    <string name="behavior_ask_auto_sub">Continue automatically with the default answer when the agent asks</string>
+    <string name="behavior_group_data">Data</string>
+    <string name="behavior_modelio">Retain full model input/output</string>
+    <string name="behavior_modelio_sub">Keep only recent turns to save disk when off</string>
+    <string name="behavior_footer">These settings are written to the desktop and take effect immediately.</string>
+    <string name="autoarchive_title">Auto-archive</string>
+    <string name="autoarchive_switch_title">Archive old tasks automatically</string>
+    <string name="autoarchive_switch_sub">Tasks past the retention period are moved to archives</string>
+    <string name="autoarchive_retention">Retention period</string>
+    <string name="autoarchive_days_fmt">%1$d days</string>
+    <string name="autoarchive_footer">This setting is written to the desktop and takes effect there.</string>
+    <string name="appearance_ui_font_fmt">UI font size (%1$d px)</string>
+    <string name="appearance_code_preview">Code preview</string>
+    <string name="appearance_code_font">Code font size</string>
+    <string name="appearance_line_numbers">Show line numbers</string>
+    <string name="appearance_wrap">Wrap long lines</string>
+    <string name="cap_skill_create_fail">Couldn\'t start a chat. Please try again later.</string>
+    <string name="cap_offpeak_empty">No off-peak tasks yet</string>
+    <string name="cap_offpeak_empty_hint">Background tasks the desktop queues for off-peak hours will appear here</string>
+    <string name="cap_mcp_trusted">Trusted</string>
+    <string name="cap_mcp_trust">Trust</string>
+    <string name="cap_mcp_trust_confirm_fmt">Trust MCP server “%1$s”?</string>
+    <string name="cap_mcp_untrust_confirm_fmt">Revoke trust for “%1$s”?</string>
+    <string name="cap_mcp_digest_fmt">Workspace MCP declaration digest: %1$s…</string>
+    <string name="cap_mcp_trust_allow">Trust and allow</string>
+    <string name="cap_mcp_untrust">Revoke trust</string>
+    <string name="subagent_enabled_fmt">Enabled %1$s</string>
+    <string name="subagent_disabled_fmt">Disabled %1$s</string>
+    <string name="subagent_inherit_restored">Restored to inherit defaults</string>
+    <string name="subagent_follow_model">Set to follow the main model</string>
+    <string name="subagent_model_set_fmt">Set to %1$s</string>
+    <string name="subagent_model_thought_set_fmt">Set to %1$s / %2$s</string>
+    <string name="subagent_created_fmt">Created %1$s</string>
+    <string name="subagent_saved_fmt">Saved %1$s</string>
+    <string name="subagent_deleted_fmt">Deleted %1$s</string>
+    <string name="feedback_thumb_up">Like</string>
+    <string name="feedback_thumb_down">Dislike</string>
+    <string name="chat_msg_quote_composer">Quote into composer</string>
+    <string name="chat_msg_ask_new_chat">Ask in a new chat</string>
+    <string name="tool_cmd_collapse">Hide full command</string>
+    <string name="tool_cmd_expand">Show full command</string>
+    <string name="userinput_progress_fmt">Question %1$d/%2$d</string>
+    <string name="userinput_sensitive_hint">Enter sensitive input</string>
+    <string name="change_summary_files_fmt">%1$d files changed</string>
+    <plurals name="change_summary_files_fmt_pl">
+        <item quantity="one">%1$d file changed</item>
+        <item quantity="other">%1$d files changed</item>
+    </plurals>
+    <string name="change_detail_failed_fmt">Couldn\'t load file details · %1$s</string>
+    <string name="change_detail_missing">The desktop returned no file details</string>
+    <string name="row_badge_pending">Pending</string>
+    <string name="row_badge_question">Question</string>
 </resources>
+
+
+
+
+
+
+

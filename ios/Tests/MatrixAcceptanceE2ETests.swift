@@ -181,16 +181,13 @@ final class MatrixAcceptanceE2ETests: XCTestCase {
         return true
     }
 
-    /// 连接替身并回到主界面（配对 → 冷启自动重连，与既有套件 connectAndEnterMain 同口径）
+    /// 连接替身并回到主界面（配对 → 冷启自动重连，与既有套件 connectAndEnterMain 同口径）。
+    /// 2026-12 IA：未配对根页 = ConnectHomeView（**无 Tab 栏**），开发者模式下直达
+    /// 「手动输入地址连接」——旧口径「设置 tab → 添加服务器」随 demo 三 Tab 撤除已不可达
+    /// （套件曾因此在首步「底部 Tab 栏应出现」整片假红）。
     private func connectAndEnterMain(_ application: XCUIApplication) {
-        let meTab = element(application, "12-tab-me")
-        XCTAssertTrue(meTab.waitForExistence(timeout: 10), "底部 Tab 栏应出现")
-        meTab.tap()
-        let addRow = element(application, "l4-row-add")
-        XCTAssertTrue(addRow.waitForExistence(timeout: 8), "设置页应有「添加服务器」行")
-        addRow.tap()
         let manualButton = element(application, "l1-btn-manual")
-        XCTAssertTrue(manualButton.waitForExistence(timeout: 8), "连接页应有手动输入入口")
+        XCTAssertTrue(manualButton.waitForExistence(timeout: 15), "未配对根页应有手动输入入口（开发者模式）")
         manualButton.tap()
         let hostField = element(application, "l1-field-host")
         XCTAssertTrue(hostField.waitForExistence(timeout: 8), "应进入手动连接页")
@@ -1133,37 +1130,6 @@ final class MatrixAcceptanceE2ETests: XCTestCase {
         snap(application, "matrix-p005-code-block-preview")
     }
 
-    func test23_providerRowsTranslatedAndModelRowTapHint() throws {
-        let application = launchDemo()
-        connectAndEnterMain(application)
-        openSettingsPage(application, rowIdentifier: "12-row-model")
-        // 连接态模型清单来自替身 model-selection.getView
-        XCTAssertTrue(element(application, "12-model-GLM-5.3").waitForExistence(timeout: 12),
-                      "连接态应呈现替身模型清单")
-        // providerName 优先（桌面权威名，即使英文也不被映射覆盖）
-        waitStaticText(application, containing: "Z.ai Account", timeout: 10,
-                       "providerName 在场应优先于内置 id 映射")
-        waitStaticText(application, containing: "Z.ai Starter", timeout: 6,
-                       "providerName 行应原样展示")
-        // providerName 缺席 → 内置 id 中文映射兜底（不再裸露 account:…）
-        waitStaticText(application, containing: "Z.ai 团队套餐", timeout: 6,
-                       "providerName 缺席应走内置 id 中文映射")
-        waitStaticText(application, containing: "BigModel 个人套餐", timeout: 6,
-                       "bigmodel 族应映射 BigModel 前缀中文名")
-        // 拒因四值中文化
-        waitStaticText(application, containing: "未认证", timeout: 6, "not-authenticated 应译出")
-        waitStaticText(application, containing: "未连接", timeout: 6, "not-connected 应译出")
-        waitStaticText(application, containing: "凭据校验失败", timeout: 6, "credential-failed 应译出")
-        waitStaticText(application, containing: "未订阅该套餐", timeout: 6, "not-entitled 应译出")
-        XCTAssertFalse(application.staticTexts["not-connected"].exists,
-                       "拒因原词不得上屏（2026-10-08 用户报障「没有翻译」）")
-        // 只读模型行点按 → 引导提示（不是静默无响应）
-        element(application, "12-model-GLM-5.3").tap()
-        XCTAssertTrue(element(application, "12-model-tap-hint").waitForExistence(timeout: 4),
-                      "只读模型行点按应出现切换引导提示")
-        snap(application, "provider-rows-translated")
-    }
-
     // MARK: - 会话内模型面板空清单死锁根修（2026-10-08 用户报障「模型和思考强度选不了」）
 
     /// getView 失败 + state.modelSelection 在场 → overlay 种出「非 nil 但空」的
@@ -1413,21 +1379,14 @@ final class MatrixAcceptanceE2ETests: XCTestCase {
         snap(application, "matrix-v139-input-prediction")
     }
 
-    // MARK: - 屏 027/024/026/018 设置四页（RemoteSettingsExtrasViews；替身 3 handler）
+    // MARK: - 屏 024/026/018 设置三页（RemoteSettingsExtrasViews；替身 3 handler）
+    //（027 个性化指引页 2026-12-21 移除：零 RPC 的静态页，用户裁决）
 
-    /// 四页冷启直达（验收缝 013-设置:<route>）+ 替身数据断言（只读第一波）。
-    /// 连接一次（手动配对）后逐页 relaunchKeepState；027 是零服务调用指引页。
+    /// 三页冷启直达（验收缝 013-设置:<route>）+ 替身数据断言（只读第一波）。
+    /// 连接一次（手动配对）后逐页 relaunchKeepState。
     func test30_settingsExtrasFourPagesReadOnly() throws {
         let application = launchDemo()
         connectAndEnterMain(application)
-
-        // 027 个性化：指引文案在场（web LocalOnlyPersonalizationHint 同口径，零 RPC）
-        relaunchKeepState(application, extra: ["-acceptance-route", "013-设置:personalization"])
-        waitStaticText(application, containing: "个性化指令仅支持在本地桌面端设置", timeout: 12,
-                       "个性化页应呈现「仅本地桌面端」指引（web 同口径）")
-        XCTAssertTrue(element(application, "27-local-only").waitForExistence(timeout: 6),
-                      "指引卡应在场")
-        snap(application, "matrix-027-personalization-guide")
 
         // 024 钩子：替身 3 条（zcode 已安装 / claude 旧版 / 待信任 workspace 钩子）
         relaunchKeepState(application, extra: ["-acceptance-route", "013-设置:hooks"])

@@ -649,12 +649,12 @@ final class ChatViewModel: InteractionDeciding {
     func forkFromMessage(_ message: ChatMessage) async -> (sessionId: String?, failure: String?) {
         guard let rowId = Int(message.id.replacingOccurrences(of: "row-", with: "")),
               let entityId = message.entityId, !entityId.isEmpty else {
-            return (nil, "该行不支持 fork（缺行游标）")
+            return (nil, String(localized: "该行不支持 fork（缺行游标）"))
         }
         let newSessionId = await store.forkConversation(
             conversationID, explicitTarget: (rowId, entityId))
         guard let newSessionId else {
-            return (nil, "fork 未返回新会话（桌面端版本或行游标不支持）")
+            return (nil, String(localized: "fork 未返回新会话（桌面端版本或行游标不支持）"))
         }
         return (newSessionId, nil)
     }
@@ -1227,6 +1227,11 @@ final class ChatViewModel: InteractionDeciding {
         conversation = await store.cachedConversation(conversationID)
         // 投影错误首屏取一次（冷启进会话时 observe 可能晚于 load，不取则首帧无错误横幅）
         await refreshSessionError()
+        // 协作模式桌面投影首屏同取一次（2026-12-20 走查 D32）：持久值只是「上次已知桌面
+        // 真值」——桌面侧改过、而快照事件尚未流经 observe 时首帧胶囊显示旧值（英文轮三配置
+        // 首张会话图「Plan mode」、打开面板后才成「Ask before changes」，与面板 ✓ 不一致）。
+        // 纯内存读；Android 初载路径已同取（ChatViewModel.kt refreshCollaborationModeProjection）。
+        await refreshCollaborationModeProjection()
         isLoading = false
         // 消息区自动恢复（切换失败回滚/中继瞬断兜底）：load 以失败收尾时退避自动重试，
         // 不必等用户点「重试」；成功收尾则复位预算并撤销挂起的重试
@@ -1516,7 +1521,7 @@ final class ChatViewModel: InteractionDeciding {
         recordControlDiag("resolve optionId=\(optionId)", workId: interaction.id, ack: ack)
         beginStampIfAuthoritative(interaction, ack: ack, approved: approved)
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "审批")
+        return Self.controlFeedback(ack, verb: String(localized: "审批"))
     }
 
     /// 计划审批载荷构造（对齐上游 CLI interaction-broker.ts:457-476, 551-598 与
@@ -1576,7 +1581,7 @@ final class ChatViewModel: InteractionDeciding {
         recordControlDiag("planResolve action=\(action)", workId: interaction.id, ack: ack)
         beginStampIfAuthoritative(interaction, ack: ack, approved: action == "accept")
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "计划决议")
+        return Self.controlFeedback(ack, verb: String(localized: "计划决议"))
     }
 
     /// userInput / AskUserQuestion / MCP elicitation 应答（上游 resolveInteraction：
@@ -1593,7 +1598,7 @@ final class ChatViewModel: InteractionDeciding {
             beginStampIfAuthoritative(interaction, ack: ack, approved: true)
         }
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "回答")
+        return Self.controlFeedback(ack, verb: String(localized: "回答"))
     }
 
     // MARK: workspace hook 信任审核（web 对齐：respond/request/revoke；返回失败文案，
@@ -1610,7 +1615,7 @@ final class ChatViewModel: InteractionDeciding {
         recordControlDiag("hookTrust ids=\(reviewItemIds.count)", workId: interaction.id, ack: ack)
         beginStampIfAuthoritative(interaction, ack: ack, approved: true)
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "信任")
+        return Self.controlFeedback(ack, verb: String(localized: "信任"))
     }
 
     /// 重新请求审核（requestWorkspaceHookReview；payload 缓存不在场/无 digest 时
@@ -1619,7 +1624,7 @@ final class ChatViewModel: InteractionDeciding {
     func requestWorkspaceHookReview() async -> String? {
         let ack = await store.requestWorkspaceHookReview(conversationID)
         recordControlDiag("hookReviewRequest", workId: nil, ack: ack)
-        return Self.controlFeedback(ack, verb: "请求审核")
+        return Self.controlFeedback(ack, verb: String(localized: "请求审核"))
     }
 
     /// 撤销已信任 hook 项（revokeWorkspaceHookTrust；写桌面信任账本——UI 侧确认
@@ -1629,7 +1634,7 @@ final class ChatViewModel: InteractionDeciding {
         let ack = await store.revokeWorkspaceHookTrust(conversationID, reviewItemIds: reviewItemIds)
         recordControlDiag("hookRevoke ids=\(reviewItemIds.count)", workId: nil, ack: ack)
         await refreshPendingInteractions()
-        return Self.controlFeedback(ack, verb: "撤销信任")
+        return Self.controlFeedback(ack, verb: String(localized: "撤销信任"))
     }
 
     /// 桌面端模型选择变化流（model-selection.onDidChange 驱动 chips 刷新 + 思考档词表重查）
@@ -2277,7 +2282,7 @@ final class ChatViewModel: InteractionDeciding {
               let entityId = message.toolCall?.entityId else { return }
         let ack = await store.retryTurn(conversationID, rowId: rowId, entityId: entityId)
         recordControlDiag("retry", workId: nil, ack: ack)
-        if let failure = Self.controlFeedback(ack, verb: "重试") {
+        if let failure = Self.controlFeedback(ack, verb: String(localized: "重试")) {
             inlineFailureText = failure
             lastRetryableCommand = { [weak self] in
                 await self?.retryTurn(rowId: rowId)

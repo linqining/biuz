@@ -86,6 +86,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -195,6 +196,7 @@ fun FilesScreen(
     val fileStore = surface.file
     val conversationStore = surface.conversation
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val isDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
     val isEnglishLocale = remember {
         java.util.Locale.getDefault().language.startsWith("en", ignoreCase = true)
@@ -601,7 +603,7 @@ fun FilesScreen(
                             color = BiuZDel,
                         )
                         Text(
-                            text = stringResource(R.string.files_n_files, files.size),
+                            text = pluralStringResource(R.plurals.files_n_files_pl, files.size, files.size),
                             style = TextStyle(fontSize = 12.sp),
                             color = BiuZText3,
                         )
@@ -985,6 +987,8 @@ fun FilesScreen(
     }
 
     if (pushConfirmOpen) {
+        // 结果文案模板在 Composable 作用域先解析（回调协程内不可调 stringResource）
+        val pushedBase = stringResource(R.string.files_pushed)
         val branchDisplay = repoSummary?.branchName?.takeIf { it.isNotBlank() }
         val remoteDisplay = repoSummary?.remoteName?.takeIf { it.isNotBlank() } ?: "origin"
         val aheadCount = repoSummary?.ahead
@@ -1010,15 +1014,15 @@ fun FilesScreen(
                         val outcome = fileStore.gitPush()
                         pushing = false
                         pushMessage = if (!outcome.errorMessage.isNullOrEmpty()) {
-                            "推送失败：${outcome.errorMessage}"
+                            context.getString(R.string.files_push_fail_fmt, outcome.errorMessage.orEmpty())
                         } else {
-                            "已推送" + ((outcome.target ?: remoteDisplay).takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+                            pushedBase + ((outcome.target ?: remoteDisplay).takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
                         }
                         if (outcome.errorMessage.isNullOrEmpty() && source == DiffSource.Branch) {
                             applyFetch(fileStore, source, replacesExisting = false)
                         }
                     }
-                }) { Text("确认推送", color = BiuZSeal) }
+                }) { Text(stringResource(R.string.files_push_confirm), color = BiuZSeal) }
             },
             dismissButton = {
                 TextButton(onClick = { pushConfirmOpen = false }) {
@@ -1487,7 +1491,7 @@ fun FileTreeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AccountTree,
-                        contentDescription = "图谱",
+                        contentDescription = stringResource(R.string.files_cd_graph),
                         tint = BiuZText2,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1502,7 +1506,7 @@ fun FileTreeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Commit,
-                        contentDescription = "提交",
+                        contentDescription = stringResource(R.string.files_cd_commit),
                         tint = BiuZAccent,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1526,7 +1530,7 @@ fun FileTreeScreen(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.FilterList,
-                    contentDescription = "仅变更",
+                    contentDescription = stringResource(R.string.files_cd_changes_only),
                     tint = if (showChangedOnly) BiuZAccent else BiuZText2,
                     modifier = Modifier.size(18.dp),
                 )
@@ -1578,8 +1582,17 @@ fun FileTreeScreen(
                             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                         ) {
                             Text(text = "⚠", fontSize = 12.sp, color = BiuZOrange)
+                            // 读面失败原文（:store 的中文常量）经人话翻译层——与全屏文件页同口径，
+                            // 英文态不再直出中文（2026-12-20 模拟器走查实证）
+                            val failureText = remember(failure) {
+                                HumanErrorTranslator.translate(
+                                    failure,
+                                    isEnglish = java.util.Locale.getDefault().language.startsWith("en", ignoreCase = true),
+                                    domainHint = "file",
+                                ).humanMessage
+                            }
                             Text(
-                                text = failure,
+                                text = failureText,
                                 style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                                 color = BiuZOrange,
                                 maxLines = 2,
@@ -1651,6 +1664,9 @@ fun FileTreeScreen(
                     }
                 }
                 items(visibleRows, key = { it.id }) { node ->
+                    // 复制提示文案在行组合期解析成局部 val（onClick 回调内不可调 stringResource）
+                    val copiedMentionHint = stringResource(R.string.files_copied_mention_paste_fmt, node.name)
+                    val copiedPathHint = stringResource(R.string.files_copied_path_fmt, node.path)
                     TreeRow(
                         node = node,
                         expanded = node.id in expanded,
@@ -1674,14 +1690,14 @@ fun FileTreeScreen(
                                     onMentionToChat(mention)
                                 } else {
                                     clipboard.setText(AnnotatedString("$mention "))
-                                    copyHint = "已复制引用 ${node.name}，可粘贴到会话"
+                                    copyHint = copiedMentionHint
                                 }
                             }
                         } else null,
                         showQuickMention = !node.isDirectory && onMentionToChat != null,
                         onCopyPath = {
                             clipboard.setText(AnnotatedString(node.path))
-                            copyHint = "已复制路径 ${node.path}"
+                            copyHint = copiedPathHint
                         },
                     )
                 }
@@ -1808,7 +1824,7 @@ private fun TreeRow(
         }
         onCopyPath?.let { act ->
             DropdownMenuItem(
-                text = { Text("复制路径") },
+                text = { Text(stringResource(R.string.files_copy_path)) },
                 onClick = { menuOpen = false; act() },
                 modifier = Modifier.sizeIn(minHeight = 44.dp),
             )
@@ -1833,6 +1849,9 @@ private fun GitCommitModalSheet(
     var committing by remember { mutableStateOf(false) }
     var confirmCommitOpen by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    // 回调协程内不可调 stringResource——结果文案模板在组合期先解析
+    val context = LocalContext.current
+    val genFailText = stringResource(R.string.files_commit_gen_fail)
 
     LaunchedEffect(fileStore) {
         identityLoading = true
@@ -1852,13 +1871,13 @@ private fun GitCommitModalSheet(
                 .padding(BiuZSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
         ) {
-            Text("Git 提交", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
+            Text(stringResource(R.string.files_git_commit_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
             val idMissing = !identityLoading && identity?.isComplete != true
             Text(
                 text = when {
-                    identityLoading -> "正在检查桌面端 Git 身份…"
+                    identityLoading -> stringResource(R.string.files_git_identity_checking)
                     identity?.displayText?.isNotEmpty() == true -> identity?.displayText.orEmpty()
-                    else -> "桌面端未配置 Git 用户名或邮箱，提交不可用"
+                    else -> stringResource(R.string.files_git_identity_missing)
                 },
                 fontSize = 12.sp,
                 color = if (idMissing) BiuZOrange else BiuZText3,
@@ -1875,12 +1894,12 @@ private fun GitCommitModalSheet(
                     .border(1.dp, BiuZBorderStrong, BiuZRadius.medium)
                     .padding(BiuZSpacing.md),
                 decorationBox = { inner ->
-                    if (message.isEmpty()) Text("输入提交说明", fontSize = 14.sp, color = BiuZText3)
+                    if (message.isEmpty()) Text(stringResource(R.string.files_commit_msg_hint), fontSize = 14.sp, color = BiuZText3)
                     inner()
                 },
             )
             Text(
-                text = if (generating) "正在生成提交说明…" else "自动生成提交说明",
+                text = if (generating) stringResource(R.string.files_commit_gen_busy) else stringResource(R.string.files_commit_gen),
                 fontSize = 13.sp,
                 color = if (stagedPaths.isNotEmpty() && !generating) BiuZAccent else BiuZText3,
                 modifier = Modifier
@@ -1896,7 +1915,7 @@ private fun GitCommitModalSheet(
                             if (!generated.isNullOrBlank()) {
                                 message = generated
                             } else {
-                                statusText = "未能生成提交说明，请手动填写"
+                                statusText = genFailText
                             }
                         }
                     }
@@ -1904,7 +1923,7 @@ private fun GitCommitModalSheet(
             )
             if (!identityLoading && stagedPaths.isEmpty()) {
                 Text(
-                    text = "暂存区为空，请先在变更列表中批准/暂存文件后再提交",
+                    text = stringResource(R.string.files_commit_stage_empty),
                     fontSize = 12.sp,
                     color = BiuZOrange,
                 )
@@ -1912,7 +1931,8 @@ private fun GitCommitModalSheet(
             statusText?.let { Text(text = it, fontSize = 12.sp, color = BiuZOrange) }
             val canSubmit = !committing && !idMissing && stagedPaths.isNotEmpty() && message.isNotBlank()
             Text(
-                text = if (committing) "提交中…" else "提交变更（${stagedPaths.size} 个暂存文件）",
+                text = if (committing) stringResource(R.string.files_committing)
+                else stringResource(R.string.files_commit_act_fmt, stagedPaths.size),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (canSubmit) BiuZOnAccent else BiuZText3,
@@ -1932,8 +1952,8 @@ private fun GitCommitModalSheet(
     if (confirmCommitOpen) {
         AlertDialog(
             onDismissRequest = { confirmCommitOpen = false },
-            title = { Text("确认提交变更？") },
-            text = { Text("将提交 ${stagedPaths.size} 个已暂存文件：\n${message.trim()}") },
+            title = { Text(stringResource(R.string.files_commit_confirm_title)) },
+            text = { Text(pluralStringResource(R.plurals.files_commit_confirm_msg_fmt_pl, stagedPaths.size, stagedPaths.size, message.trim())) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmCommitOpen = false
@@ -1942,12 +1962,12 @@ private fun GitCommitModalSheet(
                         val outcome = fileStore.commit(message.trim())
                         committing = false
                         if (!outcome.errorMessage.isNullOrEmpty()) {
-                            statusText = "提交失败：${outcome.errorMessage}"
+                            statusText = context.getString(R.string.files_commit_fail_fmt, outcome.errorMessage.orEmpty())
                         } else {
                             onCommitted()
                         }
                     }
-                }) { Text("确认提交", color = BiuZAccent) }
+                }) { Text(stringResource(R.string.files_commit_confirm), color = BiuZAccent) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmCommitOpen = false }) {
@@ -1981,14 +2001,14 @@ private fun GitCommitGraphModalSheet(
                 .padding(BiuZSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
-            Text("提交图谱", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
+            Text(stringResource(R.string.files_graph_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BiuZText)
             snapshot?.comparisonText?.takeIf { it.isNotEmpty() }?.let { cmp ->
                 Text(text = cmp, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = BiuZText3)
             }
             when {
-                loading -> Text("加载中…", fontSize = 13.sp, color = BiuZText3)
+                loading -> Text(stringResource(R.string.preview_loading_more), fontSize = 13.sp, color = BiuZText3)
                 snapshot == null || snapshot?.commits.isNullOrEmpty() ->
-                    Text("暂无提交记录", fontSize = 13.sp, color = BiuZText3)
+                    Text(stringResource(R.string.files_graph_empty), fontSize = 13.sp, color = BiuZText3)
                 else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
                     items(snapshot?.commits.orEmpty(), key = { it.id }) { item ->
                         Column(
@@ -2158,7 +2178,7 @@ fun FilePreviewScreen(
                             clipboard.setText(AnnotatedString("$mention "))
                             android.widget.Toast.makeText(
                                 context,
-                                "已复制引用 $name",
+                                context.getString(R.string.files_copied_mention_fmt, name),
                                 android.widget.Toast.LENGTH_SHORT,
                             ).show()
                         }
@@ -2192,7 +2212,7 @@ fun FilePreviewScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Share,
-                        contentDescription = "分享",
+                        contentDescription = stringResource(R.string.files_cd_share),
                         tint = BiuZAccent,
                         modifier = Modifier.size(18.dp),
                     )
@@ -2271,12 +2291,13 @@ fun FilePreviewScreen(
                         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                     ) {
                         Text(
-                            text = if (ext == "pdf") "暂不支持移动端直接预览 PDF" else "二进制文件暂不支持文本预览",
+                            text = if (ext == "pdf") stringResource(R.string.files_preview_pdf)
+                            else stringResource(R.string.files_preview_binary),
                             style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                             color = BiuZText,
                         )
                         Text(
-                            text = "请在桌面端打开查看完整内容（$name）",
+                            text = stringResource(R.string.files_preview_desktop_fmt, name),
                             style = TextStyle(fontSize = 12.sp),
                             color = BiuZText3,
                         )
@@ -2381,7 +2402,8 @@ fun FilePreviewScreen(
                                 .testTag("09-font-size-cycle"),
                         )
                         Text(
-                            text = if (previewSettings.showLineNumbers) "行号 开" else "行号 关",
+                            text = if (previewSettings.showLineNumbers) stringResource(R.string.files_linenums_on)
+                            else stringResource(R.string.files_linenums_off),
                             fontSize = 11.sp,
                             color = if (previewSettings.showLineNumbers) BiuZAccent else BiuZText3,
                             modifier = Modifier
@@ -2398,7 +2420,8 @@ fun FilePreviewScreen(
                                 .testTag("09-line-numbers-toggle"),
                         )
                         Text(
-                            text = if (previewSettings.wrapLongLines) "换行 开" else "换行 关",
+                            text = if (previewSettings.wrapLongLines) stringResource(R.string.files_wrap_on)
+                            else stringResource(R.string.files_wrap_off),
                             fontSize = 11.sp,
                             color = if (previewSettings.wrapLongLines) BiuZAccent else BiuZText3,
                             modifier = Modifier

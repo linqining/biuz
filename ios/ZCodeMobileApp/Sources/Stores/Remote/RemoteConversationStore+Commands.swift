@@ -677,7 +677,7 @@ extension RemoteConversationStore {
                 localPinnedOverrides.removeValue(forKey: conversationID)
             }
             yieldConversationsReplaced()
-            _lastTaskWriteFailureText = Self.loadFailureText(verb: "置顶", error: error)
+            _lastTaskWriteFailureText = Self.loadFailureText(verb: String(localized: "置顶"), error: error)
         }
     }
 
@@ -795,7 +795,7 @@ extension RemoteConversationStore {
                 localTitleOverrides.removeValue(forKey: conversationID)
             }
             yieldConversationsReplaced()
-            _lastTaskWriteFailureText = Self.loadFailureText(verb: "改名", error: error)
+            _lastTaskWriteFailureText = Self.loadFailureText(verb: String(localized: "改名"), error: error)
         }
     }
 
@@ -870,7 +870,7 @@ extension RemoteConversationStore {
         } catch {
             localUnreadFlags[conversationID] = nil
             yieldConversationsReplaced()
-            _lastTaskWriteFailureText = Self.loadFailureText(verb: "标记未读", error: error)
+            _lastTaskWriteFailureText = Self.loadFailureText(verb: String(localized: "标记未读"), error: error)
         }
     }
 
@@ -949,7 +949,7 @@ extension RemoteConversationStore {
                     archivedTaskWorkspaces[taskId] = (rowPath, rowIdentity)
                     let conversation = Conversation(
                         id: taskId,
-                        title: summary?.title ?? item.objectValue?["title"]?.stringValue ?? "已归档会话",
+                        title: summary?.title ?? item.objectValue?["title"]?.stringValue ?? String(localized: "已归档会话"),
                         summary: summary?.lastAssistantPreview ?? item.objectValue?["lastAssistantPreview"]?.stringValue ?? String(localized: "已归档"),
                         directory: rowPath,
                         updatedAt: summary?.lastActivityAt ?? Date.distantPast,
@@ -989,7 +989,7 @@ extension RemoteConversationStore {
             _lastTaskWriteFailureText = ""
             return true
         } catch {
-            _lastTaskWriteFailureText = Self.loadFailureText(verb: "删除", error: error)
+            _lastTaskWriteFailureText = Self.loadFailureText(verb: String(localized: "删除"), error: error)
             return false
         }
     }

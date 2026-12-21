@@ -1,8 +1,10 @@
 package cn.biuz.android.app.ui.screen
 
+import cn.biuz.android.app.testing.ResourceStrings
 import cn.biuz.android.app.ui.PendingApprovalWakePolicy
 import cn.biuz.android.app.ui.Routes
 import cn.biuz.android.app.ui.chat.QuickSealPhrases
+import cn.biuz.android.app.ui.common.AppStringsHolder
 import cn.biuz.android.app.ui.common.CronHumanizer
 import cn.biuz.android.app.ui.common.PathFormatter
 import cn.biuz.android.app.ui.theme.BiuZAlpha
@@ -27,6 +29,12 @@ import kotlin.test.assertTrue
  * 待批唤醒横幅策略 (P-12)、快捷朱批短语 (P-12)、窄屏默认自动换行 (U-09) 与自动化运行会话跳转解析 (P-14)。
  */
 class Phase2BrandAndSuperpowersTest {
+
+    init {
+        // CronHumanizer 文案已收口资源（strings_walk_nonui.xml 单一真相源）：JVM 无 Android
+        // 资源，装 zh 解析器使断言中文词面继续成立（断言本身未改）。
+        AppStringsHolder.install(ResourceStrings.zh())
+    }
 
     @Test
     fun serifTokenAndReactivePaletteSwitchCleanly() {

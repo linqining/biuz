@@ -11,6 +11,8 @@ struct ServerAccountConfigView: View {
     /// G-028 刷新额度状态（真实重拉 + 结果反馈）
     @State private var isRefreshingQuota = false
     @State private var quotaRefreshNotice: String?
+    /// 刷新结果是否为失败态（取色依据——不靠中文关键词匹配文案）
+    @State private var quotaRefreshNoticeIsError = false
     @State private var quotaRefreshedAt: Date?
 
     struct TestOutcome: Equatable {
@@ -145,7 +147,9 @@ struct ServerAccountConfigView: View {
             if let notice = quotaRefreshNotice {
                 Text(notice)
                     .font(T.font(11, .semibold))
-                    .foregroundColor(notice.contains("失败") ? T.red : T.accentText)
+                    // 按错误态标志取色：原 `notice.contains("失败")` 在英文 locale 永不命中
+                    //（文案是 "Refresh failed…"），失败提示不掉红
+                    .foregroundColor(quotaRefreshNoticeIsError ? T.red : T.accentText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("l4-b-quota-notice")
             } else if let at = quotaRefreshedAt {
@@ -189,6 +193,7 @@ struct ServerAccountConfigView: View {
         guard !isRefreshingQuota else { return }
         isRefreshingQuota = true
         quotaRefreshNotice = nil
+        quotaRefreshNoticeIsError = false
         let before = session.codingPlanUsage
         await session.refreshCodingPlanUsage()
         isRefreshingQuota = false
@@ -201,6 +206,7 @@ struct ServerAccountConfigView: View {
             }
         } else {
             quotaRefreshNotice = String(localized: "刷新失败 · 桌面端未返回额度数据，请确认连接后重试")
+            quotaRefreshNoticeIsError = true
         }
     }
 
@@ -252,33 +258,40 @@ struct ServerAccountConfigView: View {
     }
 
     private var notLoggedInCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "person")
-                .font(.system(size: 17))
-                .foregroundColor(T.text3)
-                .frame(width: 48, height: 48)
-                .background(T.bgInput)
-                .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(localized: "未登录"))
-                    .font(T.font(14, .bold))
-                    .foregroundColor(T.text)
-                Text(String(localized: "连接桌面端无需登录 · 登录仅用于云端分享与额度"))
-                    .font(T.font(11))
+        // 说明与按钮上下两行（2026-12-20 走查第 3 轮实证：按钮单行不折后说明列只剩约
+        // 110pt，11pt 字折三行且末行孤字「额度」）——与同页失效卡同构：标题+说明、
+        // 通栏主按钮；说明列回到整行宽后一行放下。
+        VStack(alignment: .leading, spacing: T.sp3) {
+            HStack(spacing: 12) {
+                Image(systemName: "person")
+                    .font(.system(size: 17))
                     .foregroundColor(T.text3)
+                    .frame(width: 48, height: 48)
+                    .background(T.bgInput)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "未登录"))
+                        .font(T.font(14, .bold))
+                        .foregroundColor(T.text)
+                    Text(String(localized: "连接桌面端无需登录 · 登录仅用于云端分享与额度"))
+                        .font(T.font(11))
+                        .foregroundColor(T.text3)
+                        .lineSpacing(2)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer()
             Button {
                 session.requestLoginFlow()
             } label: {
                 Text(String(localized: "使用 Z.ai 账号登录"))
                     .font(T.font(13, .semibold))
                     .foregroundColor(T.onAccent)
-                    .padding(.horizontal, T.sp4)
-                    .frame(minHeight: 44)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(T.accent)
                     .clipShape(RoundedRectangle(cornerRadius: T.rM))
             }
+            .accessibilityIdentifier("l4-btn-login")
         }
         .card(padding: 14)
         .accessibilityIdentifier("l4-b-card-login")
@@ -403,7 +416,12 @@ struct ServerAccountConfigView: View {
                 Text(detail)
                     .font(T.mono(11))
                     .foregroundColor(T.text3)
-                    .lineLimit(1)
+                    // E15（2026-12-20 英文走查）：服务地址 / 访问令牌行副标题单行省略——
+                    // 「••••••••4242 · No expiry; lives…」把「存于钥匙串」吞掉（E6 两行口径
+                    // 当时只覆盖 sessionRow/toggleRow/rowContent，本行漏网）；行高随文生长
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Text(value).font(T.font(12)).foregroundColor(T.text3)
@@ -448,10 +466,15 @@ struct ServerAccountConfigView: View {
                             .font(T.mono(11))
                             .foregroundColor(T.text3)
                             .lineLimit(2)
+                            // 普通模式副标题在英文态折两行，行高不随文生长时第二行被分隔线
+                            // 裁掉（2026-12-20 英文走查「paired computer」半行实证）
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 14)
+                .padding(.vertical, 6)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("l4-b-test-result")
                 Divider().overlay(T.border)

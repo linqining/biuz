@@ -163,8 +163,7 @@ object PlanToolCallSupport {
      * H1 永不命中、恒走首行回退——iOS 单测 testTitleFromFirstH1 实证同坑）。
      */
     fun planTitle(markdown: String): String? {
-        val h1Regex = Regex("""^\s{0,3}#(?!#)\s+(.+?)\s*#*\s*$""", RegexOption.MULTILINE)
-        val h1 = h1Regex.find(markdown)?.groupValues?.get(1)
+        val h1 = H1_REGEX.find(markdown)?.groupValues?.get(1)
         if (h1 != null) return h1
         for (line in markdown.split('\n', '\r')) {
             val title = line.trim()
@@ -173,6 +172,22 @@ object PlanToolCallSupport {
         }
         return null
     }
+
+    /**
+     * 全文正文：首个 H1 已作 sheet 标题上屏，正文从其后起（标题不重复出现）；标题取自
+     * 首行回退（无 H1）时原样返回——那一行是正文的一部分。
+     */
+    fun planBody(markdown: String): String {
+        val match = H1_REGEX.find(markdown) ?: return markdown
+        // 以 **`#` 所在行**为界：匹配范围两头都不可靠——`$` 前的 `\s*#*` 会越过换行吞掉
+        // 下一行的 `##`（"# A\n## B" 一直伸到串尾），行首的 `\s{0,3}` 又会吞掉上一个空行
+        //（"前言\n\n# A" 的匹配从空行起）
+        val hashAt = match.range.first + match.value.indexOf('#')
+        val lineEnd = markdown.indexOf('\n', hashAt).let { if (it == -1) markdown.length else it }
+        return markdown.substring(lineEnd).trimStart('\n', '\r')
+    }
+
+    private val H1_REGEX = Regex("""^\s{0,3}#(?!#)\s+(.+?)\s*#*\s*$""", RegexOption.MULTILINE)
 
     /** 路径尾段展示名（官方 getPlanFileLabel = getPathLeaf）。 */
     fun planFileLabel(path: String): String =

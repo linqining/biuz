@@ -41,8 +41,14 @@ targets:
         CFBundleDisplayName: 朱批
         CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
+        # 启动屏 = 纸底 + 居中主印「批」（brand/seal/README「启动页恒为主印」）。此前
+        # UIColorName 为空串 = 系统默认底色（系统浅色下是纯白空屏），而 App 默认浅色档
+        # 是纸底——首帧提交前一直是「白屏」，首帧慢时即「进去白屏很久」。纸底固定、
+        # 不随系统深浅：与 App 图标纸底、Android 冷启窗底（themes.xml biuz_bg）同源。
+        # 改动须经 xcodegen 重新生成 Info.plist（两处须一致）。
         UILaunchScreen:
-          UIColorName: ""
+          UIColorName: LaunchBackground
+          UIImageName: ZhupiSeal
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UIUserInterfaceStyle: Automatic
@@ -57,6 +63,10 @@ targets:
         # 系统权限（L1「系统权限三闸」：本地网络 / 相机；剪贴板为系统级「允许粘贴」无 Info 键）
         NSLocalNetworkUsageDescription: 用于查找并连接同一局域网内的桌面端 Agent 服务（ZCode 社区版桌面端）
         NSCameraUsageDescription: 用于扫描桌面端出示的连接二维码配对连接，以及拍摄照片作为会话附件发送
+        # 语音听写（Phase 2）：两条权限文案此前只落在 Info.plist、未进本文件——xcodegen
+        # 重新生成会把它们冲掉（缺文案时访问麦克风即被系统终止）。2026-12-19 同步回本源。
+        NSMicrophoneUsageDescription: 用于录制您的语音并在本地转写为会话输入文本
+        NSSpeechRecognitionUsageDescription: 用于在手机本地将您的语音实时转写为朱批指令文本
         # ATS 例外：局域网 http（zcode --web 无 TLS）；OAuth 令牌端点保持 https 不受影响
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -66,6 +76,8 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+      # 两端同构的固定样本（渲染样张等）：UI 替身与单测共用，避免两份文本漂移
+      - path: SharedFixtures
     dependencies:
       - target: ZCodeMobile
     settings:
@@ -79,7 +91,15 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
+      # 两端同构的固定样本（渲染样张等）：单测与 UI 替身共用，避免两份文本漂移
+      - path: SharedFixtures
       - path: UnitTests
+        # 排除 agent 工作流落在本目录下的产物（.zcode/ 已被 .gitignore 忽略）：不排的话
+        # xcodegen 会把只存在于本机的 .dwf.ts / dwfrun-*.mjs 扫进测试 target 的资源，
+        # 生成的工程在干净检出上直接「file couldn't be opened」编不出测试包
+        # （2026-12-20 走查收尾取基线时实证：HEAD 干净 worktree 构建失败）
+        excludes:
+          - ".zcode/**"
     dependencies:
       - target: ZCodeMobile
     settings:

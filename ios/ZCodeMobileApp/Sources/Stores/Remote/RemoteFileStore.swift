@@ -140,14 +140,21 @@ actor RemoteFileStore: @preconcurrency FileStore {
         }
     }
 
-    func observeFileTreeChanges() -> AsyncStream<Void> {
+    /// nonisolated + Task 跳回 actor：同步协议要求的 witness 不受 actor 执行器保护，
+    /// 构建闭包内不得直接改 actor 状态（RemoteConversationStore.observeConversations 处
+    /// 有完整根因说明）
+    nonisolated func observeFileTreeChanges() -> AsyncStream<Void> {
         AsyncStream { continuation in
             let key = UUID()
-            treeChangeContinuations[key] = continuation
             continuation.onTermination = { _ in
                 Task { await self.removeTreeContinuation(key) }
             }
+            Task { await self.registerTreeContinuation(key, continuation: continuation) }
         }
+    }
+
+    func registerTreeContinuation(_ key: UUID, continuation: AsyncStream<Void>.Continuation) {
+        treeChangeContinuations[key] = continuation
     }
 
     private func removeTreeContinuation(_ key: UUID) {

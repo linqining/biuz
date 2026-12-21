@@ -151,13 +151,17 @@ fun MentionPickerScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = stringResource(R.string.action_back),
                     tint = BiuZText,
                     modifier = Modifier.size(20.dp),
                 )
             }
             Text(
-                text = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "引用文件",
+                text = if (scope == "plugins") {
+                    stringResource(R.string.mention_scope_plugins)
+                } else {
+                    stringResource(R.string.mention_reference_file)
+                },
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BiuZText,
@@ -190,7 +194,11 @@ fun MentionPickerScreen(
         BiuzSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = if (scope == "plugins") stringResource(R.string.mention_scope_plugins) else "搜索文件名或路径",
+            placeholder = if (scope == "plugins") {
+                stringResource(R.string.mention_scope_plugins)
+            } else {
+                stringResource(R.string.mention_search_files_hint)
+            },
             inputTag = "15-search",
             modifier = Modifier
                 .fillMaxWidth()
@@ -279,7 +287,7 @@ fun MentionPickerScreen(
             } else if (searching) {
                 item(key = "15-searching") {
                     Text(
-                        text = "检索中…",
+                        text = stringResource(R.string.trigger_loading),
                         fontSize = 12.sp,
                         color = BiuZText3,
                         modifier = Modifier
@@ -296,14 +304,14 @@ fun MentionPickerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "没有匹配的文件",
+                            text = stringResource(R.string.mention_no_match),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BiuZText,
                         )
                         Spacer(Modifier.height(BiuZSpacing.xs))
                         Text(
-                            text = "换个关键词试试（匹配文件名或路径）",
+                            text = stringResource(R.string.mention_no_match_hint),
                             fontSize = 11.sp,
                             color = BiuZText3,
                         )

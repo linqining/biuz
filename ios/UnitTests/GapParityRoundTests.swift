@@ -476,6 +476,29 @@ extension GapParityRoundTests {
         XCTAssertEqual(current?.isRunning, false, "连接区终态行不受外区 overlay 影响")
     }
 
+    // MARK: 连接区 sessions-index 订阅单飞（2026-12-19 根修「待批收件箱恒空 / 列表只剩回填行」）
+
+    /// `conversations()` 是会话列表页与待批收件箱的并发入口：actor 在 `await` 悬挂点可
+    /// 重入，两次调用都看到「未订阅」而各订一次——先到者的 EventSubscription 被后到者覆写
+    /// 后释放，deinit 触发 disposeSessionsIndex() 摘掉共享 topic 的帧 handler 并退订，
+    /// 随后到达的快照帧全部静默丢弃。并发调用须合并为一次订阅尝试（以连接日志里的订阅
+    /// 行计数为证；无连接时该次尝试失败并留一行失败日志）。
+    func testSessionsIndexSubscribeIsSingleFlightUnderConcurrentCallers() async {
+        // ZCodeServerConnection 是 @MainActor：无连接实例仅作日志与帧 handler 记账面
+        let connection = await MainActor.run { ZCodeServerConnection() }
+        let store = await RemoteConversationStore(
+            connection: connection,
+            workspace: ServerWorkspaceInfo(path: "/tmp/ws", label: nil, workspaceIdentity: nil))
+        async let first: Void = store.ensureSessionsIndexSubscribed()
+        async let second: Void = store.ensureSessionsIndexSubscribed()
+        async let third: Void = store.ensureSessionsIndexSubscribed()
+        _ = await (first, second, third)
+        let attempts = await MainActor.run {
+            connection.logs.filter { $0.text.contains("subscribeSessionsIndexV4") }.count
+        }
+        XCTAssertEqual(attempts, 1, "并发调用方须共享同一次订阅尝试")
+    }
+
     func testForeignSessionsIndexScopesDedupeAndCarryIdentity() {
         let all = [
             ServerWorkspaceInfo(path: "/ws/a", label: nil, workspaceIdentity: "id-a"),

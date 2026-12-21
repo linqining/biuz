@@ -22,9 +22,13 @@ package cn.biuz.android.app.ui.chat
 // 撤焦先行 + 120ms 延迟呈现（撤焦回调由 UI 层注入 LocalFocusManager，VM 零 Android 依赖，
 // JVM 单测可驱动）。关闭单路径 closeComposerPanel（§5-15 呈现期捕获口径的 VM 侧对位）。
 //
-// VM 内不落任何用户可见文案（stringResource 由 UI 层承担；服务层拒因原文原样透传）——
-// 本类零 Android 依赖，:app 的 testDebugUnitTest 直测。
+// VM 内用户可见文案经 [AppStrings] 解析（strings 单一真相源 = strings_walk_nonui.xml，
+// UI 层 stringResource 同源）——本类仍零 Context/Android 框架依赖（R 常量 JVM 可用），
+// :app 的 testDebugUnitTest 直测。服务层拒因原文仍原样透传。
 
+import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.common.AppStrings
+import cn.biuz.android.app.ui.common.AppStringsHolder
 import cn.biuz.android.protocol.BackgroundWorkSummary
 import cn.biuz.android.protocol.ApiRetryState
 import cn.biuz.android.protocol.ChatMessage
@@ -77,6 +81,12 @@ class ChatViewModel(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     /** 上传 hint 镜像同步延迟（毫秒；service 自身 4s 自动清除后再读回真值——测试注入 0 直驱）。 */
     private val uploadHintSyncMs: Long = UPLOAD_HINT_SYNC_MS,
+    /**
+     * 非 UI 类文案解析口（UI 走查修复轮 2026-12-20）：缺省取 [AppStringsHolder.current]
+     * ——默认值在**构造时**求值，生产由 MainActivity.attachBaseContext 先行装机（跟随
+     * 应用内语言档），JVM 测试按需注入 zh/en 解析器。
+     */
+    private val strings: AppStrings = AppStringsHolder.current,
 ) {
 
     companion object {
@@ -809,7 +819,8 @@ class ChatViewModel(
         val commandAck = CommandAck(ack)
         val failure = when {
             ack == null -> ControlFailure.Undelivered
-            commandAck.isFailure -> ControlFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            commandAck.isFailure ->
+                ControlFailure.Rejected(commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected))
             commandAck.isAuthoritativeSuccess -> null
             else -> ControlFailure.UnknownState
         }
@@ -828,7 +839,7 @@ class ChatViewModel(
     /** 目标暂停/继续（state.goal 只读回显取反；无 goal = 本地拒绝不下发）（iOS toggleGoalPause :102-107）。 */
     suspend fun toggleGoalPause(): ControlFailure? {
         val goal = _goalSummary.value
-            ?: return ControlFailure.Rejected("当前会话没有可暂停的目标").also {
+            ?: return ControlFailure.Rejected(strings.get(R.string.vm_goal_no_pausable)).also {
                 _controlFailure.value = it
             }
         return controlAction { store ->
@@ -842,9 +853,11 @@ class ChatViewModel(
 
     suspend fun stopSubagent(sub: SubagentSessionSummary): ControlFailure? {
         val taskId = sub.stopTaskId?.takeIf { it.isNotEmpty() }
-            ?: return ControlFailure.Rejected("当前子代理缺少停止凭据").also { _controlFailure.value = it }
+            ?: return ControlFailure.Rejected(strings.get(R.string.vm_subagent_no_stop_credential))
+                .also { _controlFailure.value = it }
         val executionId = sub.stopExecutionId?.takeIf { it.isNotEmpty() }
-            ?: return ControlFailure.Rejected("当前子代理缺少停止凭据").also { _controlFailure.value = it }
+            ?: return ControlFailure.Rejected(strings.get(R.string.vm_subagent_no_stop_credential))
+                .also { _controlFailure.value = it }
         return controlAction { store -> store.stopSubagent(conversationId, taskId, executionId) }
     }
 
@@ -1424,7 +1437,8 @@ class ChatViewModel(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            _sendFailureReason.value = "Fork 失败：${e.message ?: e::class.simpleName}"
+            _sendFailureReason.value =
+                strings.get(R.string.vm_fork_failed_fmt, e.message ?: e::class.simpleName)
             null
         }
     }
@@ -1453,13 +1467,14 @@ class ChatViewModel(
         return try {
             val newId = store.createSelectionSideSession(conversationId, prompt)
             if (newId == null) {
-                _sendFailureReason.value = "派生会话创建失败（桌面端版本或连接状态）"
+                _sendFailureReason.value = strings.get(R.string.vm_fork_create_blocked)
             }
             newId
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            _sendFailureReason.value = "派生会话创建失败：${e.message ?: e::class.simpleName}"
+            _sendFailureReason.value =
+                strings.get(R.string.vm_fork_create_failed_fmt, e.message ?: e::class.simpleName)
             null
         }
     }
@@ -1531,16 +1546,16 @@ class ChatViewModel(
         when (intent) {
             is SlashIntent.Plan -> return sendPlanBranch(intent, originalText = text)
             SlashIntent.EmptyGoal -> {
-                showSlashHint(SlashHint.Raw("请在 /goal 后输入目标内容。"))
+                showSlashHint(SlashHint.Raw(strings.get(R.string.vm_goal_slash_empty)))
                 return false
             }
             is SlashIntent.UnsupportedGoal -> {
-                showSlashHint(SlashHint.Raw("此处不支持该 Goal 命令，请使用 /goal <目标> 或 /goal resume。"))
+                showSlashHint(SlashHint.Raw(strings.get(R.string.vm_goal_slash_unsupported)))
                 return false
             }
             is SlashIntent.Goal -> {
                 if (_collaborationMode.value == "plan") {
-                    showSlashHint(SlashHint.Raw("Goal 无法在 Plan 模式下使用，请切换模式。"))
+                    showSlashHint(SlashHint.Raw(strings.get(R.string.vm_goal_plan_blocked)))
                     return false
                 }
                 if (attachedStore == null) return false
@@ -1552,19 +1567,19 @@ class ChatViewModel(
                 if (failure != null) {
                     val reason = when (failure) {
                         is ControlFailure.Rejected -> failure.text
-                        ControlFailure.Undelivered -> "命令未送达，请检查连接"
-                        ControlFailure.UnknownState -> "结果未知 · 等待桌面同步"
+                        ControlFailure.Undelivered -> strings.get(R.string.vm_cmd_undelivered)
+                        ControlFailure.UnknownState -> strings.get(R.string.vm_ack_unknown_pending)
                     }
                     showSlashHint(SlashHint.Raw(reason))
                     if (_draft.value.isEmpty()) _draft.value = text
                     return false
                 }
-                showSlashHint(SlashHint.Raw("目标已下发 · 桌面端将按新目标继续"))
+                showSlashHint(SlashHint.Raw(strings.get(R.string.vm_goal_dispatched)))
                 return true
             }
             SlashIntent.ResumeGoal -> {
                 if (_collaborationMode.value == "plan") {
-                    showSlashHint(SlashHint.Raw("Goal 无法在 Plan 模式下使用，请切换模式。"))
+                    showSlashHint(SlashHint.Raw(strings.get(R.string.vm_goal_plan_blocked)))
                     return false
                 }
                 if (attachedStore == null) return false
@@ -1578,14 +1593,14 @@ class ChatViewModel(
                 if (failure != null) {
                     val reason = when (failure) {
                         is ControlFailure.Rejected -> failure.text
-                        ControlFailure.Undelivered -> "命令未送达，请检查连接"
-                        ControlFailure.UnknownState -> "结果未知 · 等待桌面同步"
+                        ControlFailure.Undelivered -> strings.get(R.string.vm_cmd_undelivered)
+                        ControlFailure.UnknownState -> strings.get(R.string.vm_ack_unknown_pending)
                     }
                     showSlashHint(SlashHint.Raw(reason))
                     if (_draft.value.isEmpty()) _draft.value = text
                     return false
                 }
-                showSlashHint(SlashHint.Raw("已继续目标"))
+                showSlashHint(SlashHint.Raw(strings.get(R.string.vm_goal_resumed)))
                 return true
             }
             SlashIntent.Compact -> {
@@ -1631,7 +1646,7 @@ class ChatViewModel(
             }
             bumpUploads()
             if (uploads.blocksSend) {
-                showSlashHint(SlashHint.Raw(uploadFailureText() ?: "附件未就绪，未发送"))
+                showSlashHint(SlashHint.Raw(uploadFailureText() ?: strings.get(R.string.vm_attachment_not_ready)))
                 if (_draft.value.isEmpty()) _draft.value = originalText
                 return false
             }
@@ -1791,11 +1806,11 @@ class ChatViewModel(
             _deliveryMode.value = mode
             return null
         }
-        val store = attachedStore ?: return "未连接到桌面端"
+        val store = attachedStore ?: return strings.get(R.string.vm_desktop_not_connected)
         val ack = store.setFollowupMode(mode, conversationId)
         val cmdAck = CommandAck(ack)
-        if (ack == null) return "命令未送达，请检查连接"
-        if (cmdAck.isFailure) return cmdAck.failureText ?: "桌面端拒绝"
+        if (ack == null) return strings.get(R.string.vm_cmd_undelivered)
+        if (cmdAck.isFailure) return cmdAck.failureText ?: strings.get(R.string.vm_desktop_rejected)
         _deliveryMode.value = mode
         return null
     }
@@ -1808,13 +1823,20 @@ class ChatViewModel(
             val ack = store.compact(conversationId)
             val cmdAck = CommandAck(ack)
             if (ack == null) {
-                showSlashHint(SlashHint.Raw("压缩失败：命令未送达"))
+                showSlashHint(SlashHint.Raw(strings.get(R.string.vm_compact_undelivered)))
                 false
             } else if (cmdAck.isFailure) {
-                showSlashHint(SlashHint.Raw("压缩失败：${cmdAck.failureText ?: "桌面端拒绝"}"))
+                showSlashHint(
+                    SlashHint.Raw(
+                        strings.get(
+                            R.string.vm_compact_rejected_fmt,
+                            cmdAck.failureText ?: strings.get(R.string.vm_desktop_rejected),
+                        ),
+                    ),
+                )
                 false
             } else if (cmdAck.status == "noop") {
-                showSlashHint(SlashHint.Raw("当前上下文无需压缩"))
+                showSlashHint(SlashHint.Raw(strings.get(R.string.vm_compact_noop)))
                 true
             } else {
                 val before = _contextUsage.value?.used
@@ -1833,7 +1855,11 @@ class ChatViewModel(
                 }
                 showSlashHint(
                     SlashHint.Raw(
-                        if (compacted) "压缩完成 · 上下文已释放" else "已发送压缩指令（后台处理中）",
+                        if (compacted) {
+                            strings.get(R.string.vm_compact_done)
+                        } else {
+                            strings.get(R.string.vm_compact_dispatched)
+                        },
                     ),
                 )
                 true
@@ -1859,7 +1885,7 @@ class ChatViewModel(
         val ack = store?.switchCollaborationMode(conversationId, mode)
         val commandAck = CommandAck(ack)
         if (commandAck.isFailure) {
-            val failure = CollabModeFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            val failure = CollabModeFailure.Rejected(commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected))
             _collaborationModeFailure.value = failure
             return failure
         }
@@ -1937,7 +1963,7 @@ class ChatViewModel(
         val commandAck = CommandAck(ack)
         val failure = when {
             ack == null -> ModelSwitchFailure.Undelivered
-            commandAck.isFailure -> ModelSwitchFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            commandAck.isFailure -> ModelSwitchFailure.Rejected(commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected))
             // 未知态不乐观落 chip：登记待定标记交 state.modelSelection 投影首帧定案
             !commandAck.isAuthoritativeSuccess -> ModelSwitchFailure.UnknownAckState.also {
                 pendingUnknownModelSelection = true
@@ -2076,7 +2102,7 @@ class ChatViewModel(
         val commandAck = CommandAck(ack)
         val failure = when {
             ack == null -> QueueActionFailure.Undelivered
-            commandAck.isFailure -> QueueActionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            commandAck.isFailure -> QueueActionFailure.Rejected(commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected))
             commandAck.isAuthoritativeSuccess -> null
             else -> QueueActionFailure.UnknownState
         }
@@ -2124,7 +2150,7 @@ class ChatViewModel(
         val item = _queueInfo.value?.items?.firstOrNull { it.id == queueItemId }
         val trimmed = newText.trim()
         if (item != null && item.text.startsWith("/goal") && !trimmed.startsWith("/goal")) {
-            val fail = QueueActionFailure.Rejected("goal 队列项需保留 /goal 前缀")
+            val fail = QueueActionFailure.Rejected(strings.get(R.string.vm_queue_goal_prefix))
             _queueActionFailure.value = fail
             return fail
         }
@@ -2194,7 +2220,7 @@ class ChatViewModel(
         val entityId = message.entityId
         val store = attachedStore
         if (rowId == null || entityId == null || store == null) {
-            _feedbackFailure.value = "该消息不可反馈（缺少行游标）"
+            _feedbackFailure.value = strings.get(R.string.vm_feedback_missing_cursor)
             return
         }
         val ack = store.setAssistantFeedback(
@@ -2209,10 +2235,10 @@ class ChatViewModel(
         val realTransportError = (store as? cn.biuz.android.store.RemoteConversationStore)
             ?.lastCommandErrorText()?.trim()?.takeIf { it.isNotEmpty() }
         _feedbackFailure.value = when {
-            ack == null -> realTransportError ?: "消息未送达（无回执，可能是传输超时）"
-            commandAck.isFailure -> commandAck.failureText ?: "桌面端拒绝"
+            ack == null -> realTransportError ?: strings.get(R.string.vm_feedback_undelivered)
+            commandAck.isFailure -> commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected)
             commandAck.isAuthoritativeSuccess -> null
-            else -> "桌面回执状态未知"
+            else -> strings.get(R.string.vm_feedback_unknown)
         }
     }
 
@@ -2230,7 +2256,7 @@ class ChatViewModel(
         return when {
             ack == null -> InteractionFailure.Undelivered
             commandAck.isFailure -> InteractionFailure.Rejected(
-                commandAck.failureText ?: "桌面端拒绝",
+                commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected),
             )
             commandAck.isAuthoritativeSuccess -> null
             else -> InteractionFailure.UnknownState
@@ -2276,7 +2302,7 @@ class ChatViewModel(
         overwrite: Boolean,
     ): WorkflowRunSaveOutcome =
         attachedStore?.saveWorkflowRun(conversationId, runId, name, description, scope, overwrite)
-            ?: WorkflowRunSaveOutcome.Failed("命令未送达（连接中断或不在连接态）")
+            ?: WorkflowRunSaveOutcome.Failed(strings.get(R.string.panel_control_undelivered))
 
     /** G25：再次运行（startSavedWorkflow 信封命令；null = 权威成功） */
     suspend fun rerunSavedWorkflow(name: String, scope: String): InteractionFailure? {
@@ -2289,7 +2315,7 @@ class ChatViewModel(
         val commandAck = CommandAck(ack)
         return when {
             ack == null -> InteractionFailure.Undelivered
-            commandAck.isFailure -> InteractionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+            commandAck.isFailure -> InteractionFailure.Rejected(commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected))
             else -> null
         }
     }
@@ -2319,7 +2345,7 @@ class ChatViewModel(
         return when {
             ack == null -> InteractionFailure.Undelivered
             commandAck.isFailure -> InteractionFailure.Rejected(
-                commandAck.failureText ?: "桌面端拒绝",
+                commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected),
             )
             commandAck.isAuthoritativeSuccess -> {
                 beginStampHold(interaction, approved = stampApprovedFor(answer))
@@ -2339,7 +2365,7 @@ class ChatViewModel(
         return when {
             ack == null -> InteractionFailure.Undelivered
             commandAck.isFailure -> InteractionFailure.Rejected(
-                commandAck.failureText ?: "桌面端拒绝",
+                commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected),
             )
             commandAck.isAuthoritativeSuccess -> {
                 beginStampHold(interaction, approved = true) // hook 信任 = 朱印「照办」
@@ -2367,7 +2393,7 @@ class ChatViewModel(
             commandAck.isFailure -> {
                 val reason = (commandAck.reasonCode ?: "") + " " + (commandAck.failureText ?: "")
                 if (reason.lowercase().contains("unknown")) _snoozeUnsupported.value = true
-                InteractionFailure.Rejected(commandAck.failureText ?: "桌面端拒绝")
+                InteractionFailure.Rejected(commandAck.failureText ?: strings.get(R.string.vm_desktop_rejected))
             }
             commandAck.isAuthoritativeSuccess -> null
             else -> InteractionFailure.UnknownState

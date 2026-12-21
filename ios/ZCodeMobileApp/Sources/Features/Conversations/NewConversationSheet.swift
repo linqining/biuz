@@ -13,7 +13,6 @@ struct NewConversationSheet: View {
     @Environment(\.conversationStore) private var conversationStore
     @Environment(\.fileStore) private var fileStore
     @Environment(AppSession.self) private var session
-    @Environment(AppSettingsModel.self) private var settings
     var onCreated: (Conversation) -> Void
 
     @State private var title: String
@@ -26,7 +25,7 @@ struct NewConversationSheet: View {
     @State private var machineID = DeviceOption.cloudSandbox.id
     @State private var machineName = DeviceOption.cloudSandbox.name
     @State private var projectPath = ""     // "" = 未绑定（纯对话）
-    @State private var projectLabel = "未绑定"
+    @State private var projectLabel = String(localized: "未绑定")
     @State private var projects: [ProjectOption] = []
     @State private var isLoadingProjects = true
     @State private var showProjectPicker = false
@@ -55,7 +54,7 @@ struct NewConversationSheet: View {
     @State private var modelLoadHint: String?
 
     // 新建会话附件（用户 2026-10-07 第五次报障「新建会话附件不能使用」根因：
-    // 附件 chip 是 disabledChip 占位从未接通）。暂存待传文件——上传事务需要
+    // 附件 chip 是占位 chip（disabledChip，已删）从未接通）。暂存待传文件——上传事务需要
     // sessionId，故开始任务时以 draft 会话创建（不携 firstInput，桌面不先跑），
     // 暂存文件+草稿文本经交接箱注入会话 composer 上传管线（与既有三通道
     // add→上传→sendText 携带完全同路）
@@ -107,10 +106,10 @@ struct NewConversationSheet: View {
 
     private var suggestions: [(String, String)] {
         [
-            ("修一个 bug", "定位并修复登录超时问题，补回归测试"),
-            ("写一段功能", "为会话列表增加搜索防抖与高亮"),
-            ("重构一个模块", "把 SessionStore 拆成协议 + 内存/文件双实现"),
-            ("解释这段代码", "阅读 TaskRunner.swift 并解释执行模型"),
+            (String(localized: "修一个 bug"), String(localized: "定位并修复登录超时问题，补回归测试")),
+            (String(localized: "写一段功能"), String(localized: "为会话列表增加搜索防抖与高亮")),
+            (String(localized: "重构一个模块"), String(localized: "把 SessionStore 拆成协议 + 内存/文件双实现")),
+            (String(localized: "解释这段代码"), String(localized: "阅读 TaskRunner.swift 并解释执行模型")),
         ]
     }
 
@@ -127,7 +126,7 @@ struct NewConversationSheet: View {
                         dismiss()
                     }
                 } label: {
-                    Text(inputFocused ? "收起键盘" : "取消")
+                    Text(inputFocused ? String(localized: "收起键盘") : String(localized: "取消"))
                         .font(T.font(14, .medium))
                         .foregroundColor(T.text2)
                         .frame(minWidth: 44, minHeight: 44)
@@ -288,7 +287,8 @@ struct NewConversationSheet: View {
                     }
                 })
         }
-        // 思考档自绘面板（ComposerOptionSheet；medium/large——档位清单可能超一屏）
+        // 思考档自绘面板（ComposerOptionSheet；按行数定高——2026-12-20 走查 D23：medium
+        // 档在 375×667 上放不下四档清单，选中项被取消钮裁掉；行数超屏时面板内滚动）
         .sheet(item: $composerSheet, onDismiss: nil) { kind in
             ComposerOptionSheet(
                 title: kind.title,
@@ -297,7 +297,8 @@ struct NewConversationSheet: View {
                 composerSheet = nil
                 applySheetPick(kind, option)
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([.composerOptionFitted(
+                rows: sheetOptions(kind).count, hasFooter: sheetFooter(kind) != nil)])
             .presentationDragIndicator(.hidden)
             .presentationBackground(T.bgElevated)
         }
@@ -441,7 +442,7 @@ struct NewConversationSheet: View {
             let ext = contentType?.preferredFilenameExtension ?? "jpg"
             let mediaType = contentType?.preferredMIMEType ?? "image/jpeg"
             guard let data = try? await item.loadTransferable(type: Data.self) else {
-                setStagingHint(String(localized: "《\(mediaType.hasPrefix("video/") ? "视频" : "照片")》读取失败，已跳过"))
+                setStagingHint(String(localized: "《\(mediaType.hasPrefix("video/") ? String(localized: "视频") : String(localized: "照片"))》读取失败，已跳过"))
                 continue
             }
             stagedFiles.append(StagedNewAttachment(
@@ -595,7 +596,7 @@ struct NewConversationSheet: View {
             ContextCapsule(
                 icon: "person.crop.circle",
                 text: session.oauthUserInfo?.displayName
-                    ?? (session.isOAuthLoggedIn ? "Z.ai 账号" : "未登录"),
+                    ?? (session.isOAuthLoggedIn ? String(localized: "Z.ai 账号") : String(localized: "未登录")),
                 identifier: "03-pill-account",
                 showChevron: false)
         }
@@ -684,7 +685,7 @@ struct NewConversationSheet: View {
 
     private func applyProject(_ option: ProjectOption?) {
         projectPath = option?.path ?? ""
-        projectLabel = option?.displayName ?? "未绑定"
+        projectLabel = option?.displayName ?? String(localized: "未绑定")
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
@@ -747,7 +748,7 @@ struct NewConversationSheet: View {
     }
 
     private static func projectLabel(for path: String, in projects: [ProjectOption]) -> String {
-        guard !path.isEmpty else { return "未绑定" }
+        guard !path.isEmpty else { return String(localized: "未绑定") }
         if let match = projects.first(where: { $0.path == path }) {
             return match.displayName
         }
@@ -842,7 +843,7 @@ struct NewConversationSheet: View {
     /// 上下文 chips（G-024）：「引用文件 @」接文件选择器（FileStore 数据源）真实可用；
     /// 「附件」接 AttachmentSourceSheet 三来源（拍照/图库/文件）真实暂存——
     /// 上传事务需 sessionId，开始任务 draft 创建后经交接箱进入会话上传管线
-    /// （用户 2026-10-07 第五次报障「新建会话附件不能使用」修复：disabledChip
+    /// （用户 2026-10-07 第五次报障「新建会话附件不能使用」修复：占位 chip 改真通道）。
     /// 占位改真通道）。「仓库/语音」无实现置视觉禁用态（不可点）。
     private var contextChips: some View {
         FlexibleFlow(spacing: T.sp2) {
@@ -933,21 +934,6 @@ struct NewConversationSheet: View {
         }
     }
 
-    private func disabledChip(_ text: String, icon: String, id: String,
-                              hint: String = String(localized: "即将支持")) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 11))
-            Text(text).font(T.font(13, .medium))
-        }
-        .foregroundColor(T.text3.opacity(0.55))
-        .padding(.horizontal, T.sp3)
-        .frame(minHeight: 44)
-        .background(T.bgInput.opacity(0.6))
-        .clipShape(Capsule())
-        .accessibilityIdentifier(id)
-        .accessibilityHint(hint)
-    }
-
     private var executorSection: some View {
         VStack(alignment: .leading, spacing: T.sp2) {
             Text("执行端").font(T.font(13, .semibold)).foregroundColor(T.text3)
@@ -957,7 +943,7 @@ struct NewConversationSheet: View {
                     let option = kind == .cloudSandbox
                         ? DeviceOption.cloudSandbox
                         : (availableMachines.first { $0.kind == .pairedMac }
-                           ?? DeviceOption(id: "mac", name: "我的 Mac", kind: .pairedMac))
+                           ?? DeviceOption(id: "mac", name: String(localized: "我的 Mac"), kind: .pairedMac))
                     selectMachine(option)
                 } label: {
                     HStack(spacing: T.sp3) {
@@ -997,23 +983,22 @@ struct NewConversationSheet: View {
                 Button {
                     showProjectPicker = true
                 } label: {
-                    row(label: "工作目录",
-                        value: projectPath.isEmpty ? "未绑定" : projectPath,
+                    row(label: String(localized: "工作目录"),
+                        value: projectPath.isEmpty ? String(localized: "未绑定") : projectPath,
                         icon: "folder")
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("03-row-directory")
                 Divider().overlay(T.border).padding(.leading, 44)
                 if isRemote {
+                    // 模型/思考等级仅连接态可选（数据源 = 桌面 model-selection.getView）。
+                    // 未连接不再显示本地假值行「GLM-5.3 · 中」（2026-12-21 用户裁决：无 RPC
+                    // 支撑的配置面移除，与模型设置页同批；AGENTS §5-13 禁假数据）。
                     // 连接态恒可选（用户多次报障「模型和思考等级不能选是 bug，不是要你做成
                     // 不能选」）：getView 首击失败/为空不再是只读 info 兜底——行内点按重取
                     modelSelectionRow
                     Divider().overlay(T.border).padding(.leading, 44)
                     thoughtSelectionRow
-                } else {
-                    row(label: "模型与思考等级",
-                        value: "\(settings.value.model) · \(settings.value.thoughtLevel.label)",
-                        icon: "cpu", trailing: "info.circle")
                 }
             }
             .background(T.bgCard)
@@ -1063,7 +1048,7 @@ struct NewConversationSheet: View {
         Button {
             Task { await openModelPanel() }
         } label: {
-            row(label: "模型",
+            row(label: String(localized: "模型"),
                 value: isLoadingModelInfo ? String(localized: "获取中…") : (selectedModel ?? "--"),
                 icon: "cpu")
         }
@@ -1115,7 +1100,7 @@ struct NewConversationSheet: View {
         Button {
             composerSheet = .thought
         } label: {
-            row(label: "思考等级",
+            row(label: String(localized: "思考等级"),
                 value: selectedThought?.isEmpty == false ? selectedThought! : String(localized: "默认"),
                 icon: "brain")
         }

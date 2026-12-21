@@ -144,7 +144,7 @@ struct TaskOutputView: View {
                 // 100k tokens 渲染成「97.7 KB」）；千分位分组与用量页同口径
                 let formatted = usage.total.formatted(.number.grouping(.automatic))
                 metaRow(icon: "number", label: String(localized: "Token 用量"),
-                        value: String(localized: "输入 \(usage.input) · 输出 \(usage.output) · 合计 \(formatted)"),
+                        value: Self.tokenUsageLine(input: usage.input, output: usage.output, total: formatted),
                         identifier: "07-meta-usage")
             }
         }
@@ -152,6 +152,31 @@ struct TaskOutputView: View {
         .clipShape(RoundedRectangle(cornerRadius: T.rM))
         .overlay(RoundedRectangle(cornerRadius: T.rM).stroke(T.border, lineWidth: 1))
         .accessibilityIdentifier("07-meta-readonly")
+    }
+
+    /// 「输入 N · 输出 N · 合计 N」逐段本地化，段内禁折行（[unbreakableSegment]）——折行只
+    /// 发生在「·」两侧，不会把「合计」与其数值拆到两行（2026-12-20 走查：整句折行后合计
+    /// 数值孤悬下一行；首修只换不换行空格，CJK 字间仍是折行点，深色轮实证折出「合 / 计」）。
+    /// Android `TaskOutputScreen.tokenUsageLine` 同口径。
+    static func tokenUsageLine(input: Int, output: Int, total: String) -> String {
+        [String(localized: "输入 \(input)"), String(localized: "输出 \(output)"), String(localized: "合计 \(total)")]
+            .map(Self.unbreakableSegment)
+            .joined(separator: " · ")
+    }
+
+    /// 段内禁折行：空格换成不换行空格（拉丁「标签 数值」之间），相邻表意文字之间插词连接符
+    /// U+2060——CJK 字间本身就是折行点（UAX #14 ID ÷ ID），只换空格不够。
+    static func unbreakableSegment(_ segment: String) -> String {
+        let scalars = Array(segment.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        for (index, scalar) in scalars.enumerated() {
+            out.append(scalar == " " ? "\u{00A0}" : scalar)
+            if index + 1 < scalars.count,
+               scalar.properties.isIdeographic, scalars[index + 1].properties.isIdeographic {
+                out.append("\u{2060}")
+            }
+        }
+        return String(out)
     }
 
     private func metaRow(icon: String, label: String, value: String, identifier: String) -> some View {
@@ -163,12 +188,20 @@ struct TaskOutputView: View {
             Text(label)
                 .font(T.font(13))
                 .foregroundColor(T.text2)
+                .lineLimit(1)
+                .fixedSize()
             Spacer(minLength: 0)
+            // 值允许多行（右对齐收尾）：Token 用量「输入 100,000 · 输出 23,456 · …」
+            // 单行尾部省略把合计/缓存命中吞掉（2026-12-19 走查 D12）；短值仍是一行。
+            // 上限 3 行（2026-12-20 走查 D26，小屏 375pt + 英文：「Input 100,000 · Output
+            // 23,456 · Total 123,456」比中文长约 10 字符，两行放不下把合计截成「Total 123,4…」）
             Text(value)
                 .font(T.mono(11))
                 .foregroundColor(T.text)
-                .lineLimit(1)
+                .lineLimit(3)
                 .truncationMode(.tail)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, T.sp3)
         .frame(minHeight: 40)

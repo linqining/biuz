@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.biuz.android.app.R
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZBg
 import cn.biuz.android.app.ui.theme.BiuZBgCard
@@ -198,13 +200,13 @@ fun CommandCenterScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = stringResource(R.string.action_back),
                     tint = BiuZText,
                     modifier = Modifier.size(20.dp),
                 )
             }
             Text(
-                text = "统一搜索",
+                text = stringResource(R.string.chat_menu_command_center),
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BiuZText,
@@ -215,7 +217,7 @@ fun CommandCenterScreen(
         BiuzSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "统一搜索",
+            placeholder = stringResource(R.string.chat_menu_command_center),
             inputTag = "38-search",
             modifier = Modifier
                 .fillMaxWidth()
@@ -229,7 +231,11 @@ fun CommandCenterScreen(
                 .padding(horizontal = BiuZSpacing.md, vertical = BiuZSpacing.xs),
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         ) {
-            listOf("all" to "全部", "conversations" to "会话", "files" to "文件").forEach { (id, label) ->
+            listOf(
+                "all" to stringResource(R.string.sessions_source_all),
+                "conversations" to stringResource(R.string.trigger_section_sessions),
+                "files" to stringResource(R.string.files_title),
+            ).forEach { (id, label) ->
                 val selected = activeScope == id
                 Text(
                     text = label,
@@ -295,7 +301,7 @@ fun CommandCenterScreen(
                         .testTag("38-history-clear"),
                 ) {
                     Text(
-                        text = "清空",
+                        text = stringResource(R.string.whiteboard_clear),
                         fontSize = 11.sp,
                         color = BiuZText3,
                     )
@@ -322,7 +328,8 @@ fun CommandCenterScreen(
                 if (activeScope == "all" || activeScope == "conversations") {
                     item(key = "hdr-sessions") {
                         Text(
-                            text = if (trimmed.isEmpty()) "最近会话" else "会话",
+                            text = if (trimmed.isEmpty()) stringResource(R.string.cmd_recent_sessions)
+                            else stringResource(R.string.trigger_section_sessions),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BiuZText3,
@@ -330,7 +337,7 @@ fun CommandCenterScreen(
                     }
                     if (sessions.isEmpty()) {
                         item(key = "no-sessions") {
-                            Text("无匹配会话", fontSize = 12.sp, color = BiuZText3)
+                            Text(stringResource(R.string.cmd_no_sessions), fontSize = 12.sp, color = BiuZText3)
                         }
                     } else {
                         items(sessions.size, key = { "s-${sessions[it].id}" }) { index ->
@@ -383,7 +390,8 @@ fun CommandCenterScreen(
                 if (activeScope == "all" || activeScope == "files") {
                     item(key = "hdr-files") {
                         Text(
-                            text = if (trimmed.isEmpty()) "工作区文件" else "文件",
+                            text = if (trimmed.isEmpty()) stringResource(R.string.tree_title)
+                            else stringResource(R.string.files_title),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BiuZText3,
@@ -391,7 +399,7 @@ fun CommandCenterScreen(
                     }
                     if (files.isEmpty()) {
                         item(key = "no-files") {
-                            Text("无匹配文件", fontSize = 12.sp, color = BiuZText3)
+                            Text(stringResource(R.string.cmd_no_files), fontSize = 12.sp, color = BiuZText3)
                         }
                     } else {
                         items(files.size, key = { "f-${files[it].id}" }) { index ->

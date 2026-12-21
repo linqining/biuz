@@ -151,13 +151,17 @@ object HumanErrorTranslator {
         developerMode: Boolean = false,
         isEnglish: Boolean = false,
     ): HumanErrorPresentation {
+        // 文案单一真相源 = strings_walk_nonui 前置既有键 fork_created_human（zh/en 两表齐备，
+        // UI 走查修复轮 2026-12-20 收口）；语言随装机解析口（MainActivity 已包 locale 的
+        // base context），[isEnglish] 保留供 actionLabel 兼容调用方传参。
+        val strings = AppStringsHolder.current
         val cleanTitle = sessionTitle?.trim()?.takeIf {
             it.isNotEmpty() && !RAW_SESSION_UUID_REGEX.matches(it)
         }
-        val human = if (isEnglish) {
-            if (cleanTitle != null) "Forked chat created · $cleanTitle" else "Forked chat created"
+        val human = if (cleanTitle != null) {
+            strings.get(R.string.fork_created_human_named_fmt, cleanTitle)
         } else {
-            if (cleanTitle != null) "已创建派生会话 · $cleanTitle" else "已创建派生会话"
+            strings.get(R.string.fork_created_human)
         }
         val detail = sessionId.trim().takeIf { it.isNotEmpty() }
         return HumanErrorPresentation(

@@ -35,6 +35,9 @@
 | C2-3 | H2 startSavedWorkflow：`StartWorkflowSheet` 族（340 行）入口注释 | `P2ExtrasViews.swift:1886-2228` | **归档**（维持）；**下轮删**：工作流库页已无「启动」语义（AGENTS 登记的 UI 已隐藏），或恢复=探针 accepted |
 | C2-4 | `session/subagents` 子代理历史目录：远程桥不暴露（否定性结论 §10.1c），Android 已能力门控；iOS 对位逻辑在 store | 协议文档 §10.1c；`RemoteConversationStore` 目录读面 | **归档**（维持，桌面暴露即自动恢复） |
 | C2-5 | `usageStatsV4`/`conversationUsageV4`/`queryConversationCommandsV4`/`backgroundBashOutputV4` 等未接协议位 | 协议文档 §12 | 维持（缺口清单 G25/G27 实施时接） |
+| C2-6 | 「模型设置」页（iOS `ModelSettingsView` / Android `ModelSettingsScreen`）+ 输入区模型面板页脚「管理模型」 | 上游 v4.2.0 `IModelSelectionService` 仅 `getView`/`onDidChange`（`packages/services/src/model-provider/providerFacadeServices.ts:95-98`），`saveConfiguredDefault` 无非测试调用方 = 无写面；H12 只读清单 =「选了不生效」 | **已移除（2026-12-21 用户裁决「没有 RPC 支撑的功能就移除」）**：路由 / 页 / 入口 / 测试 / xcstrings 20 键 / Android strings 双语全清；`provider-settings.getView` 移动端无调用点（协议文档 §9.12.1） |
+| C2-7 | 「个性化」静态指引页（双端）+ iOS 本地假模型 / 思考档偏好（`AppSettings.model`/`.thoughtLevel`、`ThoughtLevel`）+ `NewConversationSheet` 非 remote 分支静态行 / `disabledChip` | 纯静态文案与本地偏好，对桌面零作用（无任何 RPC） | **已移除（同轮清查）** |
+| C2-8 | 能力页「重新检查」空转（自带 reloadToken，与宿主 `load()` 不通） | `P2ExtrasViews.swift` `RemoteCapabilityPlaceholderPage` | **已修**：`onRetry` 回调接宿主重载 |
 
 ## 三、演示与探针（验收后清理欠账，§4.6）
 
@@ -44,6 +47,7 @@
 | C3-2 | `diag.*` 写入点 ~55 处 + `runQueueCASProbeDiag/runStopProbeDiag/runCleanupProbeDiag`/`workflowApiDiagDump` | `RemoteConversationStore.swift` 多处、`ChatViewModel.swift:723-730` | **批量清理**：按协议文档 §11 逐键核销（多数已超「验收后」时点）；`diag.wf.mode` 门控的保留；无门控无条件写的（`diag.feedback.*`/`diag.attach.last`/`diag.convbuild.*`/`diag.pend.*`）改门控或删 |
 | C3-3 | `-ZCodeDiag*` 探针启动参数族（QueueCASProbe/StopProbe/CleanupProbe/Workflow/LoadOlder/PanelControl/SwitchModelTo/SwitchThoughtTo） | `AppSession.swift:570-599`、`ChatViewModel.swift:769-774` | 随 C3-2；探针函数保留可复跑（AGENTS §6 记录在案），验收全过后删 |
 | C3-4 | 新建会话 sheet 的 demo-only 分支（执行器/云端沙盒区、仓库/语音 chips） | `NewConversationSheet.swift`、`ChatComposerBar.swift`、`FileTreeView.swift` 已移除 demo-only 分支 | **已删**（仅遗留 `ios/Tests/` 历史 E2E 断言同步改写） |
+| C3-5 | 冷启动计时探针 `LaunchProbe`（仅 DEBUG 编译；stdout 输出、无 UserDefaults 诊断键）+ 9 处 `mark` 调用点 | `ios/ZCodeMobileApp/Sources/App/LaunchProbe.swift`；`ZCodeMobileApp.swift`（init/首帧 .task）、`AppSession.swift`（init Keychain 前后/bootstrap/连接落点） | **暂留**：2026-12-19「进去白屏很久」取证用，模拟器数据已取、**真机冷启计时未取到**（取证时手机熄屏，启动请求挂起）；真机数据补齐后二选一——转常驻（os_signpost 化、去 stdout）或整体删除（连 pbxproj 三条引用） |
 
 ## 四、死分支 / 令牌与文案 / 孤儿
 
@@ -64,6 +68,7 @@
 
 ## 五、已完成（本轮落地，记录防止重复劳动）
 
+- ✅ 模型设置页 / 个性化页 / iOS 本地假模型偏好移除（2026-12-21，C2-6 / C2-7；用户裁决「选了不生效的功能就移除」）
 - ✅ 任务 tab 看板 + FAB + ApprovalSheetView（R2 撤除，文件已删）
 - ✅ 全局文件 tab 根 DiffReviewView struct + DiffActionBar（R2，会话「更改」sheet 承接）
 - ✅ `NewConversationSheet` 模型/思考 ComposerOptionSheet 档（批4 二级选择器承接）

@@ -79,9 +79,11 @@ fun WhiteboardPanel(
     onAddToChat: (ByteArray) -> Boolean,
     onClose: () -> Unit,
 ) {
-    var board by remember { mutableStateOf(WhiteboardBoardStore.boardFor(workspaceKey)) }
+    // 展示期解析（remember 块/apply 非 Composable；新板默认名走 whiteboard_title 资源）
+    val defaultBoardName = stringResource(R.string.whiteboard_title)
+    var board by remember { mutableStateOf(WhiteboardBoardStore.boardFor(workspaceKey, defaultBoardName)) }
     fun apply(mutation: (WhiteboardDocument) -> WhiteboardDocument) {
-        board = WhiteboardBoardStore.mutate(workspaceKey, mutation)
+        board = WhiteboardBoardStore.mutate(workspaceKey, defaultBoardName, mutation)
     }
     var tool by remember { mutableStateOf(WhiteboardTool.pen) }
     var color by remember { mutableStateOf(WhiteboardDocument.DEFAULT_COLOR) }
@@ -114,7 +116,7 @@ fun WhiteboardPanel(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "关闭",
+                    contentDescription = stringResource(R.string.action_close),
                     tint = BiuZText,
                     modifier = Modifier.size(20.dp),
                 )
@@ -228,13 +230,13 @@ fun WhiteboardPanel(
         ) {
             ToolButton(
                 icon = Icons.Outlined.Draw,
-                contentDescription = "画笔",
+                contentDescription = stringResource(R.string.whiteboard_brush_cd),
                 selected = tool == WhiteboardTool.pen,
                 tag = "36-tool-pen",
             ) { tool = WhiteboardTool.pen }
             ToolButton(
                 icon = Icons.AutoMirrored.Outlined.Backspace,
-                contentDescription = "橡皮",
+                contentDescription = stringResource(R.string.whiteboard_eraser_cd),
                 selected = tool == WhiteboardTool.eraser,
                 tag = "36-tool-eraser",
             ) { tool = WhiteboardTool.eraser }
@@ -294,10 +296,20 @@ fun WhiteboardPanel(
             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ActionIconButton(Icons.AutoMirrored.Filled.Undo, "撤销", board.canUndo, "36-act-undo") {
+            ActionIconButton(
+                Icons.AutoMirrored.Filled.Undo,
+                stringResource(R.string.action_undo),
+                board.canUndo,
+                "36-act-undo",
+            ) {
                 apply { WhiteboardMutations.undo(it) }
             }
-            ActionIconButton(Icons.AutoMirrored.Filled.Redo, "重做", board.canRedo, "36-act-redo") {
+            ActionIconButton(
+                Icons.AutoMirrored.Filled.Redo,
+                stringResource(R.string.action_redo),
+                board.canRedo,
+                "36-act-redo",
+            ) {
                 apply { WhiteboardMutations.redo(it) }
             }
             ActionText(stringResource(R.string.whiteboard_clear), true, "36-act-clear") { apply { WhiteboardMutations.clear(it) } }

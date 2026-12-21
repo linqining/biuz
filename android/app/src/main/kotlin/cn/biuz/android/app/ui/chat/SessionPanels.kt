@@ -82,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.biuz.android.app.R
+import cn.biuz.android.app.ui.common.horizontalEdgeFade
 import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAccentDim
@@ -114,6 +116,7 @@ import cn.biuz.android.app.ui.theme.BiuZText
 import cn.biuz.android.app.ui.theme.BiuZText2
 import cn.biuz.android.app.ui.theme.BiuZText3
 import cn.biuz.android.app.ui.theme.BiuZSeal
+import cn.biuz.android.app.ui.theme.BiuZTabbarBg
 import cn.biuz.android.app.ui.theme.pressableScale
 import cn.biuz.android.protocol.BackgroundWorkSummary
 import cn.biuz.android.protocol.BackgroundBashOutputInfo
@@ -256,8 +259,13 @@ fun SessionPanelsSection(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
         // U-01 单行 32dp 面板胶囊条（全部芯片收束为单行横向滚动条，热区 ≥ 44dp；详情统一走 ModalBottomSheet）
         if (hasAnyStripChip) {
+            // A-D17 同轮补齐（2026-12-20）：胶囊条溢出侧两端渐隐（§5-30⑥；iOS 05-session-panels
+            // 同构）；渐隐排 horizontalScroll 外侧（顺序要求见 HorizontalEdgeFade）
+            val stripScroll = rememberScrollState()
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .horizontalEdgeFade(stripScroll, BiuZTabbarBg)
+                    .horizontalScroll(stripScroll),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
@@ -555,15 +563,17 @@ private fun HookDetailsBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = eventName,
-                            style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                            color = BiuZText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Spacer(Modifier.weight(1f))
+                        // 标题占满余宽后才省略（A-D3，SessionsScreen.SessionRow 同修）：等权
+                        // `Text(fill=false)+Spacer` 会把余宽对半分，标题只有一半可用
+                        Box(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = eventName,
+                                style = TextStyle(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                                color = BiuZText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
                             text = hookSourceLabel(exec.sourceKind),
                             style = TextStyle(fontSize = 11.sp),
@@ -958,15 +968,16 @@ private fun ActivitySummaryBottomSheet(
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Text(text = "⌗", fontSize = 10.sp, color = BiuZText3)
-                                        Text(
-                                            text = item.title.ifEmpty { item.subagentType },
-                                            style = TextStyle(fontSize = 11.sp),
-                                            color = BiuZText2,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Spacer(Modifier.weight(1f))
+                                        // 标题占满余宽后才省略（A-D3，SessionsScreen.SessionRow 同修）
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title.ifEmpty { item.subagentType },
+                                                style = TextStyle(fontSize = 11.sp),
+                                                color = BiuZText2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                         Text(
                                             text = directoryStatusLabel(item.status),
                                             style = TextStyle(fontSize = 10.sp),
@@ -1151,6 +1162,7 @@ private fun PanelChip(
 }
 
 /** chip 徽标：工作流进度 n/m（多 run「N活/M」）；后台运行中计数；子代理条目数；目标暂停标。 */
+@Composable
 private fun panelBadgeText(
     kind: SessionPanelKind,
     goal: RemoteGoalSummary?,
@@ -1159,7 +1171,7 @@ private fun panelBadgeText(
     works: List<BackgroundWorkSummary>,
     subagents: List<SubagentSessionSummary>,
 ): String? = when (kind) {
-    SessionPanelKind.Goal -> if (goal?.isPaused == true) "已暂停" else null
+    SessionPanelKind.Goal -> if (goal?.isPaused == true) stringResource(R.string.wf_badge_paused) else null
 
     // 进度徽标（web todo 胶囊 secondary `completedCount/totalCount` 同义）
     SessionPanelKind.Plan -> plan?.takeIf { it.totalCount > 0 }
@@ -1167,13 +1179,14 @@ private fun panelBadgeText(
 
     SessionPanelKind.Workflow ->
         if (runs.size > 1) {
-            "${runs.count { it.isLive }}活/${runs.size}"
+            stringResource(R.string.wf_badge_live_fmt, runs.count { it.isLive }, runs.size)
         } else {
             runs.firstOrNull()?.let { "${it.doneCount}/${it.nodes.size}" }
         }
 
     // 运行中优先（用户裁决「运行中的参考价值更大」；上游 hasBackgroundWork 派生口径同源）
-    SessionPanelKind.Works -> works.count { it.isRunning }.takeIf { it > 0 }?.let { "$it 运行中" }
+    SessionPanelKind.Works -> works.count { it.isRunning }.takeIf { it > 0 }
+        ?.let { stringResource(R.string.wf_badge_running_n, it) }
         ?: "${works.size}"
 
     SessionPanelKind.Subagents -> "${subagents.size}"
@@ -1354,8 +1367,9 @@ fun PlanPanelView(plan: PlanPanelSummary, modifier: Modifier = Modifier) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            plan.rawStatus?.takeIf { it.isNotEmpty() }?.let {
-                StatusPill(text = planStatusText(it), color = BiuZText3)
+            plan.rawStatus?.takeIf { it.isNotEmpty() }?.let { rawStatus ->
+                val statusLabel = planStatusKey(rawStatus)?.let { stringResource(it) } ?: rawStatus
+                StatusPill(text = statusLabel, color = BiuZText3)
             }
         }
         if (plan.items.isNotEmpty()) {
@@ -1394,14 +1408,18 @@ fun PlanPanelView(plan: PlanPanelSummary, modifier: Modifier = Modifier) {
     }
 }
 
-/** 计划状态原词 → 本地化文案（宽容映射；未知原词回退原文）（iOS planStatusText :512-521）。 */
-fun planStatusText(raw: String): String = when (raw) {
-    "running", "active" -> "运行中"
-    "completed", "done" -> "已完成"
-    "failed", "errored" -> "失败"
-    "stopped" -> "已停止"
-    "pending", "draft" -> "待执行"
-    else -> raw
+/**
+ * 计划状态原词 → 资源键（宽容映射；未知原词返回 null，调用方回退原文显示）。
+ * （iOS planStatusText :512-521 同表；纯函数返回键不返回文案，上屏经 stringResource 解析
+ * ——UI 走查英文轮收口，测试断言键等价覆盖。）
+ */
+fun planStatusKey(raw: String): Int? = when (raw) {
+    "running", "active" -> R.string.status_running
+    "completed", "done" -> R.string.status_completed
+    "failed", "errored" -> R.string.status_failed
+    "stopped" -> R.string.status_stopped
+    "pending", "draft" -> R.string.status_pending
+    else -> null
 }
 
 // MARK: 工作流面板卡（单 run：头部 + 阶段链 + 控制条；iOS WorkflowPanelContent :551-925 直译）
@@ -1433,21 +1451,23 @@ fun WorkflowPanelCard(
                 tint = BiuZText2,
                 modifier = Modifier.size(15.dp),
             )
-            Text(
-                // 桌面这两类 run 的 name 实测都等于面板名「工作流」（或缺席），8 张卡
-                // 全同名、与上面板头也同名——读作「八张一模一样的卡」。名字等于面板名
-                // 时按序号显示「运行 N」，真名字（非通用词）照常显示。
-                text = run.name.takeIf {
-                    it.isNotBlank() && it != stringResource(R.string.panel_workflow)
-                } ?: ordinal?.let { stringResource(R.string.wf_run_ordinal, it) }
-                    ?: stringResource(R.string.panel_workflow),
-                style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                color = BiuZText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            StatusPill(text = runStatusText(run.rawStatus), color = runStatusColor(run.rawStatus))
+            // 名字占满余宽后才省略（A-D3，SessionsScreen.SessionRow 同修）
+            Box(modifier = Modifier.weight(1f)) {
+                Text(
+                    // 桌面这两类 run 的 name 实测都等于面板名「工作流」（或缺席），8 张卡
+                    // 全同名、与上面板头也同名——读作「八张一模一样的卡」。名字等于面板名
+                    // 时按序号显示「运行 N」，真名字（非通用词）照常显示。
+                    text = run.name.takeIf {
+                        it.isNotBlank() && it != stringResource(R.string.panel_workflow)
+                    } ?: ordinal?.let { stringResource(R.string.wf_run_ordinal, it) }
+                        ?: stringResource(R.string.panel_workflow),
+                    style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = BiuZText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            StatusPill(text = stringResource(runStatusKey(run.rawStatus)), color = runStatusColor(run.rawStatus))
             if (run.truncated) {
                 Text(
                     text = stringResource(R.string.wf_truncated),
@@ -1455,7 +1475,6 @@ fun WorkflowPanelCard(
                     color = BiuZOrange,
                 )
             }
-            Spacer(Modifier.weight(1f))
             Text(
                 text = "${run.doneCount}/${run.nodes.size}",
                 style = TextStyle(
@@ -1471,17 +1490,25 @@ fun WorkflowPanelCard(
         if (run.resumedFrom != null || run.supersededBy != null) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 run.resumedFrom?.takeIf { it.isNotEmpty() }?.let { parent ->
-                    LineageRow(label = "改自", ref = parent, testTag = "05-wf-lineage-amends")
+                    LineageRow(
+                        label = stringResource(R.string.wf_lineage_amends),
+                        ref = parent,
+                        testTag = "05-wf-lineage-amends",
+                    )
                 }
                 run.supersededBy?.takeIf { it.isNotEmpty() }?.let { child ->
-                    LineageRow(label = "已被替代，后继", ref = child, testTag = "05-wf-lineage-superseded")
+                    LineageRow(
+                        label = stringResource(R.string.wf_lineage_superseded),
+                        ref = child,
+                        testTag = "05-wf-lineage-superseded",
+                    )
                 }
             }
         }
         // G25 并发冷却 chip（live 才渲染；数据 = cooldownMs 近似 receivedAt——解析即入池）
         if (run.isLive && (run.concurrencyCooldownMs ?: 0) > 0) {
             Text(
-                text = "并发限流冷却中",
+                text = stringResource(R.string.wf_cooldown_active),
                 style = TextStyle(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1516,11 +1543,12 @@ fun WorkflowPanelCard(
                 )
             }
             if (run.rawStatus == "stopped" && run.error == null) {
-                stopReasonText(run.stopReason)?.let { reason ->
+                run.stopReason?.takeIf { it.isNotEmpty() }?.let { rawReason ->
+                    val reasonLabel = stopReasonKey(rawReason)?.let { stringResource(it) } ?: rawReason
                     TerminalBlock(
                         icon = "■",
                         tint = BiuZText3,
-                        body = "停止原因：$reason",
+                        body = stringResource(R.string.wf_stop_reason_fmt, reasonLabel),
                         testTag = "05-wf-stopreason",
                     )
                 }
@@ -1593,15 +1621,18 @@ private fun TerminalBlock(icon: String, tint: Color, body: String, testTag: Stri
     }
 }
 
-/** G25 stopReason 文案表（web WorkflowRunSidePaneSections.tsx:432-440 同表；词表外原词透传）。 */
-internal fun stopReasonText(raw: String?): String? = when (raw) {
+/**
+ * G25 stopReason 资源键表（web WorkflowRunSidePaneSections.tsx:432-440 同表；词表外
+ * 返回 null，调用方原词透传上屏——纯函数返回键不返回文案，上屏经 stringResource 解析）。
+ */
+internal fun stopReasonKey(raw: String?): Int? = when (raw) {
     null, "" -> null
-    "user" -> "手动停止"
-    "model" -> "模型停止"
-    "provider" -> "供应商中断"
-    "interrupted" -> "已中断"
-    "superseded" -> "已被新运行替代"
-    else -> raw
+    "user" -> R.string.wf_stop_user
+    "model" -> R.string.wf_stop_model
+    "provider" -> R.string.wf_stop_provider
+    "interrupted" -> R.string.wf_stop_interrupted
+    "superseded" -> R.string.wf_stop_superseded
+    else -> null
 }
 
 /**
@@ -1625,6 +1656,12 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
     var noticeIsError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
+    // 展示期解析（suspend 回调不能调 stringResource；locale 变化随 Activity 重建刷新）
+    val savedNoticeText = stringResource(R.string.wf_saved)
+    val savedOverwrittenNoticeText = stringResource(R.string.wf_saved_overwritten)
+    val rerunLaunchedText = stringResource(R.string.wf_rerun_launched)
+    val undeliveredText = stringResource(R.string.panel_control_undelivered)
+
     LaunchedEffect(run.id) {
         if (!queried) {
             queried = true
@@ -1646,7 +1683,7 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
             is WorkflowRunSaveOutcome.Saved -> {
                 savedRef = WorkflowRunSavedRef(name = outcome.name, scope = outcome.scope)
                 formOpen = false
-                notice = if (outcome.overwritten) "已覆盖保存" else "已保存"
+                notice = if (outcome.overwritten) savedOverwrittenNoticeText else savedNoticeText
                 noticeIsError = false
             }
             is WorkflowRunSaveOutcome.TargetExists -> {
@@ -1675,11 +1712,11 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
                             if (failure != null) {
                                 notice = when (failure) {
                                     is ChatViewModel.InteractionFailure.Rejected -> failure.text
-                                    else -> "命令未送达（连接中断或不在连接态）"
+                                    else -> undeliveredText
                                 }
                                 noticeIsError = true
                             } else {
-                                notice = "已发起再次运行"
+                                notice = rerunLaunchedText
                                 noticeIsError = false
                             }
                         } finally {
@@ -1690,9 +1727,14 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
                 enabled = !busy,
                 modifier = Modifier.testTag("05-wf-act-rerun"),
             ) {
-                Text("再次运行", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BiuZSeal)
+                Text(
+                    stringResource(R.string.wf_run_again),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BiuZSeal,
+                )
             }
-            Text("已保存", fontSize = 11.sp, color = BiuZText3)
+            Text(stringResource(R.string.wf_saved), fontSize = 11.sp, color = BiuZText3)
             notice?.let {
                 Text(
                     text = it,
@@ -1715,7 +1757,12 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
             enabled = !busy,
             modifier = Modifier.testTag("05-wf-act-save"),
         ) {
-            Text("保存为工作流", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BiuZAccent)
+            Text(
+                stringResource(R.string.wf_save_as_workflow),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BiuZAccent,
+            )
         }
         notice?.let {
             Text(
@@ -1746,8 +1793,8 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
     if (overwritePrompt) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { overwritePrompt = false },
-            title = { Text("同名工作流已存在") },
-            text = { Text("覆盖目标档已有的同名定义？") },
+            title = { Text(stringResource(R.string.wf_overwrite_title)) },
+            text = { Text(stringResource(R.string.wf_overwrite_message)) },
             confirmButton = {
                 TextButton(onClick = {
                     overwritePrompt = false
@@ -1755,10 +1802,10 @@ private fun WorkflowSaveRow(viewModel: ChatViewModel, run: WorkflowRunSummary) {
                     coroutineScope.launch {
                         submit(pendingName, pendingDesc, pendingScope, overwrite = true)
                     }
-                }) { Text("覆盖保存", color = BiuZRed) }
+                }) { Text(stringResource(R.string.wf_overwrite_save), color = BiuZRed) }
             },
             dismissButton = {
-                TextButton(onClick = { overwritePrompt = false }) { Text("取消") }
+                TextButton(onClick = { overwritePrompt = false }) { Text(stringResource(R.string.action_cancel)) }
             },
         )
     }
@@ -1778,13 +1825,13 @@ private fun WorkflowSaveFormDialog(
     var scope by remember { mutableStateOf(initialScope) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("保存为工作流") },
+        title = { Text(stringResource(R.string.wf_save_as_workflow)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("名称") },
+                    label = { Text(stringResource(R.string.subagents_field_name)) },
                     singleLine = true,
                     enabled = !busy,
                     modifier = Modifier.testTag("05-wf-save-name"),
@@ -1792,7 +1839,7 @@ private fun WorkflowSaveFormDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("描述") },
+                    label = { Text(stringResource(R.string.subagents_field_description)) },
                     enabled = !busy,
                     modifier = Modifier.testTag("05-wf-save-desc"),
                 )
@@ -1800,13 +1847,13 @@ private fun WorkflowSaveFormDialog(
                     FilterChip(
                         selected = scope == "project",
                         onClick = { scope = "project" },
-                        label = { Text("项目") },
+                        label = { Text(stringResource(R.string.saved_workflows_scope_project)) },
                         enabled = !busy,
                     )
                     FilterChip(
                         selected = scope == "global",
                         onClick = { scope = "global" },
-                        label = { Text("全局") },
+                        label = { Text(stringResource(R.string.saved_workflows_scope_global)) },
                         enabled = !busy,
                     )
                 }
@@ -1817,21 +1864,24 @@ private fun WorkflowSaveFormDialog(
                 onClick = { onSubmit(name.trim(), description.trim(), scope, false) },
                 enabled = name.isNotBlank() && !busy,
                 modifier = Modifier.testTag("05-wf-save-submit"),
-            ) { Text("保存") }
+            ) { Text(stringResource(R.string.chat_rename_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }
 
-/** run 五态原词 → 文案（桌面五态闭集；未知回退「待执行」）（iOS runStatusText :906-914）。 */
-fun runStatusText(rawStatus: String): String = when (rawStatus) {
-    "running" -> "运行中"
-    "completed" -> "已完成"
-    "errored" -> "失败"
-    "stopped" -> "已停止"
-    else -> "待执行"
+/**
+ * run 五态原词 → 资源键（桌面五态闭集；未知回退待执行键）（iOS runStatusText :906-914）。
+ * 纯函数返回键不返回文案，上屏经 stringResource 解析（UI 走查英文轮收口）。
+ */
+fun runStatusKey(rawStatus: String): Int = when (rawStatus) {
+    "running" -> R.string.status_running
+    "completed" -> R.string.status_completed
+    "errored" -> R.string.status_failed
+    "stopped" -> R.string.status_stopped
+    else -> R.string.status_pending
 }
 
 fun runStatusColor(rawStatus: String): Color = when (rawStatus) {
@@ -2005,7 +2055,7 @@ private fun ActorRow(actor: WorkflowActorSummary, onOpen: (WorkflowActorSummary)
         )
         actor.tasksTotal?.let {
             Text(
-                text = stringResource(R.string.wf_actor_tasks, it),
+                text = pluralStringResource(R.plurals.wf_actor_tasks_pl, it, it),
                 style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                 color = BiuZText3,
             )
@@ -2361,9 +2411,9 @@ private fun WorkRow(
                     style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                     color = BiuZText3,
                 )
-                worksDurationText(work)?.let {
+                worksDurationParts(work)?.let { parts ->
                     Text(
-                        text = "· $it",
+                        text = "· " + worksDurationText(parts),
                         style = TextStyle(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                         color = BiuZText3,
                     )
@@ -2397,6 +2447,8 @@ private fun BackgroundBashOutputSheetContent(
 ) {
     var info by remember(workId) { mutableStateOf<BackgroundBashOutputInfo?>(null) }
     var errorText by remember(workId) { mutableStateOf<String?>(null) }
+    // 展示期解析（LaunchedEffect 协程不能调 stringResource）
+    val readFailedText = stringResource(R.string.works_output_read_failed)
     LaunchedEffect(workId) {
         while (true) {
             val fetched = fetch(workId)
@@ -2406,7 +2458,7 @@ private fun BackgroundBashOutputSheetContent(
                 // 非 output / 非 running：终态或不可用，停止轮询
                 if (fetched.kind != "output" || fetched.status != "running") break
             } else {
-                errorText = "输出读取失败（连接中断或桌面端不支持）"
+                errorText = readFailedText
                 break
             }
             kotlinx.coroutines.delay(1000)
@@ -2438,9 +2490,9 @@ private fun BackgroundBashOutputSheetContent(
             if (current.kind != "output") {
                 Text(
                     text = if (current.kind == "unsupported") {
-                        "当前桌面端不支持后台输出查看"
+                        stringResource(R.string.works_output_unsupported)
                     } else {
-                        "（当前任务输出不可用）"
+                        stringResource(R.string.works_output_unavailable)
                     },
                     fontSize = 12.sp,
                     color = BiuZText3,
@@ -2464,11 +2516,15 @@ private fun BackgroundBashOutputSheetContent(
                         )
                     }
                 } else {
-                    Text(text = "（暂无输出）", fontSize = 12.sp, color = BiuZText3)
+                    Text(text = stringResource(R.string.works_output_empty), fontSize = 12.sp, color = BiuZText3)
                 }
             }
             if (current.truncated) {
-                Text(text = "输出过长，仅显示末尾部分", fontSize = 11.sp, color = BiuZOrange)
+                Text(
+                    text = stringResource(R.string.works_output_truncated),
+                    fontSize = 11.sp,
+                    color = BiuZOrange,
+                )
             }
             current.outputPath?.takeIf { it.isNotEmpty() }?.let { path ->
                 Text(
@@ -2488,16 +2544,34 @@ private fun BackgroundBashOutputSheetContent(
     }
 }
 
-/** 行状态时长：已运行/耗时（startedAt/endedAt；运行中=至今，已结束=跨度）（iOS :1021-1030）。 */
-fun worksDurationText(work: BackgroundWorkSummary, nowMs: Long = System.currentTimeMillis()): String? {
+/** 时长档位（纯数据；小时/分/秒各自独立，0 表示该段缺席——上屏文案走资源模板）。 */
+data class DurationParts(val hours: Int = 0, val minutes: Int = 0, val seconds: Int = 0)
+
+/** 上屏解析：works 行时长（iOS '%lld 分' / '%lldh %lldm' 同源；秒段短于 1 分直读秒）。 */
+@Composable
+internal fun worksDurationText(parts: DurationParts): String = when {
+    parts.hours > 0 -> stringResource(R.string.wf_duration_hm, parts.hours, parts.minutes)
+    parts.minutes > 0 -> stringResource(R.string.wf_duration_m, parts.minutes)
+    else -> stringResource(R.string.wf_duration_s, parts.seconds)
+}
+
+/** 上屏解析：完成卡时长（「N 分钟」/「N 小时 M 分钟」桌面同款；en 与 iOS %lldh %lldm 同源）。 */
+@Composable
+internal fun completionDurationText(parts: DurationParts): String = when {
+    parts.hours > 0 -> stringResource(R.string.wf_duration_hm_full, parts.hours, parts.minutes)
+    else -> stringResource(R.string.wf_duration_min, parts.minutes)
+}
+
+/** 行状态时长档位：已运行/耗时（startedAt/endedAt；运行中=至今，已结束=跨度）（iOS :1021-1030）。 */
+fun worksDurationParts(work: BackgroundWorkSummary, nowMs: Long = System.currentTimeMillis()): DurationParts? {
     val startedAt = work.startedAt ?: return null
     val endMs = work.endedAt ?: nowMs
     val seconds = ((endMs - startedAt) / 1000.0).toInt()
     if (seconds < 0) return null
-    if (seconds < 60) return "$seconds 秒"
+    if (seconds < 60) return DurationParts(seconds = seconds)
     val minutes = seconds / 60
-    if (minutes < 60) return "$minutes 分"
-    return "${minutes / 60} 小时 ${minutes % 60} 分"
+    if (minutes < 60) return DurationParts(minutes = minutes)
+    return DurationParts(hours = minutes / 60, minutes = minutes % 60)
 }
 
 @Composable
@@ -2721,7 +2795,7 @@ private fun LatestChangesCapsule(
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
     ) {
         Text(
-            text = stringResource(R.string.changes_files_count_fmt, changes.files),
+            text = pluralStringResource(R.plurals.changes_files_count_fmt_pl, changes.files, changes.files),
             style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
             color = BiuZText2,
         )

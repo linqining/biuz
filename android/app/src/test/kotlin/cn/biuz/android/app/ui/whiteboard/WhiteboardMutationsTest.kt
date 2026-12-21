@@ -73,14 +73,15 @@ class WhiteboardMutationsTest {
 
     @Test
     fun storeIsolatesBoardsPerWorkspaceKey() {
-        val boardA = WhiteboardBoardStore.boardFor("ws-a")
-        val boardB = WhiteboardBoardStore.boardFor("ws-b")
+        // defaultName 由调用方传入（UI 走查英文轮收口：新板默认名走 whiteboard_title 资源）
+        val boardA = WhiteboardBoardStore.boardFor("ws-a", defaultName = "白板")
+        val boardB = WhiteboardBoardStore.boardFor("ws-b", defaultName = "白板")
         assertNotEquals(boardA.id, boardB.id)
-        WhiteboardBoardStore.mutate("ws-a") { WhiteboardMutations.addStroke(it, stroke()) }
-        assertEquals(1, WhiteboardBoardStore.boardFor("ws-a").strokes.size)
-        assertEquals(0, WhiteboardBoardStore.boardFor("ws-b").strokes.size)
+        WhiteboardBoardStore.mutate("ws-a", defaultName = "白板") { WhiteboardMutations.addStroke(it, stroke()) }
+        assertEquals(1, WhiteboardBoardStore.boardFor("ws-a", defaultName = "白板").strokes.size)
+        assertEquals(0, WhiteboardBoardStore.boardFor("ws-b", defaultName = "白板").strokes.size)
         // 同键复取同一板（进程内存活，web zustand 同口径）
-        assertEquals(1, WhiteboardBoardStore.boardFor("ws-a").strokes.size)
+        assertEquals(1, WhiteboardBoardStore.boardFor("ws-a", defaultName = "白板").strokes.size)
     }
 
     @Test

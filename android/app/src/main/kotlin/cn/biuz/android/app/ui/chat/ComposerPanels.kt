@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -124,7 +125,9 @@ fun ModelOptionSection(
     // 下钻中的组（null = 一级）
     var activeGroup by remember { mutableStateOf<ModelPlanGroup?>(null) }
     val recents = remember(info) { ModelRecentsStore.load() }
-    val sections = remember(info) { buildModelSections(info) }
+    // 「其他」组文案展示期解析（remember 块内不能调 stringResource）
+    val otherGroupLabel = stringResource(R.string.composer_model_other_group)
+    val sections = remember(info, otherGroupLabel) { buildModelSections(info, otherGroupLabel) }
     val trimmed = query.trim()
 
     if (activeGroup != null) {
@@ -221,7 +224,7 @@ fun ModelOptionSection(
                             color = BiuZText,
                         )
                         Text(
-                            text = stringResource(R.string.composer_model_group_count, group.models.size),
+                            text = pluralStringResource(R.plurals.composer_model_group_count_pl, group.models.size, group.models.size),
                             fontSize = 11.sp,
                             color = BiuZText3,
                         )
@@ -288,10 +291,11 @@ internal fun isModelRowChecked(
 
 /**
  * 批4 分组装配（纯函数，可测；iOS groupedSectionModel 同构）：套餐组原序 +
- * 「其他」组（models 里不在任一套餐组的裸名整组归入——组名「其他」，行键
- * 「其他|模型」；claim 判定 = model ∈ 任一 planGroups[].models）。
+ * 「其他」组（models 里不在任一套餐组的裸名整组归入——组名走 [fallbackGroupLabel]
+ * 参数，行键「其他|模型」复合键解析只取末段/裸名兜底，前缀文案本地化不破坏解析；
+ * claim 判定 = model ∈ 任一 planGroups[].models）。
  */
-internal fun buildModelSections(info: ModelSelectionInfo): List<ModelPlanGroup> {
+internal fun buildModelSections(info: ModelSelectionInfo, fallbackGroupLabel: String): List<ModelPlanGroup> {
     if (info.planGroups.isEmpty()) {
         // 无分组（getView 未带 planGroups）：退化单组直出（iOS :425-432 同构）
         return info.models.map { ModelPlanGroup(plan = "", models = listOf(it)) }
@@ -307,7 +311,7 @@ internal fun buildModelSections(info: ModelSelectionInfo): List<ModelPlanGroup> 
         val order = ArrayList<String>()
         val buckets = LinkedHashMap<String, MutableList<String>>()
         for (model in others) {
-            val key = providerGroupName(info.modelProviders?.get(model))
+            val key = providerGroupName(info.modelProviders?.get(model), fallbackGroupLabel)
             if (buckets[key] == null) order.add(key)
             buckets.getOrPut(key) { ArrayList() }.add(model)
         }
@@ -318,14 +322,15 @@ internal fun buildModelSections(info: ModelSelectionInfo): List<ModelPlanGroup> 
 
 /**
  * providerId → 一级分组名（与 iOS `ModelPickerSheet.providerGroupName` 同表）：
- * 去掉 `provider:` 前缀与 `-plan` 尾；空/未知 → 「其他」。
+ * 去掉 `provider:` 前缀与 `-plan` 尾；空/未知 → fallback 文案（调用方传资源解析串——
+ * 本函数非 Composable，同时充当分桶键，桶内一致即可）。
  */
-internal fun providerGroupName(providerId: String?): String {
+internal fun providerGroupName(providerId: String?, fallback: String): String {
     val raw = providerId?.trim().orEmpty()
-    if (raw.isEmpty()) return "其他"
+    if (raw.isEmpty()) return fallback
     var name = raw.substringAfterLast(':')
     if (name.endsWith("-plan")) name = name.removeSuffix("-plan")
-    return name.ifEmpty { "其他" }
+    return name.ifEmpty { fallback }
 }
 
 /** 单套餐分节（节标题 = 套餐名；行键 =「套餐|模型」复合键）。 */
@@ -634,7 +639,11 @@ fun QueueBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (queue.pauseReason == "error") "自动发送已暂停（执行异常）" else "自动发送已暂停",
+                        text = if (queue.pauseReason == "error") {
+                            stringResource(R.string.queue_paused_error)
+                        } else {
+                            stringResource(R.string.queue_paused_reason)
+                        },
                         style = TextStyle(fontSize = 11.sp),
                         color = cn.biuz.android.app.ui.theme.BiuZOrange,
                         modifier = Modifier.weight(1f),
@@ -649,7 +658,7 @@ fun QueueBar(
                             .testTag("05-queue-act-resume"),
                     ) {
                         Text(
-                            text = "继续发送",
+                            text = stringResource(R.string.queue_resume_send),
                             style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                             color = BiuZAccent,
                         )
@@ -870,7 +879,7 @@ private fun QueueRow(
                     val displayText = if (item.isCompact) {
                         val trimmed = item.text.trim()
                         when {
-                            trimmed.equals("/compact", ignoreCase = true) -> "压缩上下文"
+                            trimmed.equals("/compact", ignoreCase = true) -> stringResource(R.string.queue_compact_label)
                             trimmed.startsWith("/compact ", ignoreCase = true) -> trimmed.drop("/compact ".length)
                             else -> trimmed
                         }
@@ -908,12 +917,12 @@ private fun QueueRow(
             if (lockedByOther) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "其他端编辑中",
+                        text = stringResource(R.string.composer_editing_elsewhere),
                         style = TextStyle(fontSize = 11.sp),
                         color = BiuZText3,
                     )
                     QueueActionText(
-                        label = "解除",
+                        label = stringResource(R.string.composer_release_lock),
                         color = BiuZText2,
                         container = BiuZBgInput,
                         enabled = true,

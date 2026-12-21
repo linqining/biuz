@@ -41,6 +41,9 @@ struct StatusPill: View {
         .padding(.horizontal, compact ? 7 : 9)
         .padding(.vertical, compact ? 2 : 3)
         .frame(minHeight: compact ? 18 : 22)
+        // 状态胶囊不参与压缩：挤在窄行里会被截成「Awaiting a…」（2026-12-21 SE 英文
+        // 计划审批卡头实拍）——状态词被截比换行更伤，按理想宽占位让标题让位
+        .fixedSize()
         .background(kind.bg)
         .clipShape(Capsule())
     }

@@ -107,11 +107,17 @@ object ToolDisplay {
         val family = familyOf(call.toolName)
         val phase = phaseOf(call.status)
         val input = parseInput(call.target)
+        // 入参不是 JSON 对象（裸文本命令 / 路径）时按原文呈现——此前非 JSON 入参整段丢弃，
+        // 卡头只剩工具名、展开体里也找不到命令（2026-12-21 渲染走查：替身裸文本入参实拍）
+        val rawText = call.target?.trim().orEmpty()
+        val loose = input == null && rawText.isNotEmpty()
+        val looseFilePath = if (loose) rawText else null
+        val looseCommand = if (loose) rawText else null
         val filePath = when (family) {
-            ToolFamily.FileRead, ToolFamily.FileWrite -> extractFilePath(input)
+            ToolFamily.FileRead, ToolFamily.FileWrite -> extractFilePath(input) ?: looseFilePath
             else -> null
         }
-        val command = if (family == ToolFamily.Shell) extractCommand(input) else null
+        val command = if (family == ToolFamily.Shell) extractCommand(input) ?: looseCommand else null
         val primary = when (family) {
             ToolFamily.Shell -> command?.let { commandPrimary(it) }
                 ?: call.title?.takeIf { it.isNotBlank() }
@@ -122,9 +128,11 @@ object ToolDisplay {
                     ?: call.title?.takeIf { it.isNotBlank() }
                     ?: ""
             ToolFamily.Search -> extractQuery(input)?.let { it.take(MAX_PRIMARY) }
+                ?: (if (loose) rawText.take(MAX_PRIMARY) else null)
                 ?: call.toolName?.takeIf { it.isNotBlank() }
                 ?: ""
             ToolFamily.WebFetch -> extractUrl(input)?.take(MAX_PRIMARY)
+                ?: (if (loose) rawText.take(MAX_PRIMARY) else null)
                 ?: call.title?.takeIf { it.isNotBlank() }
                 ?: ""
             ToolFamily.Mcp -> mcpDisplayName(call.toolName)

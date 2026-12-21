@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UI 走查修复轮（2026-12-20）：无 Context 非 UI 类（ChatViewModel / ConnectFailureCopy /
+     CronHumanizer / HumanErrorTranslator 派生通知）的硬编码中文收口。
+     前缀约定：vm_ = ChatViewModel；cf_ = 连接失败全量文案（web webRemoteControlScreenCopy 同源）；
+     cron_ = CronHumanizer 人话模板。英文对照见 values-en/strings_walk_nonui.xml，两表键集一致。
+     英文译法优先沿用 iOS Localizable.xcstrings 同句词条与既有目录用词。 -->
+<resources>
+
+    <!-- ChatViewModel：桌面拒因兜底 / 斜杠提示 / 队列 / 反馈 / 压缩 / 工作流保存 / 模型切换失败文案 -->
+    <string name="vm_desktop_rejected">桌面端拒绝</string>
+    <string name="vm_goal_no_pausable">当前会话没有可暂停的目标</string>
+    <string name="vm_subagent_no_stop_credential">当前子代理缺少停止凭据</string>
+    <string name="vm_fork_failed_fmt">Fork 失败：%1$s</string>
+    <string name="vm_fork_create_blocked">派生会话创建失败（桌面端版本或连接状态）</string>
+    <string name="vm_fork_create_failed_fmt">派生会话创建失败：%1$s</string>
+    <string name="vm_goal_slash_empty">请在 /goal 后输入目标内容。</string>
+    <string name="vm_goal_slash_unsupported">此处不支持该 Goal 命令，请使用 /goal &lt;目标&gt; 或 /goal resume。</string>
+    <string name="vm_goal_plan_blocked">Goal 无法在 Plan 模式下使用，请切换模式。</string>
+    <string name="vm_cmd_undelivered">命令未送达，请检查连接</string>
+    <string name="vm_ack_unknown_pending">结果未知 · 等待桌面同步</string>
+    <string name="vm_goal_dispatched">目标已下发 · 桌面端将按新目标继续</string>
+    <string name="vm_goal_resumed">已继续目标</string>
+    <string name="vm_attachment_not_ready">附件未就绪，未发送</string>
+    <string name="vm_desktop_not_connected">未连接到桌面端</string>
+    <string name="vm_compact_undelivered">压缩失败：命令未送达</string>
+    <string name="vm_compact_rejected_fmt">压缩失败：%1$s</string>
+    <string name="vm_compact_noop">当前上下文无需压缩</string>
+    <string name="vm_compact_done">压缩完成 · 上下文已释放</string>
+    <string name="vm_compact_dispatched">已发送压缩指令（后台处理中）</string>
+    <string name="vm_queue_goal_prefix">goal 队列项需保留 /goal 前缀</string>
+    <string name="vm_feedback_missing_cursor">该消息不可反馈（缺少行游标）</string>
+    <string name="vm_feedback_undelivered">消息未送达（无回执，可能是传输超时）</string>
+    <string name="vm_feedback_unknown">桌面回执状态未知</string>
+
+    <!-- CronHumanizer：cron 表达式人话模板（英文用词沿用 iOS 同句词条） -->
+    <string name="cron_every_minute">每分钟</string>
+    <string name="cron_every_n_minutes">每 %1$d 分钟</string>
+    <string name="cron_every_n_hours">每 %1$d 小时</string>
+    <string name="cron_every_n_hours_at_min">每 %1$d 小时 %2$d 分</string>
+    <string name="cron_hourly">每小时整点</string>
+    <string name="cron_hourly_at_min">每小时 %1$d 分</string>
+    <string name="cron_daily_at">每天 %1$s</string>
+    <string name="cron_workday_at">工作日 %1$s</string>
+    <string name="cron_weekend_at">周末 %1$s</string>
+    <string name="cron_weekday_at">每%1$s %2$s</string>
+    <string name="cron_multi_weekday_at">%1$s %2$s</string>
+    <string name="cron_list_separator">、</string>
+    <string name="cron_monthly_at">每月 %1$d 日 %2$s</string>
+    <string name="cron_weekday_sun">周日</string>
+    <string name="cron_weekday_mon">周一</string>
+    <string name="cron_weekday_tue">周二</string>
+    <string name="cron_weekday_wed">周三</string>
+    <string name="cron_weekday_thu">周四</string>
+    <string name="cron_weekday_fri">周五</string>
+    <string name="cron_weekday_sat">周六</string>
+
+    <!-- ConnectFailureCopy 14 种失败文案（徽标 / 标题 / 说明 / 详情标签 / 排查两步）。
+         动作标签复用既有键：connect_reconnect（重新连接）/ chat_load_retry（重新加载）/
+         state_action_retry（重试）/ gate_rescan（重新扫码配对）/ login_entry（登录 Z.ai 账号）；
+         lan-token-expired 的说明复用 connect_fail_s_lan_auth_body（同句既有键）。 -->
+    <!-- device-not-owned：账号不匹配 -->
+    <string name="cf_device_not_owned_badge">账号不匹配</string>
+    <string name="cf_device_not_owned_title">该设备不属于当前账号</string>
+    <string name="cf_device_not_owned_desc">请使用与电脑端相同的账号登录。</string>
+    <string name="cf_device_not_owned_step1">确认电脑端当前登录的账号。</string>
+    <string name="cf_device_not_owned_step2">切换为相同账号后重新连接。</string>
+    <!-- session-not-found：链接不可用 -->
+    <string name="cf_session_not_found_badge">链接不可用</string>
+    <string name="cf_session_not_found_title">访问链接已失效</string>
+    <string name="cf_session_not_found_desc">这次 Web 远程控制链接已经不存在，通常是桌面端重新生成了二维码。</string>
+    <string name="cf_session_not_found_step1">回到桌面端重新打开 Web 远程控制。</string>
+    <string name="cf_session_not_found_step2">用手机扫描最新二维码。</string>
+    <!-- session-expired：会话结束 -->
+    <string name="cf_session_expired_badge">会话结束</string>
+    <string name="cf_session_expired_title">本次远程控制已结束</string>
+    <string name="cf_session_expired_desc">当前远程控制会话已经过期或被桌面端关闭。</string>
+    <string name="cf_session_expired_step1">在桌面端重新开启 Web 远程控制。</string>
+    <string name="cf_session_expired_step2">用新的链接进入当前工作区。</string>
+    <!-- session-conflict：设备接管 -->
+    <string name="cf_session_conflict_badge">设备接管</string>
+    <string name="cf_session_conflict_title">已被其他设备接管</string>
+    <string name="cf_session_conflict_desc">另一台远程控制设备已经接入，同一时间只能保留一个手机控制端。</string>
+    <string name="cf_session_conflict_step1">继续使用新接入的设备。</string>
+    <string name="cf_session_conflict_step2">如果要用本设备控制，请重新扫描桌面端二维码。</string>
+    <!-- workspace-closed：项目关闭 -->
+    <string name="cf_workspace_closed_badge">项目关闭</string>
+    <string name="cf_workspace_closed_title">当前项目已关闭</string>
+    <string name="cf_workspace_closed_desc">电脑端已经关闭了当前项目，手机暂时无法继续访问。</string>
+    <string name="cf_workspace_closed_step1">在电脑端重新打开目标项目。</string>
+    <string name="cf_workspace_closed_step2">重新发起远程连接。</string>
+    <!-- desktop-disconnected：电脑端离线 -->
+    <string name="cf_desktop_disconnected_badge">电脑端离线</string>
+    <string name="cf_desktop_disconnected_title">桌面端已离线</string>
+    <string name="cf_desktop_disconnected_desc">电脑端已经断开连接，当前手机页面不能继续控制电脑端项目。</string>
+    <string name="cf_desktop_disconnected_step1">确认电脑端应用仍在运行并联网。</string>
+    <string name="cf_desktop_disconnected_step2">在电脑端重新开启远程控制后再连接。</string>
+    <!-- invalid-mobile-connection：校验失败 -->
+    <string name="cf_invalid_mobile_connection_badge">校验失败</string>
+    <string name="cf_invalid_mobile_connection_title">手机连接已失效</string>
+    <string name="cf_invalid_mobile_connection_desc">当前连接凭证已失效，请重新扫描电脑端的最新二维码。</string>
+    <string name="cf_invalid_mobile_connection_step1">不要复用旧截图或旧链接。</string>
+    <string name="cf_invalid_mobile_connection_step2">回到电脑端扫描最新二维码。</string>
+    <!-- lan-token-expired：凭证已更新（desc 复用 connect_fail_s_lan_auth_body） -->
+    <string name="cf_lan_token_expired_badge">凭证已更新</string>
+    <string name="cf_lan_token_expired_title">配对凭证已更新</string>
+    <string name="cf_lan_token_expired_step1">在电脑端查看最新的远程连接二维码。</string>
+    <string name="cf_lan_token_expired_step2">用手机重新扫码配对。</string>
+    <!-- desktop-bootstrap-timeout：响应超时 -->
+    <string name="cf_desktop_bootstrap_timeout_badge">响应超时</string>
+    <string name="cf_desktop_bootstrap_timeout_title">电脑端响应超时</string>
+    <string name="cf_desktop_bootstrap_timeout_desc">手机已发起连接，但电脑端没有及时响应。</string>
+    <string name="cf_desktop_bootstrap_timeout_step1">确认电脑没有休眠或卡在系统确认弹窗。</string>
+    <string name="cf_desktop_bootstrap_timeout_step2">保持电脑和手机网络畅通后重试。</string>
+    <!-- connection-recovery-timeout：恢复超时 -->
+    <string name="cf_connection_recovery_timeout_badge">恢复超时</string>
+    <string name="cf_connection_recovery_timeout_title">连接恢复超时</string>
+    <string name="cf_connection_recovery_timeout_desc">手机端连接没有及时恢复，当前页面暂时无法继续同步远程控制。</string>
+    <string name="cf_connection_recovery_timeout_step1">保持手机网络可用后重试。</string>
+    <string name="cf_connection_recovery_timeout_step2">如果仍无法恢复，再回到桌面端重新开启 Web 远程控制。</string>
+    <!-- relay-unavailable：中转异常 -->
+    <string name="cf_relay_unavailable_badge">中转异常</string>
+    <string name="cf_relay_unavailable_title">无法连接中转服务</string>
+    <string name="cf_relay_unavailable_desc">手机端无法稳定连接 Web 远程控制中转服务。</string>
+    <string name="cf_relay_unavailable_step1">检查手机网络是否可访问外网。</string>
+    <string name="cf_relay_unavailable_step2">如果电脑端仍在线，可以稍后刷新重试。</string>
+    <!-- relay-auth-required：登录门槛 -->
+    <string name="cf_relay_auth_required_badge">登录门槛</string>
+    <string name="cf_relay_auth_required_title">云中继需要登录 Z.ai 账号</string>
+    <string name="cf_relay_auth_required_desc">这台电脑通过云中继连接，需要手机端先登录 Z.ai 账号（与电脑端同一账号）。</string>
+    <string name="cf_relay_auth_required_step1">登录成功后会自动连接已配对的电脑。</string>
+    <string name="cf_relay_auth_required_step2">如果电脑和手机在同一局域网，也可以改用局域网直连（免登录）。</string>
+    <!-- unsupported-action：暂不支持 -->
+    <string name="cf_unsupported_action_badge">暂不支持</string>
+    <string name="cf_unsupported_action_title">当前动作暂不支持</string>
+    <string name="cf_unsupported_action_desc">Web 远程控制只支持访问桌面端已经打开的工作区。</string>
+    <string name="cf_unsupported_action_step1">先在桌面端打开目标工作区。</string>
+    <string name="cf_unsupported_action_step2">再从手机端选择这个工作区。</string>
+    <!-- unexpected-error：未知异常 -->
+    <string name="cf_unexpected_error_badge">未知异常</string>
+    <string name="cf_unexpected_error_title">Web 远程控制失败</string>
+    <string name="cf_unexpected_error_desc">打开远程控制页面时发生了未预期错误。</string>
+    <string name="cf_unexpected_error_step1">刷新页面再试一次。</string>
+    <string name="cf_unexpected_error_step2">如果仍然失败，请回到桌面端重新生成二维码。</string>
+    <!-- 详情标签（跨 reason 共用同词） -->
+    <string name="cf_detail_reason">失败原因</string>
+    <string name="cf_detail_relay">Relay 返回</string>
+    <string name="cf_detail_ended">结束原因</string>
+    <string name="cf_detail_computer">电脑端返回</string>
+    <string name="cf_detail_service">服务返回</string>
+    <string name="cf_detail_timeout">超时详情</string>
+    <string name="cf_detail_recovery">恢复详情</string>
+    <string name="cf_detail_connection">连接详情</string>
+    <string name="cf_detail_login">登录状态</string>
+    <string name="cf_detail_limits">限制说明</string>
+    <string name="cf_detail_error">错误详情</string>
+
+</resources>

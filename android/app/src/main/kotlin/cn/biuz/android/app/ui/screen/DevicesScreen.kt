@@ -41,6 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
+import cn.biuz.android.app.ui.screen.friendlyLineRes
+import cn.biuz.android.app.ui.screen.displayTitle
+import cn.biuz.android.app.ui.common.AppStrings
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,7 +157,7 @@ fun DevicesScreen(
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDeleteFor = null },
             title = { Text(stringResource(R.string.connect_delete_title)) },
-            text = { Text(stringResource(R.string.connect_delete_msg_fmt, target.displayName)) },
+            text = { Text(stringResource(R.string.connect_delete_msg_fmt, target.displayTitle())) },
             confirmButton = {
                 androidx.compose.material3.TextButton(
                     onClick = {
@@ -368,7 +371,11 @@ fun DevicesScreen(
                                             // 失败原因已在门页/失败态呈现；此处只回列表
                                             errorText = (session.mode.value
                                                 as? AppSession.Mode.ConnectFailed)
-                                                ?.error?.friendlyLine
+                                                ?.error
+                                                ?.let { err ->
+                                                    AppStrings { id, args -> context.getString(id, *args) }
+                                                        .get(err.friendlyLineRes())
+                                                }
                                         }
                                     }
                                 }
@@ -541,7 +548,7 @@ private inline fun androidx.compose.foundation.lazy.LazyListScope.section(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (key == "online") "在线" else "离线",
+                text = if (key == "online") stringResource(R.string.dev_online) else stringResource(R.string.dev_offline),
                 fontSize = 12.sp,
                 color = BiuZText3,
             )
@@ -608,7 +615,7 @@ private fun PairedServerRow(
                         .background(if (isConnected) BiuZAccent else BiuZText3),
                 )
                 Text(
-                    text = server.displayName,
+                    text = server.displayTitle(),
                     fontSize = 15.sp,
                     color = BiuZText,
                     maxLines = 1,
@@ -616,7 +623,7 @@ private fun PairedServerRow(
                 )
             }
             Text(
-                text = server.displayAddress + if (server.relay != null) " · 云中继" else "",
+                text = server.displayAddress + if (server.relay != null) stringResource(R.string.dev_relay_suffix) else "",
                 fontSize = 12.sp,
                 color = BiuZText3,
                 maxLines = 1,
@@ -691,13 +698,15 @@ private fun DeviceRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // buildString 回调不可调 stringResource——后缀在组合期先解析
+            val offlineSuffix = stringResource(R.string.dev_suffix_offline)
             Text(
                 text = buildString {
                     append(device.platform ?: "")
                     val version = device.version?.trim()
                     when {
                         device.online && !version.isNullOrEmpty() -> append(" · ZCode $version")
-                        !device.online -> append(" · 离线")
+                        !device.online -> append(offlineSuffix)
                     }
                 }.trim(' ', '·'),
                 fontSize = 12.sp,

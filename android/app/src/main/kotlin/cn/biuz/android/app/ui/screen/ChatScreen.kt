@@ -36,6 +36,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -44,7 +48,10 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -97,6 +104,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,9 +112,11 @@ import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
@@ -128,6 +138,7 @@ import cn.biuz.android.app.ui.chat.MessageActionRow
 import cn.biuz.android.app.ui.common.HumanErrorBanner
 import cn.biuz.android.app.ui.common.HumanErrorTranslator
 import cn.biuz.android.app.ui.common.RecoveryActionKind
+import cn.biuz.android.app.ui.common.horizontalEdgeFade
 import cn.biuz.android.app.ui.chat.ChatViewModel
 import cn.biuz.android.app.ui.chat.InteractionActions
 import cn.biuz.android.app.ui.chat.InteractionCard
@@ -181,8 +192,10 @@ import cn.biuz.android.app.ui.theme.BiuZSeal
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 常驻交互卡区限高（三卡统一；iOS v1.36④ maxHeight 240 同口径）。 */
 private val INTERACTION_ZONE_MAX_HEIGHT = 240.dp
@@ -256,6 +269,15 @@ fun ChatScreen(
         }
     }
     val composerTypingActive = composerFocused && imeVisible && !isApprovalInputFocused
+    // D24-A（2026-12-20 走查，小屏 360×640dp + 软键盘；iOS 同轮 D24 同根因）：composer 按
+    // 内容定高，键盘占约四成屏高时「待批折叠条 + 横杆 + 176dp 触发候选面板 + 采纳行 +
+    // 输入行」超出可用高度——Column 不收缩子项，溢出部分排到键盘之下：**正在打字的输入行
+    // 被键盘盖住**（模拟器实拍：只见候选面板、不见输入框）。修法：聚焦打字期间给 composer
+    // 封顶 = 根内容高 − composer 顶边（不设保留量：会话内查找条是根列的独立行，会话区压到
+    // 0 高也不外溢），内部候选面板取 weight(fill=false) 先收缩内部滚动，输入行恒在键盘上方。
+    var rootContentHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var composerTopPx by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var messageListHeightPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
     // VM 宿主 = 路由会话；store 换源（StoreSurface.epoch 换装配世代 → conversation 新实例）
     // 走 attach 重绑（同实例幂等短路）
@@ -265,6 +287,13 @@ fun ChatScreen(
     // 不回读宿主 @State）+ 菜单写面失败行（重命名/归档拒因如实上屏 §5-12）
     var searchActive by remember { androidx.compose.runtime.mutableStateOf(false) }
     var searchQuery by remember { androidx.compose.runtime.mutableStateOf("") }
+    // A-D13（2026-12-20 Android 小屏走查）：查找态激活时系统返回键先退出查找（Android
+    // 返回键逐层剥离惯例；与 ✕ 同口径——关闭查找不重置当前滚动位置）。此前无
+    // BackHandler，返回键直接落到导航栈：一次返回同时关掉查找并退出整个会话。
+    androidx.activity.compose.BackHandler(enabled = searchActive) {
+        searchActive = false
+        searchQuery = ""
+    }
     var renameOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
     var renameText by remember { androidx.compose.runtime.mutableStateOf("") }
     var archivedUndoActive by remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -498,6 +527,10 @@ fun ChatScreen(
     var prependWasAtTail by remember(sessionId) {
         androidx.compose.runtime.mutableStateOf(false)
     }
+    // 视口变矮触发的回底补滚在途标记（A-D5b，见消息流 Box 的 onSizeChanged）
+    var tailRepinInFlight by remember(sessionId) {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
     // U9：距底判定对齐 LazyColumn 真实项数（含顶部 LOAD_OLDER_HEAD_KEY 偏移）并校验末项底边像素贴近视口底
     val headerOffset = if (canLoadOlder) 1 else 0
     val layoutInfo = listState.layoutInfo
@@ -515,6 +548,10 @@ fun ChatScreen(
         // 这里若抢先翻 false，收口就走「史区锚行复位」→ 进会话落在历史中部
         //（用户 2026-11-29「点进会话不是默认最底部需要翻页到会话最底部」主因）。
         if (prependAnchorKey != null) return@LaunchedEffect
+        // 视口变矮触发的回底补滚在途（见消息流 Box 的 onSizeChanged）：此刻 atTail 的
+        // 瞬时 false 是视口收缩造成的、不是用户滚离——不得据此翻 followingTail（否则
+        // 「回到底部」钮闪现、补滚落点读作「不在底部」）
+        if (tailRepinInFlight) return@LaunchedEffect
         if (atTail && !followingTail) followingTail = true
         if (!atTail && followingTail) followingTail = false
     }
@@ -525,29 +562,18 @@ fun ChatScreen(
     val LOAD_OLDER_HEAD_KEY = "load-older-head"
 
     /**
-     * **底对齐**滚底（瞬时）：内容最底端贴视口底。
-     *
-     * 为什么不用 `scrollToItem(last)`：那是**顶对齐**——末轮（工作项 + 正文 + 工时行）
-     * 往往比一屏高，顶边贴视口顶时落点读作「没到底」（用户 2026-11-29
-     * 「点进会话不是默认最底部需要翻页到会话最底部」）。iOS
-     * `defaultScrollAnchor(.bottom)` 是底对齐，Android 用负 offset 等效：
-     * `scrollToItem(last, -viewportPx)` 让末轮顶边越过视口顶 |viewportPx|，
-     * LazyColumn 对越界 offset 钳到列表末端——末轮短于一屏时恰好钳到真底，
-     * 长于一屏时落到末轮的**最后**一屏。两态都读作「在最底部」。
+     * **底对齐**滚底（瞬时）：内容最底端贴视口底（iOS `defaultScrollAnchor(.bottom)` 同义；
+     * 不用 `scrollToItem(last)`——那是**顶对齐**，末轮比一屏高时落点读作「没到底」）。
+     * 实现见顶层 [alignToBottom]（A-D5 根修）；expectedTotal = 当前组合应有的总项数
+     * （翻页头行 + turn 数），用于等布局追上组合后再取几何。
      */
     suspend fun androidx.compose.foundation.lazy.LazyListState.scrollToBottomAligned() {
-        val last = (layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-        val viewport = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
-            .coerceAtLeast(0)
-        scrollToItem(last, -viewport)
+        alignToBottom(animated = false, expectedTotal = headerOffset + turnUnits.size)
     }
 
     /** [scrollToBottomAligned] 的动画版（新行到达跟随时用；对齐语义相同）。 */
     suspend fun androidx.compose.foundation.lazy.LazyListState.animateScrollToBottomAligned() {
-        val last = (layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-        val viewport = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
-            .coerceAtLeast(0)
-        animateScrollToItem(last, -viewport)
+        alignToBottom(animated = true, expectedTotal = headerOffset + turnUnits.size)
     }
 
     fun loadOlderAnchored() {
@@ -804,7 +830,8 @@ fun ChatScreen(
             .fillMaxSize()
             .background(cn.biuz.android.app.ui.theme.BiuZBg)
             .statusBarsPadding()
-            .imePadding(), // 键盘避让：composer 与其上方 chips/交互卡整体升到键盘上方
+            .imePadding() // 键盘避让：composer 与其上方 chips/交互卡整体升到键盘上方
+            .onSizeChanged { rootContentHeightPx = it.height }, // D24-A composer 封顶的根内容高
     ) {
         // MARK: 顶栏（U-01 + P-07 瘦身：去掉左侧装饰机器人图标与顶栏拥挤按钮，
         // 中区 weight(1f) 展示 6dp 状态点 + 单行会话标题 + 可选项目副标题；
@@ -1117,7 +1144,7 @@ fun ChatScreen(
                 )
                 Text(
                     text = when {
-                        trimmedQuery.isEmpty() -> stringResource(R.string.chat_search_hits, 0)
+                        trimmedQuery.isEmpty() -> pluralStringResource(R.plurals.chat_search_hits_pl, 0, 0)
                         totalHits == 0 -> stringResource(R.string.chat_search_zero_counter)
                         else -> stringResource(R.string.chat_search_counter_fmt, clampedHitCursor + 1, totalHits)
                     },
@@ -1241,8 +1268,11 @@ fun ChatScreen(
                         color = BiuZText,
                     )
                     Text(
-                        text = if (mcpAdmission.pendingCount == 1) "1 个服务器等待信任审核"
-                        else "${mcpAdmission.pendingCount} 个服务器等待信任审核",
+                        text = if (mcpAdmission.pendingCount == 1) {
+                            stringResource(R.string.chat_mcp_pending_one)
+                        } else {
+                            pluralStringResource(R.plurals.chat_mcp_pending_n_pl, mcpAdmission.pendingCount, mcpAdmission.pendingCount)
+                        },
                         fontSize = 11.sp,
                         color = BiuZText3,
                     )
@@ -1414,7 +1444,28 @@ fun ChatScreen(
         }
 
         // MARK: 消息流（Box 承载列表 + G9 回底浮动钮 overlay）
-        androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                    // A-D5b：视口变矮（审批卡区出现 / 键盘弹起 / composer 封顶）时，贴底
+                    // 阅读者要跟着贴回底——否则最新内容被挤出视口，只剩「回到底部」钮
+                    // （小屏 + 待批卡 / 键盘弹起实拍）。onSizeChanged 在布局期回调，此刻
+                    // followingTail 还是尺寸变化**前**的值，正是「用户是否在贴底阅读」的依据。
+                    if (initialScrollDone && followingTail && messageListHeightPx > 0 &&
+                        size.height != messageListHeightPx && !tailRepinInFlight
+                    ) {
+                        tailRepinInFlight = true
+                        scope.launch {
+                            runCatching { listState.scrollToBottomAligned() }
+                            tailRepinInFlight = false
+                            followingTail = listState.isAtTailNow()
+                        }
+                    }
+                    messageListHeightPx = size.height // D24-A composer 封顶基数
+                },
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1423,7 +1474,10 @@ fun ChatScreen(
                 horizontal = BiuZSpacing.lg,
                 vertical = BiuZSpacing.sm,
             ),
-            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md),
+            // 短会话内容贴底（2026-12-21 渲染走查；iOS ChatView `.defaultScrollAnchor(.bottom)`
+            // 同构）：内容装不满视口时按聊天惯例靠底排布——此前三行短会话顶头起排、下方
+            // 整屏空白；内容超出视口时 alignment 不参与（仍是自顶顺序布局 + 滚动）。
+            verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md, Alignment.Bottom),
         ) {
             // 向上翻页头行（iOS ChatView :744-770 同构：点击加载 + 滚顶自动加载）。
             // 有更早历史才渲染；无更早（firstRowId 已到顶 / loadOlder 探测回收）隐藏
@@ -1660,7 +1714,7 @@ fun ChatScreen(
                 }
                 Icon(
                     imageVector = Icons.Outlined.ArrowDownward,
-                    contentDescription = "回到底部",
+                    contentDescription = stringResource(R.string.chat_scroll_bottom_cd),
                     tint = BiuZText,
                     modifier = Modifier.size(16.dp),
                 )
@@ -1717,10 +1771,15 @@ fun ChatScreen(
                 }
             } else {
                 val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+                // 限高口径与 iOS 对齐（2026-12-20 双端同步）：iOS 会话页底部栈限高取屏高 46%
+                // （max(220, H×0.46)），足以整卡容纳最高形态卡（快捷朱批短语条 + 反馈输入行
+                // 的权限卡 ~316dp）。Android 此前非聚焦态只给 35%（220–300dp）——单张标准卡
+                // 就超限，按钮被挤进内部滚动；现非聚焦态同取 46%（上限 440dp 防平板上整屏）。
+                // 聚焦态（键盘在场）维持 48%（240–360dp）。
                 val interactionZoneMax = if (isApprovalInputFocused) {
                     (screenHeightDp * 0.48f).dp.coerceIn(240.dp, 360.dp)
                 } else {
-                    (screenHeightDp * 0.35f).dp.coerceIn(220.dp, 300.dp)
+                    (screenHeightDp * 0.46f).dp.coerceIn(220.dp, 440.dp)
                 }
                 Column(
                     modifier = Modifier
@@ -1853,15 +1912,32 @@ fun ChatScreen(
 
         // MARK: composer（U-01：审批/提问卡内输入框聚焦时暂隐，确保卡片与批准/拒绝按钮在软键盘上方完整可点）
         if (!isApprovalInputFocused) {
+        // D24-A：聚焦打字期间封顶（根内容高 − composer 顶边）——未聚焦/空间充裕时不封顶，
+        // 行为与此前逐像素一致
+        val composerCap = if (composerTypingActive && rootContentHeightPx > 0 && composerTopPx >= 0) {
+            // 封顶基数 = composer 顶边之上的**固定**行（顶栏/查找条/待批折叠条/横幅…）= 顶边
+            // 位置 − 消息区高度。消息区是 weight(1f) 弹性项必须扣除：否则封顶随消息区当前
+            // 高度漂移，固定点落在「面板压成 0、消息区照旧」而非「面板占满、消息区让位」
+            //（模拟器首轮实证：输入行回来了但候选面板不可见）
+            val fixedAbove = (composerTopPx - messageListHeightPx).coerceAtLeast(0)
+            Modifier.heightIn(
+                max = with(LocalDensity.current) { (rootContentHeightPx - fixedAbove).coerceAtLeast(0).toDp() },
+            )
+        } else {
+            Modifier
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { coords -> composerTopPx = coords.positionInParent().y.roundToInt() }
+                .then(composerCap)
                 .background(BiuZTabbarBg),
         ) {
             HorizontalDivider(thickness = 1.dp, color = BiuZBorder)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .padding(horizontal = BiuZSpacing.lg)
                     .padding(top = BiuZSpacing.xs, bottom = BiuZSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
@@ -1968,10 +2044,17 @@ fun ChatScreen(
                 )
             }
             // 胶囊栏：[Mode] [Delivery] [Model | brain Thought] [@] [ContextMeter]
+            // D30-A（2026-12-20 走查，iOS ChatComposerBar.toolbarRow 同构）：英文态四枚胶囊
+            // 占满行宽，末尾「@」被裁成一道弧、小屏整枚不可见且无「可横滑」提示——溢出侧渐隐。
+            // A-D17（同日第 10 轮像素复验）：渐隐必须排在 horizontalScroll **外侧**——写在内侧时
+            // drawWithContent 的 size 是内容宽，渐隐矩形按内容坐标落在视口之外，两侧都是硬切
+            //（此前从未真正渲染过）。
+            val chipRowScroll = rememberScrollState()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalEdgeFade(chipRowScroll, BiuZTabbarBg)
+                    .horizontalScroll(chipRowScroll),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ModeChip(
@@ -2086,7 +2169,7 @@ fun ChatScreen(
                                 )
                             }
                             Text(
-                                text = if (isCompacting) "压缩中…" else usage.percentText,
+                                text = if (isCompacting) stringResource(R.string.chat_compacting) else usage.percentText,
                                 fontSize = 11.sp,
                                 color = BiuZText3,
                             )
@@ -2225,6 +2308,8 @@ fun ChatScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        // D24-A：空间不足时先于输入行收缩（面板内滚动），上限 176dp 不变
+                        .weight(1f, fill = false)
                         .heightIn(max = 176.dp)
                         .verticalScroll(rememberScrollState())
                         .clip(BiuZRadius.medium)
@@ -2534,7 +2619,7 @@ fun ChatScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Stop,
-                            contentDescription = "停止",
+                            contentDescription = stringResource(R.string.subagent_stop),
                             tint = BiuZOnAccent,
                             modifier = Modifier.size(18.dp),
                         )
@@ -2584,7 +2669,7 @@ fun ChatScreen(
                         } else {
                             Icon(
                                 imageVector = Icons.Outlined.ArrowUpward,
-                                contentDescription = "发送",
+                                contentDescription = stringResource(R.string.composer_send),
                                 tint = when {
                                     !sendCanFire -> BiuZText3
                                     approvalCoPresent -> BiuZAccent
@@ -2638,10 +2723,16 @@ fun ChatScreen(
     if (compactConfirmOpen) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { compactConfirmOpen = false },
-            title = { Text("压缩上下文？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = {
+                Text(
+                    stringResource(R.string.chat_compact_confirm_title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
             text = {
                 Text(
-                    "让桌面端把历史对话压缩为摘要，释放上下文空间。压缩可能持续数十秒。",
+                    stringResource(R.string.chat_compact_confirm_message),
                     fontSize = 13.sp,
                 )
             },
@@ -2651,7 +2742,14 @@ fun ChatScreen(
                         compactConfirmOpen = false
                         scope.launch { viewModel.compactContext() }
                     },
-                ) { Text("压缩", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = BiuZAccent) }
+                ) {
+                    Text(
+                        stringResource(R.string.chat_compact_confirm_action),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BiuZAccent,
+                    )
+                }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { compactConfirmOpen = false }) {
@@ -2664,11 +2762,17 @@ fun ChatScreen(
     if (heldConfirmVisible) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { viewModel.dismissHeldConfirm() },
-            title = { Text("发送被暂停的队列拦下", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            title = {
+                Text(
+                    stringResource(R.string.chat_queue_blocked_title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
                     Text(
-                        "队列已暂停。发送前需确认如何处理挂起的排队消息。",
+                        stringResource(R.string.chat_queue_blocked_message),
                         fontSize = 13.sp,
                     )
                     Row(
@@ -2678,11 +2782,11 @@ fun ChatScreen(
                         androidx.compose.material3.TextButton(
                             onClick = { scope.launch { viewModel.confirmHeldSend(clearQueue = true) } },
                             modifier = Modifier.weight(1f),
-                        ) { Text("清空队列并发送", fontSize = 13.sp, color = BiuZAccent) }
+                        ) { Text(stringResource(R.string.chat_queue_clear_send), fontSize = 13.sp, color = BiuZAccent) }
                         androidx.compose.material3.TextButton(
                             onClick = { scope.launch { viewModel.confirmHeldSend(clearQueue = false) } },
                             modifier = Modifier.weight(1f),
-                        ) { Text("保留队列并发送", fontSize = 13.sp, color = BiuZAccent) }
+                        ) { Text(stringResource(R.string.chat_queue_keep_send), fontSize = 13.sp, color = BiuZAccent) }
                     }
                 }
             },
@@ -2714,7 +2818,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
             ) {
                 Text(
-                    text = "在新会话询问",
+                    text = stringResource(R.string.chat_fork_ask_title),
                     style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold),
                     color = BiuZText,
                 )
@@ -2745,7 +2849,7 @@ fun ChatScreen(
                     decorationBox = { inner ->
                         if (askQuestionDraft.isEmpty()) {
                             Text(
-                                text = "要询问的问题",
+                                text = stringResource(R.string.chat_fork_question_hint),
                                 style = TextStyle(fontSize = 13.sp),
                                 color = BiuZText3,
                             )
@@ -2754,6 +2858,8 @@ fun ChatScreen(
                     },
                 )
                 val canSubmit = askQuestionDraft.trim().isNotEmpty()
+                // 展示期解析（scope.launch 协程不能调 stringResource）
+                val forkFailedText = stringResource(R.string.chat_fork_create_failed)
                 Row(horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm)) {
                     androidx.compose.material3.OutlinedButton(
                         onClick = {
@@ -2774,7 +2880,7 @@ fun ChatScreen(
                                 if (newSid != null) {
                                     forkCreatedNotice = newSid
                                 } else {
-                                    menuActionError = "派生会话创建失败（桌面端版本或连接状态）"
+                                    menuActionError = forkFailedText
                                 }
                             }
                         },
@@ -2787,7 +2893,11 @@ fun ChatScreen(
                             .weight(1f)
                             .testTag("05-ask-new-submit"),
                     ) {
-                        Text("询问", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            stringResource(R.string.chat_ask_action),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -2796,6 +2906,9 @@ fun ChatScreen(
 
     // ＋ 附件来源 sheet（拍照/照片与视频/文件三通道；iOS AttachmentSourceSheet 同构）
     if (attachSheetOpen) {
+        // 展示期解析（pasteClipboardInto 是 suspend 函数，toast 文案在 Composable 作用域预解析传入）
+        val pasteReadFailText = stringResource(R.string.chat_paste_read_fail)
+        val pasteEmptyText = stringResource(R.string.chat_paste_empty)
         AttachSourceSheet(
             onDismiss = { attachSheetOpen = false },
             onCamera = {
@@ -2825,7 +2938,7 @@ fun ChatScreen(
             },
             onPasteClipboard = {
                 attachSheetOpen = false
-                scope.launch { pasteClipboardInto(context, viewModel) }
+                scope.launch { pasteClipboardInto(context, viewModel, pasteReadFailText, pasteEmptyText) }
             },
             onMentionFile = {
                 attachSheetOpen = false
@@ -3143,7 +3256,13 @@ private fun attachmentExtensionForMime(mime: String): String? = when (mime.lower
     else -> null
 }
 
-suspend fun pasteClipboardInto(context: android.content.Context, viewModel: ChatViewModel) {
+suspend fun pasteClipboardInto(
+    context: android.content.Context,
+    viewModel: ChatViewModel,
+    /** toast 文案（调用方 Composable 作用域经 stringResource 预解析传入——suspend 函数不能调 stringResource） */
+    readFailText: String,
+    emptyText: String,
+) {
     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
         as? android.content.ClipboardManager
     val clip = clipboard?.primaryClip
@@ -3174,7 +3293,7 @@ suspend fun pasteClipboardInto(context: android.content.Context, viewModel: Chat
                 }
             }
             // 图片 URI 无法读取时直接提示失败，不再跌落 coerceToText 把 content:// URI 粘进草稿
-            android.widget.Toast.makeText(context, "剪贴板图片读取失败", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(context, readFailText, android.widget.Toast.LENGTH_SHORT).show()
             return
         }
     }
@@ -3184,14 +3303,18 @@ suspend fun pasteClipboardInto(context: android.content.Context, viewModel: Chat
         viewModel.updateDraft(if (current.isEmpty()) text else current + "\n" + text)
         return
     }
-    android.widget.Toast.makeText(context, "剪贴板无可粘贴的图片或文件", android.widget.Toast.LENGTH_SHORT).show()
+    android.widget.Toast.makeText(context, emptyText, android.widget.Toast.LENGTH_SHORT).show()
 }
 
-private fun deliveryModeLabel(mode: String): String = when (mode) {
-    "queue" -> "排队"
-    "guide" -> "引导"
-    else -> "立即发送"
-}
+// 投递模式标签查表（裸中文在英文 locale 直出——iOS 2026-12-20 走查第 3 轮英文轮同缺陷，双端同修）
+@Composable
+private fun deliveryModeLabel(mode: String): String = stringResource(
+    when (mode) {
+        "queue" -> R.string.composer_delivery_queue
+        "guide" -> R.string.composer_delivery_guide
+        else -> R.string.composer_delivery_now
+    },
+)
 
 @Composable
 private fun DeliveryPanel(
@@ -3209,16 +3332,18 @@ private fun DeliveryPanel(
         verticalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
     ) {
         Text(
-            text = "投递模式",
+            text = stringResource(R.string.composer_delivery_panel_title),
             style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
             color = BiuZText,
         )
         ChatViewModel.DELIVERY_MODES.forEach { mode ->
-            val detail = when (mode) {
-                "now" -> "本机默认 · 消息逐条直接投递"
-                "queue" -> "回合进行中发送将排队，回合结束后自动投递"
-                else -> "作为引导补充注入当前回合"
-            }
+            val detail = stringResource(
+                when (mode) {
+                    "now" -> R.string.composer_delivery_now_detail
+                    "queue" -> R.string.composer_delivery_queue_detail
+                    else -> R.string.composer_delivery_guide_detail
+                },
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3661,7 +3786,7 @@ private fun TurnSection(
                     onClick = onToggleWork,
                     workedFor = turn.workItems.lastOrNull()?.turnWork
                         ?.takeIf { it.state == TurnWorkStatus.State.Completed }
-                        ?.durationMs?.let(::formatWorkedDuration),
+                        ?.durationMs?.let { formatWorkedDuration(it) },
                     interrupted = turn.workItems.lastOrNull()?.turnWork
                         ?.state == TurnWorkStatus.State.Interrupted,
                 )
@@ -3740,16 +3865,33 @@ private fun TurnSection(
  * 模型配置类专用 CTA（属设置面链路）。
  * 【实证·上游仓 ChatErrorBanner.tsx:277-400 渲染结构 + 306-357 详情 dialog】
  */
-private fun friendlyChatErrorText(raw: String, developerMode: Boolean): String {
+/**
+ * 错误横幅人话文案参数（调用方 Composable 作用域预解析传入——本函数非 Composable，
+ * 判定词表 epipe/econn 等是英文原文关键词匹配，与文案资源解耦）。
+ */
+private data class FriendlyChatErrorCopy(
+    val connInterrupted: String,
+    val desktopFault: String,
+    val desktopFolder: String,
+)
+
+@Composable
+private fun rememberFriendlyChatErrorCopy(): FriendlyChatErrorCopy = FriendlyChatErrorCopy(
+    connInterrupted = stringResource(R.string.chat_err_conn_interrupted),
+    desktopFault = stringResource(R.string.chat_err_desktop_fault),
+    desktopFolder = stringResource(R.string.chat_err_desktop_folder),
+)
+
+private fun friendlyChatErrorText(raw: String, developerMode: Boolean, copy: FriendlyChatErrorCopy): String {
     if (developerMode) return raw
     val lower = raw.lowercase()
     if ("epipe" in lower || "econn" in lower || "socket" in lower || "timeout" in lower || "timed out" in lower) {
-        return "与桌面端通信中断，请检查连接后重试"
+        return copy.connInterrupted
     }
     if ("rpcerror" in lower || "fault." in lower || "proto." in lower) {
-        return "桌面端处理异常，请稍后重试"
+        return copy.desktopFault
     }
-    return raw.replace(Regex("""/(?:Users|var|tmp|private)/[^\s，。,;:]+"""), "桌面目录")
+    return raw.replace(Regex("""/(?:Users|var|tmp|private)/[^\s，。,;:]+"""), copy.desktopFolder)
 }
 
 @Composable
@@ -3829,8 +3971,9 @@ private fun ChatErrorBannerRow(
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val isDeveloperMode = LocalAppSettings.current.effectiveDeveloperMode
-    val displayMessage = remember(error.message, isDeveloperMode) {
-        friendlyChatErrorText(error.message, isDeveloperMode)
+    val errorCopy = rememberFriendlyChatErrorCopy()
+    val displayMessage = remember(error.message, isDeveloperMode, errorCopy) {
+        friendlyChatErrorText(error.message, isDeveloperMode, errorCopy)
     }
     var showDetail by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
@@ -4033,16 +4176,18 @@ private fun TurnWorkFooterRow(work: cn.biuz.android.protocol.TurnWorkStatus) {
  * 工作流里一秒一秒涨的时长（web `formatRunningWorkDuration` 逐条对齐）：
  * **按已完整经过的秒向下取整**（秒表感），且一旦到分钟就**恒显分钟**
  * （`1 分 0 秒` 而不是 `1 分`）——运行中数字每秒变，省略零段会让宽度跳动。
+ * 段位文案走资源模板（zh「N 时/N 分/N 秒」· en「Nh/Nm/Ns」与 iOS 同源）。
  */
+@Composable
 private fun formatRunningWorkDuration(durationMs: Long): String {
     val totalSeconds = (durationMs / 1000).coerceAtLeast(0)
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
     val parts = mutableListOf<String>()
-    if (hours > 0) parts.add("$hours 时")
-    if (hours > 0 || minutes > 0) parts.add("$minutes 分")
-    parts.add("$seconds 秒")
+    if (hours > 0) parts.add(stringResource(R.string.dur_h, hours))
+    if (hours > 0 || minutes > 0) parts.add(stringResource(R.string.dur_m, minutes))
+    parts.add(stringResource(R.string.dur_s, seconds))
     return parts.joinToString(" ")
 }
 
@@ -4050,7 +4195,9 @@ private fun formatRunningWorkDuration(durationMs: Long): String {
  * 已完成回合的工时文案（web `formatConversationWorkDuration` 同口径）：
  * 天/时/分/秒里只写非零的，**最多两段**（`1 时 3 分`，不写秒）；
  * 秒向最近取整且至少 1 秒（`0.4 秒` 写成 `1 秒` 而不是 `0 秒`）。
+ * 段位文案走资源模板（zh「N 天/N 时/N 分/N 秒」· en「Nd/Nh/Nm/Ns」）。
  */
+@Composable
 private fun formatWorkedDuration(durationMs: Long): String {
     val totalSeconds = ((durationMs + 500) / 1000).coerceAtLeast(1)
     val days = totalSeconds / 86400
@@ -4058,10 +4205,10 @@ private fun formatWorkedDuration(durationMs: Long): String {
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60
     val parts = mutableListOf<String>()
-    if (days > 0) parts.add("$days 天")
-    if (hours > 0) parts.add("$hours 时")
-    if (minutes > 0) parts.add("$minutes 分")
-    if (seconds > 0 || parts.isEmpty()) parts.add("$seconds 秒")
+    if (days > 0) parts.add(stringResource(R.string.dur_d, days))
+    if (hours > 0) parts.add(stringResource(R.string.dur_h, hours))
+    if (minutes > 0) parts.add(stringResource(R.string.dur_m, minutes))
+    if (seconds > 0 || parts.isEmpty()) parts.add(stringResource(R.string.dur_s, seconds))
     return parts.take(2).joinToString(" ")
 }
 
@@ -4120,13 +4267,13 @@ private fun turnWorkSummaryText(
     if (running) return stringResource(R.string.chat_turn_working)
     val parts = ArrayList<String>()
     if (summary.exploreCount > 0) {
-        parts.add(stringResource(R.string.chat_turn_summary_explore, summary.exploreCount))
+        parts.add(pluralStringResource(R.plurals.chat_turn_summary_explore_pl, summary.exploreCount, summary.exploreCount))
     }
     if (summary.commandCount > 0) {
         parts.add(stringResource(R.string.chat_turn_summary_command, summary.commandCount))
     }
     if (summary.changeCount > 0) {
-        parts.add(stringResource(R.string.chat_turn_summary_change, summary.changeCount))
+        parts.add(pluralStringResource(R.plurals.chat_turn_summary_change_pl, summary.changeCount, summary.changeCount))
     }
     if (summary.reasoningCount > 0) {
         parts.add(stringResource(R.string.chat_turn_summary_reasoning, summary.reasoningCount))
@@ -4222,7 +4369,7 @@ internal fun TodoListSheetContent(
             }
         }
         if (plan.items.isEmpty()) {
-            Text(text = "暂无待办条目", fontSize = 12.sp, color = BiuZText3)
+            Text(text = stringResource(R.string.chat_todos_empty), fontSize = 12.sp, color = BiuZText3)
         }
     }
 }
@@ -4452,4 +4599,50 @@ private fun AttachSourceRow(
             modifier = Modifier.size(18.dp),
         )
     }
+}
+
+/**
+ * LazyColumn 底对齐滚底（2026-12-20 Android 小屏走查 A-D5 根修）。
+ *
+ * 旧实现 `scrollToItem(last, -viewport)`：负 offset 的语义是「末项顶边落在视口顶**以下**
+ * |offset| 处」——LazyColumn 先向更早项回退补位，补不满就钳到列表**起点**。末轮短于一屏时
+ * 因越界被钳到末端才碰巧正确；末轮高过视口（小屏 / 键盘弹起 / 长回复 / 带审批卡的会话）时
+ * 落点是末轮**之前**的内容甚至列表顶部：进会话首帧不在底部、发消息后看不到回复，
+ * 「回到底部」钮点了也原地不动（点击已置 followingTail=true，钮还随即消失）。
+ *
+ * 现实现三步：① 等布局追上组合（首屏 / 新行刚进组合时 `layoutInfo` 还是上一帧的——
+ * 项数与尺寸都不可信）；② 用**已测得**的末项高度直接算「末轮最后一屏」的顶对齐 offset
+ * （末项尚未量过则先落其顶边）；③ 按真实几何差值补滚（`scrollBy` 自带末端钳制——
+ * 末轮短于一屏时差值为负即零滚动）。`scrollToItem`/`animateScrollToItem` 返回时布局已
+ * 重新测量，③ 读到的是当前内容的高度。
+ *
+ * @param expectedTotal 当前组合应有的总项数（翻页头行 + turn 数）
+ */
+private suspend fun LazyListState.alignToBottom(animated: Boolean, expectedTotal: Int) {
+    withTimeoutOrNull(2_000) {
+        snapshotFlow { layoutInfo.totalItemsCount }.first { it >= expectedTotal }
+    }
+    val last = (layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+    if (last < 0) return
+    val knownSize = layoutInfo.visibleItemsInfo.firstOrNull { it.index == last }?.size
+    val viewport = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(0)
+    val headOffset = if (knownSize != null) (knownSize - viewport).coerceAtLeast(0) else 0
+    if (animated) animateScrollToItem(last, headOffset) else scrollToItem(last, headOffset)
+    val info = withTimeoutOrNull(2_000) {
+        snapshotFlow { layoutInfo.visibleItemsInfo.firstOrNull { it.index == last } }.first { it != null }
+    } ?: return
+    // 目标 = 列表真底（末项底边 + 列表底部 contentPadding 贴视口底）
+    val distance = info.offset + info.size + layoutInfo.afterContentPadding - layoutInfo.viewportEndOffset
+    if (distance > 0) {
+        if (animated) animateScrollBy(distance.toFloat()) else scrollBy(distance.toFloat())
+    }
+}
+
+/** 贴底复核（与 ChatScreen 的 atTail 同口径：末项底边距视口底 ≤ 48px）。 */
+private fun LazyListState.isAtTailNow(): Boolean {
+    val info = layoutInfo
+    val total = info.totalItemsCount
+    val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return total == 0
+    return lastVisible.index >= total - 1 &&
+        lastVisible.offset + lastVisible.size <= info.viewportEndOffset + 48
 }

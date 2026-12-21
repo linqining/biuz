@@ -115,7 +115,12 @@ class TypographyScaleGuardTest {
         }
         // 修饰色透明度只允许 5 档语义值（BiuZAlpha）；裸写 0.37f 之类即失败。
         // 例外：Color.Transparent / alpha = 1f / 0f 的完全透明/不透明不在此列。
-        val bare = Regex("""copy\(\s*alpha\s*=\s*[0-9]+\.?[0-9]*f?\s*\)""")
+        // （2026-12-20 走查 D30-A 首版被本门误伤：渐隐末端的 `copy(alpha = 0f)` 是色相保持的
+        // 全透明端点、不是修饰色档位——上一行例外此前只写在注释里，正则未落实；负向前瞻
+        // 排除 0f/1f 字面量，其余数值照旧全拦。）
+        val bare = Regex(
+            """copy\(\s*alpha\s*=\s*(?!(?:0|1|0\.0+|1\.0+)f?\s*\))[0-9]+\.?[0-9]*f?\s*\)""",
+        )
         val offenders = ArrayList<String>()
         root.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             f.readLines().forEachIndexed { i, line ->

@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- UI 走查修复轮（2026-12-20）英文对照表：与 values/strings_walk_nonui.xml 键集一致。
+     译法优先沿用 iOS Localizable.xcstrings 同句词条与既有目录用词（连接失败族先查 iOS /
+     既有 connect_fail_s_* 简化卡；cron 族沿用 iOS 每小时/每分钟等词条）。 -->
+<resources>
+
+    <!-- ChatViewModel -->
+    <string name="vm_desktop_rejected">Desktop rejected</string>
+    <string name="vm_goal_no_pausable">This conversation has no goal to pause</string>
+    <string name="vm_subagent_no_stop_credential">Current subagent lacks stop token</string>
+    <string name="vm_fork_failed_fmt">Fork failed: %1$s</string>
+    <string name="vm_fork_create_blocked">Couldn\'t create the derived chat (desktop version or connection state)</string>
+    <string name="vm_fork_create_failed_fmt">Couldn\'t create the derived chat: %1$s</string>
+    <string name="vm_goal_slash_empty">Enter a goal after /goal.</string>
+    <string name="vm_goal_slash_unsupported">This Goal command isn\'t supported here. Use /goal &lt;objective&gt; or /goal resume.</string>
+    <string name="vm_goal_plan_blocked">Goal is unavailable in Plan mode. Switch modes to continue.</string>
+    <string name="vm_cmd_undelivered">Command not delivered. Check the connection.</string>
+    <string name="vm_ack_unknown_pending">Result unknown · Waiting for the desktop to sync</string>
+    <string name="vm_goal_dispatched">Goal sent · the desktop continues with the new goal</string>
+    <string name="vm_goal_resumed">Goal resumed</string>
+    <string name="vm_attachment_not_ready">Attachment not ready; not sent</string>
+    <string name="vm_desktop_not_connected">Not connected to the desktop</string>
+    <string name="vm_compact_undelivered">Compact failed: command not delivered</string>
+    <string name="vm_compact_rejected_fmt">Compact failed: %1$s</string>
+    <string name="vm_compact_noop">Context is already compact</string>
+    <string name="vm_compact_done">Compaction finished · context freed</string>
+    <string name="vm_compact_dispatched">Compact command sent (processing in background)</string>
+    <string name="vm_queue_goal_prefix">A goal queue item must keep the /goal prefix</string>
+    <string name="vm_feedback_missing_cursor">This message cannot be rated (no row cursor)</string>
+    <string name="vm_feedback_undelivered">Message not delivered (no ack; the transfer may have timed out)</string>
+    <string name="vm_feedback_unknown">Desktop acknowledgment status unknown</string>
+
+    <!-- CronHumanizer -->
+    <string name="cron_every_minute">Every minute</string>
+    <string name="cron_every_n_minutes">Every %1$d min</string>
+    <string name="cron_every_n_hours">Every %1$d hr</string>
+    <string name="cron_every_n_hours_at_min">Every %1$d hr %2$d min</string>
+    <string name="cron_hourly">Every hour on the hour</string>
+    <string name="cron_hourly_at_min">Hourly at :%1$02d</string>
+    <string name="cron_daily_at">Daily at %1$s</string>
+    <string name="cron_workday_at">Weekdays at %1$s</string>
+    <string name="cron_weekend_at">Weekends at %1$s</string>
+    <string name="cron_weekday_at">Every %1$s at %2$s</string>
+    <string name="cron_multi_weekday_at">%1$s at %2$s</string>
+    <string name="cron_list_separator">", "</string>
+    <string name="cron_monthly_at">Day %1$d of every month at %2$s</string>
+    <string name="cron_weekday_sun">Sun</string>
+    <string name="cron_weekday_mon">Mon</string>
+    <string name="cron_weekday_tue">Tue</string>
+    <string name="cron_weekday_wed">Wed</string>
+    <string name="cron_weekday_thu">Thu</string>
+    <string name="cron_weekday_fri">Fri</string>
+    <string name="cron_weekday_sat">Sat</string>
+
+    <!-- ConnectFailureCopy -->
+    <string name="cf_device_not_owned_badge">Account mismatch</string>
+    <string name="cf_device_not_owned_title">This device does not belong to the current account</string>
+    <string name="cf_device_not_owned_desc">Sign in with the same account as your computer.</string>
+    <string name="cf_device_not_owned_step1">Check which account is signed in on the computer.</string>
+    <string name="cf_device_not_owned_step2">Switch to that account and reconnect.</string>
+    <string name="cf_session_not_found_badge">Link unavailable</string>
+    <string name="cf_session_not_found_title">The access link has expired</string>
+    <string name="cf_session_not_found_desc">This Remote Control link no longer exists — usually because the desktop regenerated its QR code.</string>
+    <string name="cf_session_not_found_step1">Reopen Remote Control on the desktop.</string>
+    <string name="cf_session_not_found_step2">Scan the latest QR code with your phone.</string>
+    <string name="cf_session_expired_badge">Session ended</string>
+    <string name="cf_session_expired_title">This remote control session has ended</string>
+    <string name="cf_session_expired_desc">The remote control session expired or was closed by the desktop.</string>
+    <string name="cf_session_expired_step1">Turn Remote Control back on on the desktop.</string>
+    <string name="cf_session_expired_step2">Enter this workspace again with the new link.</string>
+    <string name="cf_session_conflict_badge">Device took over</string>
+    <string name="cf_session_conflict_title">Taken over by another device</string>
+    <string name="cf_session_conflict_desc">Another remote control device has connected. Only one phone controller can stay connected at a time.</string>
+    <string name="cf_session_conflict_step1">Keep using the newly connected device.</string>
+    <string name="cf_session_conflict_step2">To control from this device, scan the desktop QR code again.</string>
+    <string name="cf_workspace_closed_badge">Project closed</string>
+    <string name="cf_workspace_closed_title">The current project is closed</string>
+    <string name="cf_workspace_closed_desc">The computer closed this project, so the phone can\'t reach it for now.</string>
+    <string name="cf_workspace_closed_step1">Reopen the project on the computer.</string>
+    <string name="cf_workspace_closed_step2">Start the remote connection again.</string>
+    <string name="cf_desktop_disconnected_badge">Computer offline</string>
+    <string name="cf_desktop_disconnected_title">The desktop is offline</string>
+    <string name="cf_desktop_disconnected_desc">The computer lost its connection, so this page can no longer control it.</string>
+    <string name="cf_desktop_disconnected_step1">Make sure the desktop app is still running and online.</string>
+    <string name="cf_desktop_disconnected_step2">Turn Remote Control back on there, then connect.</string>
+    <string name="cf_invalid_mobile_connection_badge">Verification failed</string>
+    <string name="cf_invalid_mobile_connection_title">The phone\'s connection has expired</string>
+    <string name="cf_invalid_mobile_connection_desc">The current connection credentials are no longer valid. Scan the latest QR code on the computer.</string>
+    <string name="cf_invalid_mobile_connection_step1">Don\'t reuse an old screenshot or link.</string>
+    <string name="cf_invalid_mobile_connection_step2">Scan the latest QR code on the computer.</string>
+    <string name="cf_lan_token_expired_badge">Credentials updated</string>
+    <string name="cf_lan_token_expired_title">Pairing token updated</string>
+    <string name="cf_lan_token_expired_step1">Open the latest remote connection QR code on the computer.</string>
+    <string name="cf_lan_token_expired_step2">Scan it with your phone to pair again.</string>
+    <string name="cf_desktop_bootstrap_timeout_badge">Timed out</string>
+    <string name="cf_desktop_bootstrap_timeout_title">The computer didn\'t respond in time</string>
+    <string name="cf_desktop_bootstrap_timeout_desc">The phone started the connection, but the computer didn\'t respond in time.</string>
+    <string name="cf_desktop_bootstrap_timeout_step1">Make sure the computer isn\'t asleep or stuck on a system prompt.</string>
+    <string name="cf_desktop_bootstrap_timeout_step2">Keep both networks working and retry.</string>
+    <string name="cf_connection_recovery_timeout_badge">Recovery timed out</string>
+    <string name="cf_connection_recovery_timeout_title">Reconnecting timed out</string>
+    <string name="cf_connection_recovery_timeout_desc">The phone\'s connection didn\'t recover in time, so this page can\'t sync for now.</string>
+    <string name="cf_connection_recovery_timeout_step1">Make sure the phone\'s network works and retry.</string>
+    <string name="cf_connection_recovery_timeout_step2">If it still fails, turn Remote Control back on on the desktop.</string>
+    <string name="cf_relay_unavailable_badge">Relay issue</string>
+    <string name="cf_relay_unavailable_title">Can\'t reach the relay service</string>
+    <string name="cf_relay_unavailable_desc">The phone can\'t connect to the Remote Control relay service reliably.</string>
+    <string name="cf_relay_unavailable_step1">Check that the phone can reach the internet.</string>
+    <string name="cf_relay_unavailable_step2">If the computer is still online, refresh and retry later.</string>
+    <string name="cf_relay_auth_required_badge">Sign-in required</string>
+    <string name="cf_relay_auth_required_title">Cloud relay requires signing in with a Z.ai account</string>
+    <string name="cf_relay_auth_required_desc">This computer connects through the cloud relay, so the phone must sign in with a Z.ai account (the same one as the computer).</string>
+    <string name="cf_relay_auth_required_step1">After signing in, the paired computer reconnects automatically.</string>
+    <string name="cf_relay_auth_required_step2">If the computer and phone share a network, you can also connect directly over the LAN (no sign-in).</string>
+    <string name="cf_unsupported_action_badge">Not supported</string>
+    <string name="cf_unsupported_action_title">This action isn\'t supported yet</string>
+    <string name="cf_unsupported_action_desc">Remote Control only reaches workspaces that are already open on the desktop.</string>
+    <string name="cf_unsupported_action_step1">Open the target workspace on the desktop first.</string>
+    <string name="cf_unsupported_action_step2">Then pick that workspace from the phone.</string>
+    <string name="cf_unexpected_error_badge">Unexpected error</string>
+    <string name="cf_unexpected_error_title">Remote Control failed</string>
+    <string name="cf_unexpected_error_desc">An unexpected error occurred while opening the remote control page.</string>
+    <string name="cf_unexpected_error_step1">Refresh the page and try again.</string>
+    <string name="cf_unexpected_error_step2">If it still fails, regenerate the QR code on the desktop.</string>
+    <string name="cf_detail_reason">Why it failed</string>
+    <string name="cf_detail_relay">Relay reported</string>
+    <string name="cf_detail_ended">Why it ended</string>
+    <string name="cf_detail_computer">Computer reported</string>
+    <string name="cf_detail_service">Service reported</string>
+    <string name="cf_detail_timeout">Timeout details</string>
+    <string name="cf_detail_recovery">Recovery details</string>
+    <string name="cf_detail_connection">Connection details</string>
+    <string name="cf_detail_login">Sign-in status</string>
+    <string name="cf_detail_limits">Limitation</string>
+    <string name="cf_detail_error">Error details</string>
+
+</resources>

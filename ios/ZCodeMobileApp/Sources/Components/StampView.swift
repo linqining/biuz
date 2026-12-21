@@ -159,7 +159,7 @@ struct ApprovalStampOverlay: ViewModifier {
                 ZStack {
                     SealStampView(approved: hold.approved, size: 112)
                         .accessibilityHidden(true)
-                    Text(verbatim: hold.approved ? "已批准" : "已拒绝")
+                    Text(verbatim: hold.approved ? String(localized: "已批准") : String(localized: "已拒绝"))
                         .font(.system(size: 1))
                         .foregroundColor(.clear)
                         .accessibilityLabel(String(localized: hold.approved ? "已批准" : "已拒绝"))

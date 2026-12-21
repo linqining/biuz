@@ -115,7 +115,10 @@ struct SessionPanelsView: View {
                 .background(T.bgElevated)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    // 标题走 principal（2026-12-19 UI 走查实证）：此前挂在 topBarLeading，
+                    // iOS 26+ 给前导工具项套玻璃圆钮并按图标宽度约束——15pt 标题「工作流」
+                    // 被挤成竖排单字「工/作」且末字裁掉。principal 不套圆钮、按内容宽度排布。
+                    ToolbarItem(placement: .principal) {
                         HStack(spacing: T.sp1) {
                             Image(systemName: kind.icon)
                                 .font(.system(size: 12))
@@ -123,6 +126,8 @@ struct SessionPanelsView: View {
                             Text(kind.label)
                                 .font(T.font(15, .semibold))
                                 .foregroundColor(T.text)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                     }
                     ToolbarItem(placement: .confirmationAction) {
@@ -310,7 +315,10 @@ struct SessionPanelsView: View {
     // MARK: chips 行（U-01：工作流运行指示 / 活动摘要 / Hook / 面板 / 待办 / 变更 归一为单行 32pt 胶囊条，触控热区 ≥44pt）
 
     private var chipsRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        // 2026-12-20 SE 英文走查：胶囊条溢出时末枚硬切在屏缘（「Workflow 1/」）且无「可横滑」
+        // 提示——换带两端渐隐的横滚容器（composer 工具行 D30 同语义；Android 同构
+        // Modifier.horizontalEdgeFade）。
+        EdgeFadedHorizontalStrip {
             HStack(spacing: T.sp2) {
                 if let runningRun = viewModel.workflowRuns.first(where: { $0.rawStatus == "running" }) {
                     runningWorkflowCapsule(runningRun)
@@ -333,7 +341,6 @@ struct SessionPanelsView: View {
                 Spacer(minLength: 0)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func runningWorkflowCapsule(_ run: WorkflowRunSummary) -> some View {
@@ -2195,4 +2202,69 @@ private struct ActivityDetailLine: View {
             Spacer(minLength: 0)
         }
     }
+}
+
+/// 横滚胶囊条两端渐隐（2026-12-20 SE 英文走查：会话面板条「Workflow 1/」硬切在屏缘，无
+/// 「可横滑」提示——与 composer 工具行 D30 同语义的通用版：掩码不叠色，深浅色主题同构；
+/// Android 侧同构 `Modifier.horizontalEdgeFade`）。两端按**可视区**定位（不是内容坐标——
+/// Android A-D17 实证写在滚动容器内侧时渐隐落在视口之外从未渲染）。
+/// internal：Markdown 表格（`MarkdownTableView`）横滚时复用同一套两端渐隐。
+struct EdgeFadedHorizontalStrip<Content: View>: View {
+    @State private var offsetX: CGFloat = 0
+    @State private var contentWidth: CGFloat = 0
+    @State private var visibleWidth: CGFloat = 0
+    private let fadeWidth: CGFloat = 16
+    @ViewBuilder let content: () -> Content
+
+    /// 滚离起点（左侧有被裁内容）→ 起点侧渐隐
+    private var fadeLeading: Bool { offsetX > 1 }
+    /// 尚未滚到末尾（右侧有被裁内容）→ 末尾侧渐隐
+    private var fadeTrailing: Bool {
+        contentWidth > visibleWidth + 1 && offsetX + visibleWidth < contentWidth - 1
+    }
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            content()
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onChange(of: proxy.size.width, initial: true) { _, width in
+                                contentWidth = width
+                            }
+                            .onChange(of: proxy.frame(in: .named(EdgeFadeStripSpace.name)).minX, initial: true) { _, minX in
+                                offsetX = -minX
+                            }
+                    }
+                }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .coordinateSpace(.named(EdgeFadeStripSpace.name))
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onChange(of: proxy.size.width, initial: true) { _, width in
+                        visibleWidth = width
+                    }
+            }
+        }
+        .mask {
+            HStack(spacing: 0) {
+                if fadeLeading {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: fadeWidth)
+                }
+                Rectangle().fill(.black)
+                if fadeTrailing {
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: fadeWidth)
+                }
+            }
+        }
+    }
+}
+
+/// 命名坐标空间名（泛型类型不支持 static 存储属性，须由非泛型类型承载）。
+private enum EdgeFadeStripSpace {
+    static let name = "sessionPanelsStrip"
 }

@@ -4,8 +4,9 @@ import SwiftUI
 //
 // 替换 ComposerOptionSheet 的扁平模型长列表（套餐多、模型多时一条滚动到底，60pt/行）。
 // 结构对齐 web 窄屏形态（ComposerProviderMenu ≤639px 下钻先例）：
-//  一级 = 搜索 + 最近使用（≤3）+ 分组下钻行（套餐getView planGroups 序 + 「其他」组）
-//         + 页脚「管理模型」；
+//  一级 = 搜索 + 最近使用（≤3）+ 分组下钻行（套餐getView planGroups 序 + 「其他」组）；
+//  （页脚「管理模型 → 设置.模型」已随模型设置页移除——2026-12-21 用户裁决：上游无
+//   「改桌面默认模型」的 RPC，模型切换唯一入口就是本面板）
 //  二级 = 该组模型单选 + 思考强度分段（当前模型词表，缺席隐藏）。
 // 「其他」组（必修缺陷，Android 同构已修）：非套餐 provider（ccgithub / DeepSeek 等
 // 自定义源）的模型此前不进任何 planGroups → 面板里彻底消失；现按「不在任一组内的
@@ -23,8 +24,6 @@ struct ModelPickerSheet: View {
     let onPick: (_ rowKey: String, _ modelLabel: String, _ thought: String?) -> Void
     /// 「重新获取」（宿主负责重拉 getView + 失败提示；重开由宿主 onDismiss 链承担）
     let onReload: () -> Void
-    /// 页脚「管理模型」（宿主跳设置.模型页；nil = 不显示页脚）
-    var onManageModels: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -139,7 +138,6 @@ struct ModelPickerSheet: View {
                             groupRow(group)
                         }
                     }
-                    manageModelsFooter
                 }
                 .padding(.horizontal, T.sp4)
             }
@@ -415,35 +413,6 @@ struct ModelPickerSheet: View {
             return configured
         }
         return selection.thoughtLevels
-    }
-
-    private var manageModelsFooter: some View {
-        Group {
-            if let onManageModels {
-                Button {
-                    dismiss()
-                    onManageModels()
-                } label: {
-                    HStack(spacing: T.sp2) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 13))
-                            .foregroundColor(T.text3)
-                        Text(String(localized: "管理模型"))
-                            .font(T.font(13, .medium))
-                            .foregroundColor(T.text2)
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 11))
-                            .foregroundColor(T.text3)
-                    }
-                    .padding(.horizontal, T.sp3)
-                    .frame(minHeight: 44)
-                }
-                .accessibilityIdentifier("05-model-manage")
-            } else {
-                EmptyView()
-            }
-        }
     }
 }
 

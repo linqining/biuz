@@ -5,6 +5,7 @@ package cn.biuz.android.app.ui.chat
 // 双线段判定、完成卡四格格式化（tokens 紧凑/字节/时长）、run/plan 状态词映射、
 // works 行时长、模型短名。纯函数零 Android 依赖。
 
+import cn.biuz.android.app.R
 import cn.biuz.android.protocol.BackgroundWorkSummary
 import cn.biuz.android.protocol.SessionWorkflowPhase
 import cn.biuz.android.protocol.WorkflowStepStatus
@@ -78,25 +79,25 @@ class WorkflowPanelsPureTest {
         assertFalse(stations[2].reached)
     }
 
-    // MARK: run/plan 状态词映射
+    // MARK: run/plan 状态词映射（UI 走查英文轮收口：纯函数返回资源键，上屏经 stringResource）
 
     @Test
     fun runStatusText_coversFiveStateVocabulary() {
-        assertEquals("运行中", runStatusText("running"))
-        assertEquals("已完成", runStatusText("completed"))
-        assertEquals("失败", runStatusText("errored"))
-        assertEquals("已停止", runStatusText("stopped"))
-        assertEquals("待执行", runStatusText("pending"))
-        assertEquals("待执行", runStatusText("unknown-word")) // 未知回退待执行
+        assertEquals(R.string.status_running, runStatusKey("running"))
+        assertEquals(R.string.status_completed, runStatusKey("completed"))
+        assertEquals(R.string.status_failed, runStatusKey("errored"))
+        assertEquals(R.string.status_stopped, runStatusKey("stopped"))
+        assertEquals(R.string.status_pending, runStatusKey("pending"))
+        assertEquals(R.string.status_pending, runStatusKey("unknown-word")) // 未知回退待执行
     }
 
     @Test
     fun planStatusText_tolerantMapping() {
-        assertEquals("运行中", planStatusText("active"))
-        assertEquals("已完成", planStatusText("done"))
-        assertEquals("失败", planStatusText("errored"))
-        assertEquals("待执行", planStatusText("draft"))
-        assertEquals("weird", planStatusText("weird")) // 未知原词回退原文
+        assertEquals(R.string.status_running, planStatusKey("active"))
+        assertEquals(R.string.status_completed, planStatusKey("done"))
+        assertEquals(R.string.status_failed, planStatusKey("errored"))
+        assertEquals(R.string.status_pending, planStatusKey("draft"))
+        assertNull(planStatusKey("weird")) // 未知原词返回 null → 调用方回退原文
     }
 
     // MARK: 完成卡四格格式化（上游 WorkflowCompletionCard 数字诚实口径）
@@ -118,21 +119,24 @@ class WorkflowPanelsPureTest {
 
     @Test
     fun completionDurationText_honestNullForMissing() {
-        assertNull(completionDurationText(null))
-        assertNull(completionDurationText(0)) // 拿不到写「—」不写 0（上游口径）
-        assertEquals("5 分钟", completionDurationText(300_000))
-        assertEquals("20 小时 22 分钟", completionDurationText(20 * 3_600_000 + 22 * 60_000))
+        assertNull(completionDurationParts(null))
+        assertNull(completionDurationParts(0)) // 拿不到写「—」不写 0（上游口径）
+        assertEquals(DurationParts(minutes = 5), completionDurationParts(300_000))
+        assertEquals(
+            DurationParts(hours = 20, minutes = 22),
+            completionDurationParts(20 * 3_600_000 + 22 * 60_000),
+        )
     }
 
     @Test
     fun kindLabel_sixStateClosedSet() {
-        assertEquals("文档", kindLabel("markdown"))
-        assertEquals("图表", kindLabel("chart"))
-        assertEquals("表格", kindLabel("table"))
-        assertEquals("指标", kindLabel("metrics"))
-        assertEquals("看板", kindLabel("board"))
-        assertEquals("文件", kindLabel("file"))
-        assertEquals("文件", kindLabel("anything-else"))
+        assertEquals(R.string.artifact_kind_document, kindLabelRes("markdown"))
+        assertEquals(R.string.artifact_kind_chart, kindLabelRes("chart"))
+        assertEquals(R.string.artifact_kind_table, kindLabelRes("table"))
+        assertEquals(R.string.artifact_kind_metrics, kindLabelRes("metrics"))
+        assertEquals(R.string.artifact_kind_board, kindLabelRes("board"))
+        assertEquals(R.string.artifact_kind_file, kindLabelRes("file"))
+        assertEquals(R.string.artifact_kind_file, kindLabelRes("anything-else"))
     }
 
     // MARK: works 行时长（startedAt/endedAt；运行中=至今）
@@ -141,16 +145,16 @@ class WorkflowPanelsPureTest {
     fun worksDurationText_runningCountsFromStart() {
         val now = 1_000_000L
         val work = BackgroundWorkSummary(workId = "w1", rawStatus = "running", startedAt = now - 65_000)
-        assertEquals("1 分", worksDurationText(work, nowMs = now))
+        assertEquals(DurationParts(minutes = 1), worksDurationParts(work, nowMs = now))
     }
 
     @Test
     fun worksDurationText_hoursAndMissing() {
         val now = 1_000_000L
         val long = BackgroundWorkSummary(workId = "w2", rawStatus = "running", startedAt = now - 3_600_000 * 2)
-        assertEquals("2 小时 0 分", worksDurationText(long, nowMs = now))
+        assertEquals(DurationParts(hours = 2, minutes = 0), worksDurationParts(long, nowMs = now))
         val noStart = BackgroundWorkSummary(workId = "w3", rawStatus = "running")
-        assertNull(worksDurationText(noStart, nowMs = now))
+        assertNull(worksDurationParts(noStart, nowMs = now))
     }
 
     // MARK: 模型短名（iOS shortModelName 逐字直译）

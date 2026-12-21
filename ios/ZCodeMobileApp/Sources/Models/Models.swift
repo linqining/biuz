@@ -1138,25 +1138,10 @@ enum ExecutorKind: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum ThoughtLevel: String, CaseIterable, Identifiable, Codable {
-    case off, low, medium, high
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .off: return String(localized: "关闭")
-        case .low: return String(localized: "低")
-        case .medium: return String(localized: "中")
-        case .high: return String(localized: "高")
-        }
-    }
-}
-
 struct AppSettings: Equatable, Codable {
     // 默认浅色（2026-11-24 用户裁决：朱批默认浅色主题；跟随系统仍是可选项）
     var appearance: AppearanceMode = .light
     var notificationsEnabled: Bool = true
-    var model: String = "GLM-5.3"
-    var thoughtLevel: ThoughtLevel = .medium
     var language: String = "跟随系统"
     /// 开发者模式（默认关）：连接页默认只留扫码主路径；开启后显示手动输入地址 /
     /// 桌面端开启指引 / 访问令牌说明等开发向入口。设置页品牌行连点 7 次切换；
@@ -1174,13 +1159,12 @@ struct AppSettings: Equatable, Codable {
     init() {}
 
     // 旧存档无 developerMode 键：合成解码遇缺键整档失败 → load() 回退默认值
-    // （外观/语言/模型偏好全部丢失），故逐键 decodeIfPresent 兼容升级
+    // （外观/语言等偏好全部丢失），故逐键 decodeIfPresent 兼容升级（旧档残留的已删字段
+    // 如 model/thoughtLevel 同理被忽略）
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         appearance = try container.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? .light
         notificationsEnabled = try container.decodeIfPresent(Bool.self, forKey: .notificationsEnabled) ?? true
-        model = try container.decodeIfPresent(String.self, forKey: .model) ?? "GLM-5.3"
-        thoughtLevel = try container.decodeIfPresent(ThoughtLevel.self, forKey: .thoughtLevel) ?? .medium
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? "跟随系统"
         developerMode = try container.decodeIfPresent(Bool.self, forKey: .developerMode) ?? false
         showThinkingProcess = try container.decodeIfPresent(Bool.self, forKey: .showThinkingProcess) ?? true

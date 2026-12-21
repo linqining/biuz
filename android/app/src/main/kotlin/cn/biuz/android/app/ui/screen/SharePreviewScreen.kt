@@ -62,6 +62,8 @@ fun SharePreviewScreen(
     var preview by remember { mutableStateOf<SharePreview?>(null) }
     var loading by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    // 协程内不可调 stringResource——兜底文案在组合期先解析
+    val loadFailFallback = stringResource(R.string.share_load_fail)
 
     fun load() {
         loading = true
@@ -72,7 +74,7 @@ fun SharePreviewScreen(
             } catch (err: SharePreviewError) {
                 errorText = err.message
             } catch (err: Exception) {
-                errorText = err.message ?: "分享预览获取失败"
+                errorText = err.message ?: loadFailFallback
             } finally {
                 loading = false
             }
@@ -188,7 +190,7 @@ fun SharePreviewScreen(
                             horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
                         ) {
                             Text(
-                                text = if (row.isUser) "你" else "Agent",
+                                text = if (row.isUser) stringResource(R.string.share_role_you) else "Agent",
                                 fontSize = 11.sp,
                                 color = BiuZText3,
                                 modifier = Modifier.size(width = 34.dp, height = 16.dp),

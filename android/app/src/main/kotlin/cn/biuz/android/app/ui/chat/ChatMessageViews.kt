@@ -60,6 +60,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.OpenInFull
@@ -98,6 +100,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
@@ -112,6 +115,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -129,6 +133,8 @@ import cn.biuz.android.app.ui.theme.BiuZAlpha
 import cn.biuz.android.app.ui.theme.BiuZAccent
 import cn.biuz.android.app.ui.theme.BiuZAccentDim
 import cn.biuz.android.app.ui.theme.BiuZBgCard
+import cn.biuz.android.app.ui.theme.BiuZTabbarBg
+import cn.biuz.android.app.ui.common.horizontalEdgeFade
 import cn.biuz.android.app.ui.theme.ctaPress
 import cn.biuz.android.app.ui.theme.BiuZBgCode
 import cn.biuz.android.app.ui.theme.BiuZBgElevated
@@ -727,7 +733,7 @@ internal fun MessageActionRow(
         ) {
             Icon(
                 imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                contentDescription = if (copied) "已复制" else "复制",
+                contentDescription = stringResource(if (copied) R.string.chat_error_copied else R.string.chat_error_copy),
                 tint = if (copied) BiuZAccent else BiuZText3,
                 modifier = Modifier.size(14.dp),
             )
@@ -747,7 +753,7 @@ internal fun MessageActionRow(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ThumbUp,
-                    contentDescription = "赞",
+                    contentDescription = stringResource(R.string.feedback_thumb_up),
                     tint = if (feedback == true) BiuZAccent else BiuZText3,
                     modifier = Modifier.size(14.dp),
                 )
@@ -766,7 +772,7 @@ internal fun MessageActionRow(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ThumbDown,
-                    contentDescription = "踩",
+                    contentDescription = stringResource(R.string.feedback_thumb_down),
                     tint = if (feedback == false) BiuZRed else BiuZText3,
                     modifier = Modifier.size(14.dp),
                 )
@@ -822,7 +828,15 @@ private fun formatMessageTime(timestampMs: Long): String {
         now.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
     val hh = String.format(java.util.Locale.US, "%02d:%02d",
         then.get(java.util.Calendar.HOUR_OF_DAY), then.get(java.util.Calendar.MINUTE))
-    return if (sameDay) hh else "${then.get(java.util.Calendar.MONTH) + 1}月${then.get(java.util.Calendar.DAY_OF_MONTH)}日 $hh"
+    // 日期段跟随系统语言：中文保留「M月d日」，其余语言走本地化短日期（en「Dec 19」）——
+    // 写死中文拼接在英文 locale 直出「12月19日」（iOS 2026-12-20 走查第 3 轮英文轮同缺陷）
+    val locale = java.util.Locale.getDefault()
+    val dayPart = if (locale.language == "zh") {
+        "${then.get(java.util.Calendar.MONTH) + 1}月${then.get(java.util.Calendar.DAY_OF_MONTH)}日"
+    } else {
+        java.text.SimpleDateFormat("MMM d", locale).format(java.util.Date(timestampMs))
+    }
+    return if (sameDay) hh else "$dayPart $hh"
 }
 
 @Composable
@@ -894,7 +908,7 @@ private fun AgentMessageRow(
                     onDismissRequest = { agentMenuOpen = false },
                 ) {
                     DropdownMenuItem(
-                        text = { Text("复制文本") },
+                        text = { Text(stringResource(R.string.chat_msg_copy)) },
                         onClick = {
                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(message.text))
                             agentMenuOpen = false
@@ -903,7 +917,7 @@ private fun AgentMessageRow(
                     )
                     onQuoteToComposer?.let { onQuote ->
                         DropdownMenuItem(
-                            text = { Text("引用到输入框") },
+                            text = { Text(stringResource(R.string.chat_msg_quote_composer)) },
                             onClick = {
                                 agentMenuOpen = false
                                 onQuote(message)
@@ -913,7 +927,7 @@ private fun AgentMessageRow(
                     }
                     onAskInNewSession?.let { onAskNew ->
                         DropdownMenuItem(
-                            text = { Text("在新会话询问") },
+                            text = { Text(stringResource(R.string.chat_msg_ask_new_chat)) },
                             onClick = {
                                 agentMenuOpen = false
                                 onAskNew(message)
@@ -1063,7 +1077,7 @@ private fun AgentMessageRow(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = "待办清单",
+                        text = stringResource(R.string.chat_todo_sheet_title),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = BiuZText,
@@ -1616,6 +1630,9 @@ private fun ToolCallCard(
                     Spacer(Modifier.height(BiuZSpacing.sm))
                 }
                 model.filePath?.let { path ->
+                    // 路径 / 命令行不折行、横向滚动：溢出侧渐隐（长行硬切在卡缘看不出还能
+                    // 横滑，§5-30⑥ 同语义；iOS 对位是折行 Text，无此面）。渐隐排 horizontalScroll 外侧
+                    val pathScroll = rememberScrollState()
                     Text(
                         text = path,
                         style = TextStyle(
@@ -1626,15 +1643,18 @@ private fun ToolCallCard(
                         color = BiuZText,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalEdgeFade(pathScroll, BiuZBgCode)
+                            .horizontalScroll(pathScroll),
                     )
                     Spacer(Modifier.height(BiuZSpacing.sm))
                 }
                 model.command?.let { command ->
+                    val commandScroll = rememberScrollState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalEdgeFade(commandScroll, BiuZBgCode)
+                            .horizontalScroll(commandScroll),
                     ) {
                         Text(
                             text = "$ ",
@@ -2020,8 +2040,14 @@ private fun kindLabel(kind: ToolKind): String = when (kind) {
 /** 预览排版上限（>4k 字计划正文截断防卡顿；全文在 sheet——官方 max-h-64 渐隐同思路）。 */
 private const val PLAN_PREVIEW_LIMIT = 4_000
 
-/** 渐隐预览窗高（iOS maxHeight 216 对位；底部留胶囊浮钮位）。 */
-private val PLAN_PREVIEW_HEIGHT = 180.dp
+/** 渐隐预览窗高（iOS maxHeight 220 对位；底部留胶囊浮钮位）。 */
+private val PLAN_PREVIEW_HEIGHT = 200.dp
+
+/**
+ * 预览体底部给「查看完整计划」胶囊浮钮让出的高度：浮钮本体 ~40dp + 下内边距 16dp。
+ * 2026-12-21 走查修：此前只让 34dp，短计划的末行被浮钮压住半行。
+ */
+private val PLAN_PREVIEW_BUTTON_INSET = 56.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2082,7 +2108,9 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
                 )
             }
         }
-        // 预览体：渐隐（三段渐变 mask 同构）+ 居中「查看完整计划」胶囊浮钮
+        // 预览体：markdown 渲染（标题 / 列表成样式，不出裸 #）+ 渐隐（三段渐变 mask 同构）+
+        // 居中「查看完整计划」胶囊浮钮。2026-12-21 走查修：此前是裸 Text——计划里的
+        // `#` / `##` 原样上屏，且正文没有横向内边距、贴着卡片描边起排。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2093,13 +2121,15 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
             } else {
                 plan.markdown
             }
-            Text(
+            MarkdownText(
                 text = preview,
-                style = TextStyle(fontSize = 13.sp, lineHeight = 19.sp),
-                color = BiuZText2,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(PLAN_PREVIEW_HEIGHT)
+                    .padding(horizontal = BiuZSpacing.md)
+                    .heightIn(max = PLAN_PREVIEW_HEIGHT)
+                    // 底部留给胶囊浮钮的位置
+                    .padding(bottom = PLAN_PREVIEW_BUTTON_INSET)
+                    .clipToBounds()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
@@ -2113,6 +2143,8 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
                             blendMode = BlendMode.DstIn,
                         )
                     },
+                fontSize = 13f,
+                codeFontSize = 12f,
             )
             androidx.compose.material3.Button(
                 onClick = { showSheet = true },
@@ -2159,10 +2191,10 @@ fun PlanToolCallCard(plan: PlanToolCallContent, modifier: Modifier = Modifier) {
                     color = BiuZText,
                 )
                 Spacer(Modifier.height(BiuZSpacing.md))
-                Text(
-                    text = plan.markdown,
-                    style = TextStyle(fontSize = 14.sp, lineHeight = 21.sp),
-                    color = BiuZText,
+                // 全文按 markdown 渲染；首个 H1 已是上面的标题，正文不再重复
+                MarkdownText(
+                    text = PlanToolCallSupport.planBody(plan.markdown),
+                    fontSize = 14f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
@@ -2304,6 +2336,11 @@ data class InteractionActions(
     val onDismissInteractionLocally: (RemotePendingInteraction) -> Unit = {},
 )
 
+/** 卡内快捷短语条的宿主底色：独立卡 = 卡底色；内嵌卡（待批页展开区）无自身底色，宿主为页面底色。 */
+@Composable
+private fun quickPhraseHostColor(): Color =
+    if (LocalInteractionCardStyle.current.embedded) BiuZTabbarBg else BiuZBgCard
+
 /** P-12：单手快捷朱批短语胶囊条（审批反馈框与主聊天输入栏共用）。 */
 object QuickSealPhrases {
     val defaultZh = listOf(
@@ -2319,6 +2356,8 @@ fun QuickSealPhrasesRow(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     tagPrefix: String = "05-quick-phrase",
+    /** 宿主底色（两端渐隐是叠色，须与该行所在容器底色一致——HorizontalEdgeFade）。 */
+    backgroundColor: Color = BiuZTabbarBg,
 ) {
     val phrases = listOf(
         stringResource(R.string.quick_seal_phrase_continue),
@@ -2326,10 +2365,14 @@ fun QuickSealPhrasesRow(
         stringResource(R.string.quick_seal_phrase_add_tests),
         stringResource(R.string.quick_seal_phrase_current_file),
     )
+    // A-D17 同轮补齐（2026-12-20 第 11 轮）：四枚短语在 360dp 宽恒溢出，末枚此前硬切无
+    // 「可横滑」提示（§5-30⑥）；渐隐排 horizontalScroll 外侧（顺序要求见 HorizontalEdgeFade）
+    val scroll = rememberScrollState()
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .horizontalEdgeFade(scroll, backgroundColor)
+            .horizontalScroll(scroll),
         horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2391,6 +2434,26 @@ private data class InteractionCardStyle(
 
 private val LocalInteractionCardStyle = androidx.compose.runtime.compositionLocalOf {
     InteractionCardStyle()
+}
+
+/** 审批卡结构行（类型 / 路径；iOS structureRow 同位：图标 + 标签 + 等宽值，值最多两行）。 */
+@Composable
+private fun PermissionMetaRow(icon: ImageVector, label: String, value: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(BiuZSpacing.xs),
+    ) {
+        Icon(icon, contentDescription = null, tint = BiuZText3, modifier = Modifier.size(14.dp))
+        Text(text = label, style = TextStyle(fontSize = 12.sp), color = BiuZText3)
+        Text(
+            text = value,
+            style = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+            color = BiuZText2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 /** 卡面框架（V-03 宋体标题 + V-09 拒绝划除 + V-12 内嵌去二重外框）。 */
@@ -2648,10 +2711,21 @@ private fun PermissionInteractionCard(
     }
 
     InteractionCardFrame(
-        title = interaction.title ?: stringResource(R.string.chat_card_permission_title),
+        // D31-A（2026-12-20 走查，iOS ChatApprovalCards.swift:274/281/296 同构）：标题固定为
+        // 本地化「关键操作待批准」——`interaction.title` 是工具类型数据（真桌面 = "Bash"，
+        // 替身给了中文），此前直接当卡标题：英文态直出中文、真桌面下整张卡没有一句说明它
+        // 是什么。类型 / 路径降为结构行（原两行整行缺失，命令块孤悬）。
+        title = stringResource(R.string.chat_card_permission_title),
         accent = BiuZOrange,
         modifier = modifier,
     ) {
+        interaction.title?.takeIf { it.isNotEmpty() }?.let { toolType ->
+            PermissionMetaRow(
+                icon = Icons.Outlined.Handyman,
+                label = stringResource(R.string.chat_card_field_type),
+                value = toolType,
+            )
+        }
         interaction.command?.takeIf { it.isNotEmpty() }?.let { command ->
             var commandExpanded by remember(interaction.id) { mutableStateOf(false) }
             val canExpand = command.length > 120 || command.count { it == '\n' } >= 2
@@ -2681,12 +2755,19 @@ private fun PermissionInteractionCard(
                 )
                 if (canExpand) {
                     Text(
-                        text = if (commandExpanded) "收起命令" else "展开完整命令",
+                        text = stringResource(if (commandExpanded) R.string.tool_cmd_collapse else R.string.tool_cmd_expand),
                         style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                         color = BiuZAccent,
                     )
                 }
             }
+        }
+        interaction.path?.takeIf { it.isNotEmpty() }?.let { path ->
+            PermissionMetaRow(
+                icon = Icons.Outlined.Folder,
+                label = stringResource(R.string.chat_card_field_path),
+                value = path,
+            )
         }
         interaction.impact?.takeIf { it.isNotEmpty() }?.let { impact ->
             Text(
@@ -2792,6 +2873,7 @@ private fun PermissionInteractionCard(
                         onSelect = { phrase ->
                             feedbackText = if (feedbackText.isBlank()) phrase else "${feedbackText.trimEnd()} $phrase"
                         },
+                        backgroundColor = quickPhraseHostColor(),
                     )
                     BasicTextField(
                         value = feedbackText,
@@ -2878,7 +2960,6 @@ private fun PlanInteractionCard(
     var feedbackText by remember(interaction.id) { mutableStateOf("") }
     var failure by remember(interaction.id) { mutableStateOf<ChatViewModel.InteractionFailure?>(null) }
     var showFullscreen by remember(interaction.id) { mutableStateOf(false) }
-    val cardTitle = interaction.title ?: stringResource(R.string.chat_card_plan_title)
     val hasFeedback = feedbackText.trim().isNotEmpty()
     val primaryLabel = stringResource(
         if (hasFeedback) R.string.chat_card_plan_revise else R.string.chat_card_plan_accept,
@@ -2911,7 +2992,10 @@ private fun PlanInteractionCard(
     }
 
     InteractionCardFrame(
-        title = cardTitle,
+        // D31-A 同规（iOS ChatApprovalCards.swift:710/734 同构）：标题固定为本地化「计划待确认」，
+        // `interaction.title`（模型写的计划首句，可能是英文长句）降为副标题行——此前直接当卡
+        // 标题：两行长英文顶在卡头，与下方计划正文首句重复。
+        title = stringResource(R.string.chat_card_plan_title),
         accent = BiuZAccent,
         modifier = modifier,
         headerTrailing = if (!interaction.planText.isNullOrBlank()) {
@@ -2941,7 +3025,23 @@ private fun PlanInteractionCard(
             }
         } else null,
     ) {
-        // 计划正文预览（renderContext.plan / planText；有界 Markdown 预览 + 右上角全屏审阅）
+        // 副标题行只在非紧凑高度屏显示：小屏（640dp）上常驻卡区限高 46% ≈ 294dp，多这一行
+        // 「放行计划」下半被挤进内部滚动（iOS PlanApprovalCard.isCompactHeight 同构）；
+        // 标题在全屏审阅页里仍完整可见
+        val compactHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 700
+        if (!compactHeight) {
+            interaction.title?.takeIf { it.isNotEmpty() }?.let { planTitle ->
+                Text(
+                    text = planTitle,
+                    style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+                    color = BiuZText2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // 计划正文预览（renderContext.plan / planText；有界 Markdown 预览 + 右上角全屏审阅；
+        // 代码底色块与 iOS `05-plan-body` 同观感）
         interaction.planText?.takeIf { it.isNotEmpty() }?.let { plan ->
             Box(
                 modifier = Modifier
@@ -2949,8 +3049,9 @@ private fun PlanInteractionCard(
                     .heightIn(max = 160.dp)
                     .verticalScroll(rememberScrollState())
                     .clip(BiuZRadius.small)
-                    .background(BiuZBgInput)
-                    .padding(BiuZSpacing.sm),
+                    .background(BiuZBgCode)
+                    .padding(BiuZSpacing.sm)
+                    .testTag("05-plan-body"),
             ) {
                 MarkdownText(text = plan)
             }
@@ -2960,6 +3061,7 @@ private fun PlanInteractionCard(
             onSelect = { phrase ->
                 feedbackText = if (feedbackText.isBlank()) phrase else "${feedbackText.trimEnd()} $phrase"
             },
+            backgroundColor = quickPhraseHostColor(),
         )
         BasicTextField(
             value = feedbackText,
@@ -3025,7 +3127,9 @@ private fun PlanInteractionCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = cardTitle,
+                        // 全屏页头固定为本地化标题（iOS 导航标题「计划审阅」同位）；计划自身的
+                        // 首句 interaction.title 进正文首行（iOS PlanFullscreenReviewSheet 同构）
+                        text = stringResource(R.string.chat_card_plan_title),
                         style = TextStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold),
                         color = BiuZText,
                         modifier = Modifier.weight(1f),
@@ -3054,7 +3158,16 @@ private fun PlanInteractionCard(
                         .verticalScroll(rememberScrollState())
                         .padding(BiuZSpacing.lg),
                 ) {
-                    MarkdownText(text = interaction.planText.orEmpty())
+                    Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.md)) {
+                        interaction.title?.takeIf { it.isNotEmpty() }?.let { planTitle ->
+                            Text(
+                                text = planTitle,
+                                style = TextStyle(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
+                                color = BiuZText,
+                            )
+                        }
+                        MarkdownText(text = interaction.planText.orEmpty())
+                    }
                 }
                 HorizontalDivider(color = BiuZBorder)
                 Column(
@@ -3348,7 +3461,7 @@ private fun QuestionInteractionCard(
             )
             if (isMultiQuestion) {
                 Text(
-                    text = "第 " + (index + 1) + "/" + wizardQuestions.size + " 题",
+                    text = stringResource(R.string.userinput_progress_fmt, index + 1, wizardQuestions.size),
                     style = TextStyle(fontSize = 11.sp),
                     color = BiuZText3,
                     modifier = Modifier.testTag("05-userinput-progress"),
@@ -3458,7 +3571,7 @@ private fun QuestionInteractionCard(
                     decorationBox = { inner ->
                         if ((wizardTexts[index] ?: "").isEmpty()) {
                             Text(
-                                text = if (interaction.sensitive) "请输入（敏感内容）"
+                                text = if (interaction.sensitive) stringResource(R.string.userinput_sensitive_hint)
                                 else stringResource(R.string.chat_wizard_supplement),
                                 style = TextStyle(fontSize = 13.sp),
                                 color = BiuZText3,
@@ -3637,7 +3750,7 @@ private fun QuestionInteractionCard(
                 decorationBox = { inner ->
                     if (reply.isEmpty()) {
                         Text(
-                            text = if (interaction.sensitive) "请输入（敏感内容）"
+                            text = if (interaction.sensitive) stringResource(R.string.userinput_sensitive_hint)
                             else stringResource(R.string.chat_card_question_hint),
                             style = TextStyle(fontSize = 13.sp),
                             color = BiuZText3,
@@ -3681,10 +3794,20 @@ private fun HookReviewInteractionCard(
     var selectedIds by remember(interaction.id, allIds) { mutableStateOf(allIds.toSet()) }
 
     InteractionCardFrame(
-        title = interaction.title ?: stringResource(R.string.chat_card_hook_title),
+        // D31-A 同规（iOS ChatApprovalCards.swift:1066/1085 同构）：标题固定，impact / title 降为摘要行
+        title = stringResource(R.string.chat_card_hook_title),
         accent = BiuZOrange,
         modifier = modifier,
     ) {
+        (interaction.impact ?: interaction.title)?.takeIf { it.isNotEmpty() }?.let { summary ->
+            Text(
+                text = summary,
+                style = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
+                color = BiuZText2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         interaction.hookReviewItems.takeIf { it.isNotEmpty() }?.let { items ->
             Column(verticalArrangement = Arrangement.spacedBy(BiuZSpacing.xs)) {
                 items.forEach { item ->
@@ -4047,7 +4170,7 @@ fun WorkflowCompletionCardView(
             Figure(
                 modifier = Modifier.weight(1f),
                 label = stringResource(R.string.wf_stat_time),
-                value = completionDurationText(card.durationMs),
+                value = completionDurationParts(card.durationMs)?.let { completionDurationText(it) },
             )
             Figure(
                 modifier = Modifier.weight(1f),
@@ -4069,11 +4192,12 @@ fun WorkflowCompletionCardView(
 }
 
 /** 种类词 + 大小/条目（bytes/itemCount 来自活投影 join，缺席只显种类词）（iOS :2019-2028）。 */
+@Composable
 private fun artifactMetaText(artifact: WorkflowCompletionArtifact, run: WorkflowRunSummary?): String {
-    val parts = mutableListOf(kindLabel(artifact.kind))
+    val parts = mutableListOf(stringResource(kindLabelRes(artifact.kind)))
     val joined = run?.artifactBriefs?.firstOrNull { it.id == artifact.id }
     (joined?.bytes ?: artifact.bytes)?.let { parts.add(byteText(it)) }
-    (joined?.itemCount ?: artifact.itemCount)?.let { parts.add("${it} 条") }
+    (joined?.itemCount ?: artifact.itemCount)?.let { parts.add(pluralStringResource(R.plurals.wf_artifact_items_fmt_pl, it, it)) }
     return parts.joinToString(" · ")
 }
 
@@ -4113,22 +4237,27 @@ fun byteText(bytes: Int): String = when {
     else -> String.format("%.1f MB", bytes / 1_000_000.0)
 }
 
-/** 毫秒时长格式化（「N 小时 M 分钟」桌面同款；P2ExtrasViews.durationText :634-643 直译）。 */
-fun completionDurationText(ms: Int?): String? {
+/**
+ * 毫秒时长档位（「N 小时 M 分钟」桌面同款；P2ExtrasViews.durationText :634-643 直译）。
+ * 纯函数返回档位不返回文案，上屏经 [completionDurationText] 资源解析（UI 走查英文轮收口）。
+ */
+fun completionDurationParts(ms: Int?): DurationParts? {
     if (ms == null || ms <= 0) return null
     val minutes = Math.round(ms / 60_000.0).toInt()
-    val hours = minutes / 60
-    return if (hours >= 1) "$hours 小时 ${minutes % 60} 分钟" else "$minutes 分钟"
+    return DurationParts(hours = minutes / 60, minutes = minutes % 60)
 }
 
-/** 产物种类词（六态闭集【实证·上游仓 workflow-row-meta.ts:60】；文档=markdown 桌面同款）。 */
-fun kindLabel(kind: String): String = when (kind) {
-    "markdown" -> "文档"
-    "chart" -> "图表"
-    "table" -> "表格"
-    "metrics" -> "指标"
-    "board" -> "看板"
-    else -> "文件"
+/**
+ * 产物种类词资源键（六态闭集【实证·上游仓 workflow-row-meta.ts:60】；文档=markdown 桌面同款）。
+ * 纯函数返回键不返回文案，上屏经 stringResource 解析。
+ */
+fun kindLabelRes(kind: String): Int = when (kind) {
+    "markdown" -> R.string.artifact_kind_document
+    "chart" -> R.string.artifact_kind_chart
+    "table" -> R.string.artifact_kind_table
+    "metrics" -> R.string.artifact_kind_metrics
+    "board" -> R.string.artifact_kind_board
+    else -> R.string.artifact_kind_file
 }
 
 
@@ -4201,13 +4330,13 @@ internal fun MessageChangeSummaryBar(
         ) {
             Text(text = if (expanded) "▾" else "▸", fontSize = 12.sp, color = BiuZText3)
             Text(
-                text = turnChanges.files.toString() + " 个文件已更改",
+                text = pluralStringResource(R.plurals.change_summary_files_fmt_pl, turnChanges.files, turnChanges.files),
                 fontSize = 13.sp,
                 color = BiuZText,
                 modifier = Modifier.weight(1f),
             )
             if (turnChanges.reverted) {
-                Text(text = "已撤销", fontSize = 12.sp, color = BiuZText3)
+                Text(text = stringResource(R.string.changes_reverted_badge), fontSize = 12.sp, color = BiuZText3)
             } else if (turnChanges.discontinuous) {
                 Text(
                     text = stringResource(cn.biuz.android.app.R.string.change_summary_separate_edits),
@@ -4236,7 +4365,7 @@ internal fun MessageChangeSummaryBar(
                 }
                 failure != null -> Text(
                     // §5-12：读面失败原文上屏，不折叠成空态
-                    text = "文件明细拉取失败 · " + failure!!,
+                    text = stringResource(R.string.change_detail_failed_fmt, failure!!),
                     fontSize = 12.sp,
                     color = BiuZOrange,
                     modifier = Modifier
@@ -4327,7 +4456,7 @@ internal fun MessageChangeSummaryBar(
                     }
                     if (items.orEmpty().isEmpty()) {
                         Text(
-                            text = "桌面端未返回文件明细",
+                            text = stringResource(R.string.change_detail_missing),
                             fontSize = 12.sp,
                             color = BiuZText3,
                         )
