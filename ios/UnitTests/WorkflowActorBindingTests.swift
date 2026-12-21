@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 工作流阶段行归属单测（v1.24「点击工作流某项不展开」根修回归门）
 //

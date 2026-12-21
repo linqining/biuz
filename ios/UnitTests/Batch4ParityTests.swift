@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 final class Batch4ParityTests: XCTestCase {
 

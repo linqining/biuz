@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - ProtocolSchema 引擎 + CommandSchemas 词表/ACK 单测（构造与校验同源的门面）
 
@@ -332,7 +332,7 @@ final class ProtocolSchemaTests: XCTestCase {
             contentsOf: URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
-                .appendingPathComponent("ZCodeMobileApp/Sources/Services/Remote/AppSession.swift"),
+                .appendingPathComponent("ZhupiMobileApp/Sources/Services/Remote/AppSession.swift"),
             encoding: .utf8)
         guard let finish = source.range(of: "private func finishConnected(server: ServerConfig, info: ServerRemoteInfo) async {"),
               let helper = source.range(of: "static func connectedLandingServer(") else {
@@ -354,7 +354,7 @@ final class ProtocolSchemaTests: XCTestCase {
             contentsOf: URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()
                 .deletingLastPathComponent()
-                .appendingPathComponent("ZCodeMobileApp/Sources/Services/Remote/AppSession.swift"),
+                .appendingPathComponent("ZhupiMobileApp/Sources/Services/Remote/AppSession.swift"),
             encoding: .utf8)
         XCTAssertTrue(source.contains("import Network"), "缺 Network 框架导入")
         XCTAssertTrue(source.contains("private let networkPathMonitor = NWPathMonitor()"), "缺路径监视器")
@@ -385,7 +385,7 @@ final class ProtocolSchemaTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("ZCodeMobileApp/Sources/Stores/Remote")
+            .appendingPathComponent("ZhupiMobileApp/Sources/Stores/Remote")
         let cases = [
             ("RemoteConversationStore.swift", "func observeConversations() -> AsyncStream<ConversationEvent>"),
             ("RemoteConversationStore+AttachmentsAndModels.swift",

@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - userselect 尾部块解析单测（官方 web conversationSelectionReference 的
 // 移动端镜像：剥离 + 卡片化；围栏合同见协议接口文档 §10）

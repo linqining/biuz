@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - AckActivationBarrier 单测（订阅回执竞态：暂存→原序回放→丢弃/溢出）
 

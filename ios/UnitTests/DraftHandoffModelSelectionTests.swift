@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 新建会话 draft 交接链路单测（真机报障 2026-10-07「新建会话的模型和思考强度没有
 /// 带到会话页面」回归面，v1.21）：sheet 交接箱（NewConversationHandoffBox）→

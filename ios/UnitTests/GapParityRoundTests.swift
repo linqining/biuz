@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 缺口补齐轮单测（2026-11-25，design/web-gap-list.md G25/G21/G23/G33/G49/G28/G50）
 //

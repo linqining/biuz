@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - ExitPlanMode 计划预览卡提取/标题单测（官方 web planToolCall 的移动端镜像；
 // 形状门收敛口径见协议接口文档 §10.1）

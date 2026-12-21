@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# BiuZ Android JVM 构建入口（供人用；固定本地 Gradle 路径 /Users/mac/opt/gradle/gradle-8.14.3）。
+# Zhupi Android JVM 构建入口（供人用；固定本地 Gradle 路径 /Users/mac/opt/gradle/gradle-8.14.3）。
 #
 # 【并行构建互杀 daemon，禁绕过】多个 Gradle 进程并发构建同一工程会互相停掉对方的
 # 共享热 daemon（org.gradle.daemon=true 单例），表象是「Daemon disappeared / 构建随机失败」。
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 GRADLE="/Users/mac/opt/gradle/gradle-8.14.3/bin/gradle"
-LOCK_DIR="/tmp/biuz-android-build.lock"
+LOCK_DIR="/tmp/zhupi-android-build.lock"
 
 log() { echo "[build-jvm] $*"; }
 

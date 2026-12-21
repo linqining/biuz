@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 旧快照丢弃判定（2026-11-24 与 Android 同步）
 //

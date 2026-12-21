@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 凭据读取语义单测（web v3.18.2 凭证安全对齐，2026-11-19）
 ///

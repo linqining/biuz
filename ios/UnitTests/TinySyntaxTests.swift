@@ -1,6 +1,6 @@
 import XCTest
 import SwiftUI
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 代码块语法高亮（P-005）：语言归一 / 关键词 / 字符串 / 注释 / 数字 / 未知语言原样。
 final class TinySyntaxTests: XCTestCase {

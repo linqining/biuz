@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 屏 024/026/018 读面解析单测（与 android/connection RemoteSettingsPagesParsersTest
 /// 同口径镜像；上游形状证据见 RemoteSettingsExtrasViews.swift 各段头注）。

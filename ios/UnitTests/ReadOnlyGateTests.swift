@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 边界纯函数单测（v3 纠偏口径）：
 /// 放行 = 客户端发命令由桌面执行（消息/审批/停止/队列/会话管理/任务元数据）；

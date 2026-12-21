@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 工具族判定（2026-11-24 与 Android ToolDisplay.familyOf 同序）
 //

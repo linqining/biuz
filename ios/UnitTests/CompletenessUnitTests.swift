@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 完备性复审补验单元断言（G-005② / G-016①② / G-002③）：
 /// - G-016①：时效性分级——waiting → timeSensitive=true（驱动

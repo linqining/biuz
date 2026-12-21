@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 工具结果图片解析门（2026-11-27 用户「这种读取图片的看 web 怎么实现，应该要允许我
 /// 点击查看图片」）。

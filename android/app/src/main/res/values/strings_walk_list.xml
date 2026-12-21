@@ -122,7 +122,7 @@
     <string name="cmd_no_sessions">无匹配会话</string>
     <string name="cmd_no_files">无匹配文件</string>
 
-    <!-- 连接横幅 BiuZApp -->
+    <!-- 连接横幅 ZhupiApp -->
     <string name="conn_banner_connecting">正在连接桌面端…</string>
     <string name="conn_banner_failed">桌面端连接失败</string>
     <string name="conn_banner_disconnected">已断开 · 显示断线前的数据</string>

@@ -2,7 +2,7 @@ import XCTest
 
 /// G-009 / G-011 / G-001 · 导航完备性与 IM Bot 页 e2e。
 ///
-/// 约定同 ZCodeMobileE2ETests：仅编译级自检 + identifier 三段式契约，
+/// 约定同 ZhupiMobileE2ETests：仅编译级自检 + identifier 三段式契约，
 /// 由统一门禁脚本在模拟器执行；本会话不运行。
 final class NavigationAndBotsE2ETests: XCTestCase {
 

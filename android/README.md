@@ -1,4 +1,4 @@
-# Android 工程（BiuZ，`cn.biuz.mobile` 的移动遥控台）
+# Android 工程（Zhupi，`cn.zhupi.mobile` 的移动遥控台）
 
 **开工前必读 [docs/Android开发交接.md](../docs/Android开发交接.md)**——它包含：
 
@@ -43,7 +43,7 @@
 | `connection` | **已实装（M2）** | ZCodeServerConnection（`call` 唯一出口 + ReadOnlyGate 出口拦截 + 桥重开握手单点 + 帧面多路挂载 + `ConversationFrameSurface` 实现）、AppSession 装配（直连/中继双路分派、workspace-list-updated 回写）、OkHttpWebSocketTransport、ServerConfig / ServerRegistry；单测 4 套 11 例 |
 | `store` | **已实装（M3–M5、M7）** | RemoteConversationStore / RemoteTaskStore / RemoteFileStore / RemoteSessionsIndexStore / RemoteSessionMerge / AttachmentUploadService / RemoteUsageStatsStore / TaskNotificationContent / StoreProtocols（三大协议面 + Empty* 空实现）；单测 17 套 145 例 |
 | `teststub` | **已实装并扩展** | Ktor 本地替身服务器（`E2EStubServer.kt`）+ StubAck / StubV4Frames / StubIndexFixtures：握手/快照/增量/命令回执伪造 + strict 信封对拍（复用 `:protocol` 校验器）+ CAS 生成器 stale 注水 + 附件 strict + sessions-index 注水；单测 6 套 14 例 |
-| `app` | **已实装（M2–M7 UI）** | 单 Activity Compose UI（`cn.biuz.android`）：Connect / Scan（相机扫码）/ Sessions（分组）/ Chat（行渲染+审批卡+composer+工作流轨道）/ Files / Settings / UsageStats / Language / About 九屏 + ChatViewModel + 附件视图；`values` 与 `values-en` 各 330 键；单测 10 套 103 例（1 例为默认禁用的手工活体替身宿主，见下） |
+| `app` | **已实装（M2–M7 UI）** | 单 Activity Compose UI（`cn.zhupi.android`）：Connect / Scan（相机扫码）/ Sessions（分组）/ Chat（行渲染+审批卡+composer+工作流轨道）/ Files / Settings / UsageStats / Language / About 九屏 + ChatViewModel + 附件视图；`values` 与 `values-en` 各 330 键；单测 10 套 103 例（1 例为默认禁用的手工活体替身宿主，见下） |
 
 ### 构建与测试
 
@@ -65,7 +65,7 @@ android/scripts/build-jvm.sh :protocol:test :relay:test :connection:test :store:
 # 产物：android/app/build/outputs/apk/debug/app-debug.apk
 
 # 可选：宿主机活体替身（模拟器/真机手动联调用；默认禁用，否则阻塞等哨兵）
-android/scripts/build-jvm.sh :app:testDebugUnitTest --tests cn.biuz.android.app.StubLiveServerTest -Dbiuz.stubLive=true
+android/scripts/build-jvm.sh :app:testDebugUnitTest --tests cn.zhupi.android.app.StubLiveServerTest -Dzhupi.stubLive=true
 # 端口落 /tmp/m2ui-stub-port；模拟器内连 10.0.2.2:<port>；写 /tmp/m2ui-stub-stop 哨兵收尾
 ```
 
@@ -73,7 +73,7 @@ android/scripts/build-jvm.sh :app:testDebugUnitTest --tests cn.biuz.android.app.
 
 - 终验命令：`android/scripts/build-jvm.sh :protocol:test :relay:test :connection:test :store:test :teststub:test :app:testDebugUnitTest :app:assembleDebug` → exit=0、`BUILD SUCCESSFUL`；APK 产出 `android/app/build/outputs/apk/debug/app-debug.apk`。
 - 收尾轮强制重执行复核：同任务面加 `--rerun-tasks` → exit=0、`BUILD SUCCESSFUL in 9m 45s`、`46 actionable tasks: 46 executed`（六个 `:test` 全部真实重跑，非 up-to-date 放行）。注：首次强制重跑被外部 `gradle --stop` 杀共享 daemon 中断一次（环境事件，非代码失败），重试干净通过。
-- JUnit XML 记账（failures=0 / errors=0）：**protocol 78 / relay 3 / connection 11 / store 145 / teststub 14 / app(testDebugUnitTest) 103——合计记账 354 例，执行 353 例全绿**；1 例 skip = `StubLiveServerTest.hostStubUntilSentinel`（手工活体替身宿主，`-Dbiuz.stubLive=true` 才启用，默认跳过是设计行为非挂账）。
+- JUnit XML 记账（failures=0 / errors=0）：**protocol 78 / relay 3 / connection 11 / store 145 / teststub 14 / app(testDebugUnitTest) 103——合计记账 354 例，执行 353 例全绿**；1 例 skip = `StubLiveServerTest.hostStubUntilSentinel`（手工活体替身宿主，`-Dzhupi.stubLive=true` 才启用，默认跳过是设计行为非挂账）。
 - M1 挂账回补完成（详见里程碑表 M1 行）；M1 独立复核 5 条 low 级「遗留观察」维持挂账（明细见交接文档 §7.1 的 2026-10-09 注记）。
 
 ### 已知未决（如实挂账，2026-10-10）

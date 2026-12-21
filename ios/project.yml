@@ -1,4 +1,4 @@
-name: ZCodeMobile
+name: ZhupiMobile
 options:
   bundleIdPrefix: cn.zhupi
   deploymentTarget:
@@ -16,19 +16,19 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
 
 targets:
-  ZCodeMobile:
+  ZhupiMobile:
     type: application
     platform: iOS
     sources:
-      - path: ZCodeMobileApp/Sources
-      - path: ZCodeMobileApp/Resources/Assets.xcassets
+      - path: ZhupiMobileApp/Sources
+      - path: ZhupiMobileApp/Resources/Assets.xcassets
       # G-007 本地化（zh-Hans 源语言 + en；Text 字面量 LocalizedStringKey 自动查表）
-      - path: ZCodeMobileApp/Resources/Localizable.xcstrings
-      - path: ZCodeMobileApp/Resources/InfoPlist.xcstrings
+      - path: ZhupiMobileApp/Resources/Localizable.xcstrings
+      - path: ZhupiMobileApp/Resources/InfoPlist.xcstrings
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.zhupi.mobile
-        PRODUCT_NAME: ZCodeMobile
+        PRODUCT_NAME: ZhupiMobile
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
@@ -36,7 +36,7 @@ targets:
         ENABLE_PREVIEWS: "YES"
         SWIFT_EMIT_LOC_STRINGS: "YES"
     info:
-      path: ZCodeMobileApp/Info.plist
+      path: ZhupiMobileApp/Info.plist
       properties:
         CFBundleDisplayName: 朱批
         CFBundleShortVersionString: "1.0.0"
@@ -44,7 +44,7 @@ targets:
         # 启动屏 = 纸底 + 居中主印「批」（brand/seal/README「启动页恒为主印」）。此前
         # UIColorName 为空串 = 系统默认底色（系统浅色下是纯白空屏），而 App 默认浅色档
         # 是纸底——首帧提交前一直是「白屏」，首帧慢时即「进去白屏很久」。纸底固定、
-        # 不随系统深浅：与 App 图标纸底、Android 冷启窗底（themes.xml biuz_bg）同源。
+        # 不随系统深浅：与 App 图标纸底、Android 冷启窗底（themes.xml zhupi_bg）同源。
         # 改动须经 xcodegen 重新生成 Info.plist（两处须一致）。
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -71,7 +71,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
 
-  ZCodeMobileUITests:
+  ZhupiMobileUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
@@ -79,15 +79,15 @@ targets:
       # 两端同构的固定样本（渲染样张等）：UI 替身与单测共用，避免两份文本漂移
       - path: SharedFixtures
     dependencies:
-      - target: ZCodeMobile
+      - target: ZhupiMobile
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.zhupi.mobile.uitests
         GENERATE_INFOPLIST_FILE: "YES"
-        TEST_TARGET_NAME: ZCodeMobile
+        TEST_TARGET_NAME: ZhupiMobile
 
   # 只读边界纯函数单测（@testable 需 unit-test bundle 链接 host app；UI-test bundle 链接不可行）
-  ZCodeMobileTests:
+  ZhupiMobileTests:
     type: bundle.unit-test
     platform: iOS
     sources:
@@ -101,22 +101,22 @@ targets:
         excludes:
           - ".zcode/**"
     dependencies:
-      - target: ZCodeMobile
+      - target: ZhupiMobile
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.zhupi.mobile.tests
         GENERATE_INFOPLIST_FILE: "YES"
 
 schemes:
-  ZCodeMobile:
+  ZhupiMobile:
     build:
       targets:
-        ZCodeMobile: all
+        ZhupiMobile: all
     run:
       config: Debug
     test:
       config: Debug
       gatherCoverageData: false
       targets:
-        - ZCodeMobileUITests
-        - ZCodeMobileTests
+        - ZhupiMobileUITests
+        - ZhupiMobileTests

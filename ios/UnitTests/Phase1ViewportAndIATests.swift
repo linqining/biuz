@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 final class Phase1ViewportAndIATests: XCTestCase {
 
@@ -193,7 +193,7 @@ final class Phase1ViewportAndIATests: XCTestCase {
         let testsDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let catalogURL = testsDir
             .deletingLastPathComponent()
-            .appendingPathComponent("ZCodeMobileApp/Resources/Localizable.xcstrings")
+            .appendingPathComponent("ZhupiMobileApp/Resources/Localizable.xcstrings")
         let data = try Data(contentsOf: catalogURL)
         let root = try XCTUnwrap(
             JSONSerialization.jsonObject(with: data) as? [String: Any],

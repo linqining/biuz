@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// Markdown 解析器（2026-12-21 重写）：以两端共用的渲染样张（`RenderSample.markdown`）为基准
 /// 逐块断言结构——表格列对齐/转义管道、粗体不漏星号、有序/嵌套/任务列表、嵌套引用、

@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - G18 prompt 历史单测（2026-11-26；PromptHistoryStore.swift——Android
 // PromptHistoryStore.kt 移植同语义：cap 50 / 连续重复不入账 / 空白不入账 /

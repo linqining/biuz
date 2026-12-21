@@ -1,17 +1,17 @@
 import XCTest
 import SwiftUI
 import UIKit
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 朱批视觉令牌与排版阶守卫（Batch 2 对齐 Android `TypographyScaleGuardTest` / `MotionAndPaletteTest`）
 final class TypographyAndPaletteGuardTests: XCTestCase {
 
     private func sourcesRoot() -> URL {
-        // .../ios/UnitTests/TypographyAndPaletteGuardTests.swift -> .../ios/ZCodeMobileApp/Sources
+        // .../ios/UnitTests/TypographyAndPaletteGuardTests.swift -> .../ios/ZhupiMobileApp/Sources
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent("ZCodeMobileApp/Sources")
+            .appendingPathComponent("ZhupiMobileApp/Sources")
     }
 
     private func rgbaComponents(_ color: Color, style: UIUserInterfaceStyle) -> (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) {

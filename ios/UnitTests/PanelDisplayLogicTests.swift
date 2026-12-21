@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 面板显示逻辑（2026-11-24 与 Android 同步的两处判定）
 //

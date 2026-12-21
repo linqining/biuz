@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 006 多实例分组单测（web groupWebRemoteControlDevices 直译锁定面；Android
 /// DeviceGroupingTest 镜像）。

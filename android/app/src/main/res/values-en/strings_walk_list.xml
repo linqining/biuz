@@ -123,7 +123,7 @@
     <string name="cmd_no_sessions">No matching chats</string>
     <string name="cmd_no_files">No matching files</string>
 
-    <!-- Connection banner (BiuZApp) -->
+    <!-- Connection banner (ZhupiApp) -->
     <string name="conn_banner_connecting">Connecting to desktop…</string>
     <string name="conn_banner_failed">Desktop connection failed</string>
     <string name="conn_banner_disconnected">Disconnected · Showing data from before the drop</string>

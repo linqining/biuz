@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - ConversationCommandFactory 单测（单点 builder：构造即校验）
 

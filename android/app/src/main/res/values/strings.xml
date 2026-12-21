@@ -240,7 +240,7 @@
     <string name="chat_send_undelivered_reason">消息未送达 · %1$s</string>
     <string name="composer_retry">重试</string>
 
-    <!-- 公共件：行内提示 / 空态 / 加载态（ui/components/BiuzStateViews.kt） -->
+    <!-- 公共件：行内提示 / 空态 / 加载态（ui/components/ZhupiStateViews.kt） -->
     <string name="state_action_retry">重试</string>
 
     <!-- 010-任务主页（对齐 web home / ProjectSidebar） -->

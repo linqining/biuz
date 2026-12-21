@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 批5 重设计单测（2026-11-25，design/design-spec.md §3.3/§3.4）
 //

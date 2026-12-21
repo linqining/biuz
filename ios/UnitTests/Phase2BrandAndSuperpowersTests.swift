@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// Phase 2（品牌灵魂与移动超能力）单测门禁：
 /// 覆盖 CronHumanizer (P-14)、PathFormatter (V-11/P-11)、PendingApprovalWakePolicy (P-12)、
@@ -26,7 +26,7 @@ final class Phase2BrandAndSuperpowersTests: XCTestCase {
         XCTAssertTrue(charTruncated.hasSuffix("PlanCard.tsx") || charTruncated.hasSuffix("Card.tsx"))
         XCTAssertTrue(charTruncated.contains("…"))
 
-        let split = PathFormatter.parentAndFile("ios/ZCodeMobileApp/Sources/Theme/Theme.swift")
+        let split = PathFormatter.parentAndFile("ios/ZhupiMobileApp/Sources/Theme/Theme.swift")
         XCTAssertEqual(split.parent, "Theme")
         XCTAssertEqual(split.file, "Theme.swift")
 

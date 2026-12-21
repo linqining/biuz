@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 通知内容构造纯函数单测（P1-7）：三类映射 / 去重键 / 摘要截断 / running 不投递。
 final class TaskNotificationContentTests: XCTestCase {

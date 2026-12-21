@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - composer 触发候选面单测（2026-11-26，web promptInputTriggers 四触发对位）
 //

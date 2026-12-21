@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 // MARK: - 后台工作面板投影单测（v1.25「运行中的参考价值更大」回归门）
 //

@@ -1,4 +1,4 @@
-// 朱批 Android（zhupi；原 BiuZ，2026-11-21 朱批品牌升级）——ZCode 社区版桌面端的移动遥控台，包名根 cn.zhupi.android；源码包 cn.biuz.android.* 为内部符号沿用（视觉品牌升级不含源码符号重命名）。
+// 朱批 Android（zhupi；原 Zhupi，2026-11-21 朱批品牌升级）——ZCode 社区版桌面端的移动遥控台；Play applicationId 为 com.zhupi（2026-12-21 用户裁决），namespace/源码包 cn.zhupi.android.* 为内部符号沿用（视觉品牌升级不含源码符号重命名）。
 // 多模块工程：protocol/teststub 保持纯 Kotlin JVM；:app 自 2026-10-09（M2 开工）起引入
 // Android Gradle Plugin（AGP 8.13.2，与 Gradle 8.14.3 官方兼容、google() 可解析）+ Compose UI。
 // 模块分层与职责见 docs/Android开发交接.md §8.1。
@@ -25,7 +25,7 @@ rootProject.name = "zhupi-android"
 //   connection— Connection.call 唯一出口 + ReadOnlyGate + AckActivationBarrier + 装配
 //   store     — 三大 Store + 协议面 interface + 空实现（未连接态）
 //   teststub  — Ktor 本地替身服务器（E2ELoginStubServer 同构）
-//   app       — 单 Activity Compose UI（Android 应用壳，applicationId cn.biuz.android）
+//   app       — 单 Activity Compose UI（Android 应用壳，applicationId com.zhupi；namespace cn.zhupi.android.app）
 include(":protocol")
 include(":relay")
 include(":connection")

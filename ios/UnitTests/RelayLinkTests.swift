@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 云中继接入单测：链接解析 / 鉴权 proof / rpc-frame 编解码与分片 / 配置向后兼容。
 /// 关键向量全部来自主会话实地探针（/tmp/relay-js/ws_probe.py、ws_bridge_probe.py 实测）。

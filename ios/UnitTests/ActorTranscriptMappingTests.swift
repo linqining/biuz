@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 子代理转录行映射门（G-021 同构渲染轮，2026-10-08）：toolCallRowMessage 是主会话
 /// rebuildMessages 与 actorTranscript 共用的唯一 toolCall 行映射——两处漂移在此拦下。

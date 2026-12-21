@@ -1,5 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import java.io.FileInputStream
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -7,24 +9,64 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Release 签名从本机 keystore.properties 或环境变量读取；keystore.properties 不入库。
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties()
+if (keystorePropertiesFile.isFile) {
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+}
+
+val releaseStoreFilePath = keystoreProperties.getProperty("storeFile")
+    ?: System.getenv("ZHUPI_UPLOAD_STORE_FILE")
+val releaseStorePassword = keystoreProperties.getProperty("storePassword")
+    ?: System.getenv("ZHUPI_UPLOAD_STORE_PASSWORD")
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")
+    ?: System.getenv("ZHUPI_UPLOAD_KEY_ALIAS")
+    ?: "zhupi-upload"
+val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")
+    ?: System.getenv("ZHUPI_UPLOAD_KEY_PASSWORD")
+    ?: releaseStorePassword
+val releaseStoreType = keystoreProperties.getProperty("storeType")
+    ?: System.getenv("ZHUPI_UPLOAD_STORE_TYPE")
+    ?: "PKCS12"
+val releaseSigningEnabled = !releaseStoreFilePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
-    namespace = "cn.biuz.android.app"
+    namespace = "cn.zhupi.android.app"
     compileSdk = 36
 
     defaultConfig {
-        // 命名裁决（branding/naming.md）：上架名 朱批 / Seal（cn.zhupi.android；朱批品牌升级 2026-11-21）；
-        // namespace（代码/R 类）为 cn.biuz.android.app，与模块目录一致。
-        applicationId = "cn.zhupi.android"
+        // 上架名 朱批 / Seal；Google Play 包名按用户 2026-12-21 裁决使用 com.zhupi。
+        // namespace（代码/R 类）与 Kotlin 源码包仍为 cn.zhupi.android.app，不影响 Play applicationId。
+        applicationId = "com.zhupi"
         minSdk = 24
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseSigningEnabled) {
+                storeFile = rootProject.file(checkNotNull(releaseStoreFilePath))
+                storePassword = checkNotNull(releaseStorePassword)
+                keyAlias = releaseKeyAlias
+                keyPassword = checkNotNull(releaseKeyPassword)
+                storeType = releaseStoreType
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (releaseSigningEnabled) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -94,8 +136,8 @@ tasks.withType<KotlinCompile>().configureEach {
 // JVM 单测平台（testDebugUnitTest/testReleaseUnitTest）：与 store/connection 模块同口径。
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    // 替身活体宿主开关（StubLiveServerTest 文档口径 `gradle -D… -Dbiuz.stubLive=true`）：
+    // 替身活体宿主开关（StubLiveServerTest 文档口径 `gradle -D… -Dzhupi.stubLive=true`）：
     // gradle -D 落在 daemon JVM，不自动透传 fork 的 test worker——显式转发
-    System.getProperty("biuz.stubLive")?.let { systemProperty("biuz.stubLive", it) }
-    System.getProperty("biuz.stubLiveMinutes")?.let { systemProperty("biuz.stubLiveMinutes", it) }
+    System.getProperty("zhupi.stubLive")?.let { systemProperty("zhupi.stubLive", it) }
+    System.getProperty("zhupi.stubLiveMinutes")?.let { systemProperty("zhupi.stubLiveMinutes", it) }
 }

@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 走查 D32 回归门（2026-12-20）：首帧协作模式胶囊取**桌面投影**而非陈旧持久值。
 ///

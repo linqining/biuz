@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZCodeMobile
+@testable import ZhupiMobile
 
 /// 白板模型单测（屏 036；web whiteboardStore.ts 变更语义同构锁定；Android
 /// WhiteboardMutationsTest 镜像）。
